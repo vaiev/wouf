@@ -69,7 +69,7 @@ class GateCacheTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('gate command exit 124', result.stdout)
         lines = [json.loads(line) for line in calls.read_text().splitlines()]
-        self.assertLessEqual(len(lines), 3, lines)
+        self.assertLessEqual(len(lines), 4, lines)  # the probe (REL022 T-F), the image, its build, the run
         run = next(line for line in lines if line[0] == 'run')
         self.assertIn('--rm', run)
 
@@ -112,7 +112,7 @@ class GateCacheTest(unittest.TestCase):
                 result = self.gate('true')
                 self.ok(result)
                 lines = [json.loads(line) for line in calls.read_text().splitlines()]
-                self.assertLessEqual(len(lines), 3, lines)
+                self.assertLessEqual(len(lines), 4, lines)  # the probe (REL022 T-F), the image, its build, the run
                 run = next(line for line in lines if line[0] == 'run')
                 self.assertIn('--rm', run)
                 self.assertIn('WOUF_CACHE=/bot/cache', run)
@@ -124,7 +124,7 @@ class GateCacheTest(unittest.TestCase):
                 calls.write_text('')
                 self.ok(self.gate('true', 'T-W', 'main', '--warm-cache'))
                 warm_calls = [json.loads(line) for line in calls.read_text().splitlines()]
-                self.assertLessEqual(len(warm_calls), 3, warm_calls)
+                self.assertLessEqual(len(warm_calls), 4, warm_calls)  # with the probe
                 warm_run = next(line for line in warm_calls if line[0] == 'run')
                 if engine == 'podman':
                     self.assertTrue(any(value.endswith(':/bot/cache') for value in warm_run))

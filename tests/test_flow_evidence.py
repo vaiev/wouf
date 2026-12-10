@@ -347,15 +347,26 @@ class FlowStepEvidenceTest(unittest.TestCase):
     def test_a_gate_step_keeps_base_code_network_command_and_complexity(self) -> None:
         state = self.env / "gate" / "T-1" / "gate.json"
         complexity = {"files": 3, "functions": 12, "failures": 0, "accepted": 1}
-        state.write_text(json.dumps({"state": "green", "head": HEAD, "base": BASE, "code": 0, "network": "none",
-                                     "command_sha256": "0" * 64, "complexity": complexity, "why": "gate command passed"}))
+        record = {}
+
+        def gate_ran(argv, **k):
+            # REL022 T-F: the step counts only a record with the nonce the flow passed, on its head, of a gate
+            # that exited 0 or 1; a record that was merely lying there is a gate that did not run.
+            state.write_text(json.dumps({**record, "nonce": argv[argv.index("--nonce") + 1]}))
+            return types.SimpleNamespace(returncode=0)
+        self.flow.subprocess = types.SimpleNamespace(run=gate_ran, STDOUT=subprocess.STDOUT)
+        record.update({"state": "green", "head": HEAD, "base": BASE, "code": 0, "network": "none",
+                       "command_sha256": "0" * 64, "complexity": complexity, "why": "gate command passed"})
         step = self.flow.flow_step(self.ini, self.state, {"do": "gate"}, self.folder, self.opts)
+        # REL022 T-K: the step also keeps sandbox, limits, the nonce and the configuration paths; this record names
+        # none of the first two and lists no paths, so they are unknown.
+        nonce = json.loads(state.read_text())["nonce"]
         self.assertEqual(step, {"kind": "gate", "outcome": "green", "head": HEAD, "why": "gate command passed",
                                 "base": BASE, "code": 0, "network": "none", "command_sha256": "0" * 64,
-                                "complexity": complexity})
-        state.write_text(json.dumps({"state": "green", "head": HEAD, "base": "main; rm -rf", "code": "0",
-                                     "network": "pasta", "command_sha256": "0" * 63 + "G",
-                                     "complexity": {"files": "3", "functions": 1, "failures": 0, "accepted": 0}}))
+                                "complexity": complexity, "sandbox": "unknown", "limits": "unknown", "nonce": nonce,
+                                "config_paths": "unknown", "config_sha256": "unknown"})
+        record.update({"base": "main; rm -rf", "code": "0", "network": "pasta", "command_sha256": "0" * 63 + "G",
+                       "complexity": {"files": "3", "functions": 1, "failures": 0, "accepted": 0}})
         step = self.flow.flow_step(self.ini, self.state, {"do": "gate"}, self.folder, self.opts)
         self.assertEqual({k: step[k] for k in ("base", "code", "network", "command_sha256", "complexity")},
                          {"base": "unknown", "code": "unknown", "network": "unknown", "command_sha256": "unknown",
@@ -379,6 +390,25 @@ class FlowStepEvidenceTest(unittest.TestCase):
         self.assertEqual({k: step[k] for k in ("commit", "model", "cli", "tokens")},
                          {"commit": "unknown", "model": "unknown", "cli": "claude", "tokens": "unknown"})
         self.assertEqual(step["egress"], {"mode": "unknown", "log": None, "hosts": [], "private": 0, "refused": 0})
+
+    def test_a_run_records_the_kind_of_its_sandbox(self) -> None:
+        # REL022 T-C: box is the run.json mode when it is one of three fixed words, else unknown; never bot text.
+        ev = evidence_module()
+        for mode, box in (("container", "container"), ("bwrap", "bwrap"), ("host", "host"), (None, "unknown"),
+                          ("Container", "unknown"), ("host\n", "unknown"), ("vm", "unknown"), (1, "unknown"),
+                          (["host"], "unknown"), ({"host": 1}, "unknown"), (True, "unknown")):
+            with self.subTest(mode=mode):
+                spec = {"runner": "alpha", "commit": BASE} if mode is None else {"mode": mode, "runner": "alpha"}
+                self.assertEqual(ev.run_record(self.ini, self.stage, spec, {}, "alpha")["box"], box)
+        self.assertEqual(self.bot_step()["box"], "container", "flow_step keeps it in the step")
+        self.assertEqual(ev.unknown_run(self.ini, "alpha")["box"], "unknown")
+
+    def test_a_step_that_never_ran_has_an_unknown_box(self) -> None:
+        self.flow.no_login = lambda ini, task, act, opts: {"kind": "worker", "bot": "worker", "outcome": "failed",
+                                                           "runner": "alpha", "fallback": True}
+        step = self.flow.run_steps(self.ini, self.state, [{"do": "worker", "runner": "alpha"}], self.folder,
+                                   self.opts)[0]
+        self.assertEqual(step["box"], "unknown")
 
     def test_a_step_whose_run_raised_has_its_evidence_unknown(self) -> None:
         def raised(*args) -> dict:

@@ -16,14 +16,18 @@ import importlib
 import re
 from fnmatch import fnmatchcase
 
-from teamlib.core import CLASSES, KNOWN, known_classes, mask_secrets
+from teamlib.core import CLASSES, CONFIG_ROOTS, KNOWN, known_classes, mask_secrets
 from teamlib.flow import CLASS_DEFAULTS
 
 # The goal text is data: masked first. Paths, symbols and keywords read its first CAP characters; the security words
 # read the whole masked goal, FORMER_WORDS the whole unmasked one, as bin/project did (masking protects what is shown,
 # not the review floor; former_class shows no goal text).
 CAP = 2000
-DEFAULT_SECURITY_GLOBS = (".agents/bin/**", "**/auth/**", "**/secret*", ".github/workflows/**")
+# The gate's deny roots (core.CONFIG_ROOTS, the one list) as globs, each at the top and at any depth: the gate lets a
+# change there pass only under Class security, so the classifier proposes that class, whatever [classify] sets.
+CONFIG_GLOBS = tuple(prefix + (root + "**" if root.endswith("/") else root)
+                     for root in CONFIG_ROOTS for prefix in ("", "**/"))
+DEFAULT_SECURITY_GLOBS = ("**/auth/**", "**/secret*")
 # Security words: lowercase fnmatch patterns, each matched against every word of the goal; one match makes the class
 # security, before every other rule. The stems are bin/project's list before it became a shim over teamlib.
 SECURITY_STEMS = ("auth", "login", "logout", "passw", "secret", "token", "credential", "oauth", "session", "cookie",
@@ -248,7 +252,7 @@ def decide(whole: str, lowered: str, ordered: list[str], files: list[str], rules
     masked, since a reason names the word. lowered: the prose of its first CAP characters, which the keywords read. A
     security word raises the class to security unless the path class requires more reviews, and FORMER_WORDS's class
     wins when it requires more reviews."""
-    security = security_paths(ordered, files, rules["security_globs"])
+    security = security_paths(ordered, files, [*rules["security_globs"], *CONFIG_GLOBS])
     areas = sorted({area(p) for p in ordered})
     why: list[str] = []
     klass = path_class(lowered, ordered, areas, security, rules, why)

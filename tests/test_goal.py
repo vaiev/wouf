@@ -107,10 +107,27 @@ class ClassifierTest(unittest.TestCase):
         self.assertEqual((plain["security"], plain["threat_model"]), ([], None))
 
     def test_default_globs_are_in_code_and_work_without_a_section(self) -> None:
-        self.assertEqual(classify.DEFAULT_SECURITY_GLOBS,
-                         (".agents/bin/**", "**/auth/**", "**/secret*", ".github/workflows/**"))
+        self.assertEqual(classify.DEFAULT_SECURITY_GLOBS, ("**/auth/**", "**/secret*"))
         self.assertEqual(classify.rules_of(configparser.ConfigParser()), classify.rules_of(None))
         self.assertEqual(classify.rules_of(None)["security_globs"], list(classify.DEFAULT_SECURITY_GLOBS))
+
+    def test_every_deny_root_of_the_gate_is_a_security_path_from_the_one_core_list(self) -> None:
+        from teamlib import core
+        self.assertEqual(len(classify.CONFIG_GLOBS), 2 * len(core.CONFIG_ROOTS))
+        self.assertIs(classify.CONFIG_ROOTS, core.CONFIG_ROOTS)
+        self.assertNotIn(".claude", Path(classify.__file__).read_text(encoding="utf-8"), "no second list of the roots")
+        own = configparser.ConfigParser(interpolation=None)
+        own.read_string("[classify]\nsecurity_globs = src/billing/**\n")
+        for root in core.CONFIG_ROOTS:
+            for path in (root + "x.json" if root.endswith("/") else root, "pkg/" + root + ("x" * root.endswith("/"))):
+                for rules in (None, classify.rules_of(own)):
+                    with self.subTest(path=path, own=rules is not None):
+                        found = classify.classify(f"Polish the wording in {path}", [*FILES, path], rules=rules)
+                        self.assertEqual((found["class"], found["security"]), ("security", [path]))
+                        self.assertEqual(classify.class_of("Polish the wording", [path], [path], rules)["class"],
+                                         "security")
+        found = classify.classify("Polish everything below .agents/skills/", [*FILES, ".agents/skills/brief.md"])
+        self.assertEqual((found["class"], found["security"]), ("security", [".agents/skills/**"]))
 
     def test_the_classify_section_overrides_globs_and_keywords(self) -> None:
         ini = configparser.ConfigParser(interpolation=None)

@@ -140,8 +140,8 @@ class GateTest(unittest.TestCase):
         self.assertIn("***", shown)
 
     def test_green_on_the_branch_head_without_keys(self) -> None:
-        result = self.gate('grep -q change file.txt && test -z "$ALPHA_KEY" && '
-                           'test "$(git diff --name-only $WOUF_BASE $WOUF_HEAD)" = file.txt && echo gate-ran',
+        result = self.gate('git grep -q change && test -z "$ALPHA_KEY" && '
+                           'test "$(git diff --name-only $WOUF_BASE $WOUF_HEAD | tr . _)" = file_txt && echo gate-ran',
                            ALPHA_KEY=KEY)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("green", result.stdout)
@@ -240,7 +240,9 @@ class GateTest(unittest.TestCase):
         branch(self.p, "attack", {"gate.sh": PLANT})
         branch(self.p, "victim", {"gate.sh": VICTIM})
         self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = sh gate.sh\n")
-        self.p.brief.write_text("Paths: gate.sh\nObjective: a gate\n")
+        # REL022 T-B: both branches change the file [flow] gate executes, which only Class security with that
+        # exact file in Paths may do.
+        self.p.brief.write_text("Class: security\nPaths: gate.sh\nObjective: a gate\n")
 
     def gate_of(self, task: str, ref: str, *extra: str) -> subprocess.CompletedProcess:
         return self.p.team("gate", task, "--repo", f"{self.p.root}@{ref}", "--base", self.base,
@@ -694,7 +696,7 @@ class FlowTest(unittest.TestCase):
                                ("review", FLOW_REVIEW), ("planner", FLOW_PLANNER)):
             (env / member).mkdir(parents=True)
             (env / member / "fake-cli.sh").write_text(script)
-        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = grep -q work file.txt\n")
+        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = git grep -q work\n")
         self.p.store_secret("ALPHA_KEY", KEY)
         self.p.brief.write_text("Class: standard\nPaths: file.txt\nObjective: change file.txt\n")
 
@@ -847,15 +849,15 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.kinds(), ["worker", "worker", "gate", "review"])
 
     def test_a_red_gate_goes_back_to_the_worker(self) -> None:
-        self.p.config.write_text(self.p.config.read_text().replace("gate = grep -q work file.txt",
-                                                                   "gate = test $(grep -c work file.txt) -ge 2"))
+        self.p.config.write_text(self.p.config.read_text().replace("gate = git grep -q work",
+                                                                   "gate = test $(git grep -h -c work) -ge 2"))
         self.plan("approve")
         result = self.start()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.kinds(), ["worker", "gate", "worker", "gate", "review"])
 
     def test_retry_runs_the_last_step_of_a_blocked_flow_again(self) -> None:
-        self.p.config.write_text(self.p.config.read_text().replace("gate = grep -q work file.txt", "gate = false"))
+        self.p.config.write_text(self.p.config.read_text().replace("gate = git grep -q work", "gate = false"))
         self.plan("approve")
         self.assertEqual(self.start().returncode, 1)
         self.assertEqual(self.kinds(), ["worker", "gate", "worker", "gate"])
@@ -870,6 +872,37 @@ class FlowTest(unittest.TestCase):
         result = self.start()
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("review", self.kinds())
+
+    def test_a_config_deny_goes_to_the_lead_and_starts_no_rework(self) -> None:
+        # REL022 T-F: a worker cannot allow host-executed configuration; the first such red gate ends the flow.
+        self.p.config.write_text(self.p.config.read_text() + "\n[gate]\nconfig_paths = file.txt\n")
+        self.plan("approve")
+        result = self.start()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.kinds(), ["worker", "gate"])
+        state = json.loads((self.p.root / ".agents" / "team" / "flows" / "T-40" / "state.json").read_text())
+        self.assertEqual(state["steps"][-1]["config_denied"], ["file.txt"])
+        said = result.stdout + result.stderr
+        self.assertIn("blocked", said)
+        for part in ("host-executed configuration: file.txt", "only the lead", "Class: security", "reverted"):
+            self.assertIn(part, said)
+        # The class that counts is the one the flow started with (series review, DECISIONS.md 33): the flow's brief.md
+        # edited to Class security, run again, stays blocked; a new flow with a Class security brief naming the file
+        # passes the gate and gets the reviews of that class.
+        self.p.brief.write_text("Class: security\nPaths: file.txt\nObjective: change file.txt\n")
+        flow_brief = self.p.root / ".agents" / "team" / "flows" / "T-40" / "brief.md"
+        flow_brief.write_text(self.p.brief.read_text())
+        self.plan("approve", "approve")
+        done = self.flow("--retry")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("a new flow", done.stdout + done.stderr)
+        self.assertEqual(self.kinds(), ["worker", "gate"])
+        fresh = self.p.team("flow", "T-41", "--brief", str(self.p.brief), "--repo", str(self.p.root))
+        self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+        state = json.loads((self.p.root / ".agents" / "team" / "flows" / "T-41" / "state.json").read_text())
+        self.assertEqual([(step["kind"], step.get("outcome")) for step in state["steps"]][:3],
+                         [("worker", "done"), ("gate", "green"), ("review", "done")])
+        self.assertEqual((state["class"], [step["kind"] for step in state["steps"]].count("review")), ("security", 2))
 
     def test_a_flow_starts_once(self) -> None:
         self.plan("approve")

@@ -674,7 +674,8 @@ class SafeJsonTest(unittest.TestCase):
 
 
 class ReceiptEventTest(unittest.TestCase):
-    """receipt.signed and receipt.resigned (docs/RECEIPTS.md): exactly task, landed, reviewed and sha256."""
+    """receipt.signed, receipt.resigned and receipt.countersigned (REL022 T-M: a person's signature was added to the
+    stored attestation): exactly task, landed, reviewed and sha256."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -695,6 +696,7 @@ class ReceiptEventTest(unittest.TestCase):
         return [line for path in self.events.glob("*.jsonl") for line in path.read_bytes().splitlines()]
 
     def test_both_kinds_take_exactly_their_four_keys(self) -> None:
+        self.assertEqual(self.log.RECEIPT_EVENTS, ("receipt.signed", "receipt.resigned", "receipt.countersigned"))
         for kind in ("receipt.signed", "receipt.resigned"):
             event = self.log.event_append(kind, "lead", "T-1", self.data())
             self.assertEqual(event["data"], self.data())
@@ -714,7 +716,7 @@ class ReceiptEventTest(unittest.TestCase):
                                                               "g" * size, " " + "a" * (size - 1), 1, None,
                                                               ["a" * size], "a" * (104 - size))]
         bad += [self.data(task="../x"), self.data(task=1), self.data(task="")]
-        for kind in ("receipt.signed", "receipt.resigned"):
+        for kind in ("receipt.signed", "receipt.resigned", "receipt.countersigned"):
             for data in bad:
                 with self.subTest(kind=kind, data=data), self.assertRaises(SystemExit):
                     self.log.event_append(kind, "lead", "T-1", data)
@@ -724,6 +726,23 @@ class ReceiptEventTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=20)
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(self.lines(), [])
+
+    def test_the_countersigned_kind_takes_exactly_the_same_four_keys(self) -> None:
+        event = self.log.event_append("receipt.countersigned", "lead", "T-1", self.data())
+        self.assertEqual((event["kind"], event["data"]), ("receipt.countersigned", self.data()))
+        done = subprocess.run([sys.executable, str(LOG), "event", "add", "receipt.countersigned", "--actor", "lead",
+                               "--task", "T-1", "--data", json.dumps(self.data(sha256="d" * 64))],
+                              capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for extra in ({"signer": "owner"}, {"keyid": "x"}, {"sig": "x"}, {"count": 2}):
+            done = subprocess.run([sys.executable, str(LOG), "event", "add", "receipt.countersigned", "--actor",
+                                   "lead", "--task", "T-1", "--data", json.dumps({**self.data(), **extra})],
+                                  capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(done.returncode, 0)
+        events, bad = self.log.event_read(next(self.events.glob("*.jsonl")))
+        self.assertEqual(([e["kind"] for e in events], bad), (["receipt.countersigned"] * 2, 0))
+        with self.assertRaises(ValueError):
+            self.log.event_validate("receipt.countersign", "lead", "T-1", self.data(), "local")
 
     def test_a_stored_receipt_event_with_another_key_is_malformed_when_read(self) -> None:
         self.log.event_append("receipt.signed", "lead", "T-1", self.data())

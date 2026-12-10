@@ -38,7 +38,13 @@ team-b namespaces="wouf-a2a" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 
 Only plain Ed25519 keys count: a line with another key type or with `cert-authority` is ignored, even where
 `ssh-keygen` would accept it, and `pack` refuses a signing key whose `.pub` file (needed next to it; the private
-key itself is never opened) is not `ssh-ed25519`.
+key itself is never opened) is not `ssh-ed25519`. Since 0.2.2 the line rule also skips a line that holds a single
+quote, a backslash or a control character other than a tab, and every line not in the one plain form that `docs/RECEIPTS.md`
+describes under "Which lines count".
+
+No sandbox (container, `bwrap`) receives the signing key or a signing socket; the lead process signs, and in `host`
+mode a bot runs as your own user and can read the key file. The lead's guard refuses the lead's own commands and
+file reads that name the key, `ssh-add` and `ssh-keygen -Y sign`; it is a string tripwire, not a boundary.
 
 Adding a line there is trusting a peer: the human does it, after checking the key's fingerprint with the peer's
 human over a second channel. Signing and checking need OpenSSH 8.1 or newer.

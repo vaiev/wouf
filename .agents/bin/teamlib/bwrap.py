@@ -692,15 +692,17 @@ def build_line(stage: Path, new: Path, line: str, egress: bool) -> tuple[int, st
 # ---------------------------------------------------------------- the gate (teamlib.gate.BOX)
 
 GATE_LIMITS = ["4g", "2"]
+GATE_LIMITED = [False]  # whether the last gate_run had a CPU and memory limit (gate.json's limits)
 
 
-def gate_check(ini) -> None:
+def gate_check(ini) -> str | None:
+    """Before a gate runs: a network other than none stops the helper; a sandbox that cannot start is returned as
+    the reason (teamlib.gate records the gate red and runs nothing), else None."""
     GATE_LIMITS[:] = [get(ini, "environment", "memory", "4g"), get(ini, "environment", "cpus", "2")]
     network = get(ini, "flow", "gate_network", "none") or "none"
     if network != "none":
         die(f"gate_network = {visible(network)} is refused in bwrap mode; use none")
-    if not bwrap_usable():
-        die(UNUSABLE)
+    return None if bwrap_usable() else UNUSABLE
 
 
 def gate_run(stage, cache, ref, head, command, start, script, limit, log) -> int:
@@ -718,6 +720,7 @@ def gate_run(stage, cache, ref, head, command, start, script, limit, log) -> int
             *(arg for key, value in env.items() for arg in ("--setenv", key, value)),
             "--", "timeout", "-k", "1", str(limit), "sh", "-c", setup]
     limited = limit_argv(argv, *GATE_LIMITS)
+    GATE_LIMITED[0] = limited is not argv
     return gate.run_masked(limited, log, limit + 10, env=scope_environment() if limited is not argv else {})
 
 

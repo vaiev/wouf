@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import TIME_FACTOR, isolate_wouf_env, writable_copy  # noqa: E402
 
 BIN = Path(__file__).resolve().parents[1] / '.agents' / 'bin'
+# Files that show a sample of the demo's output: every line of it that starts with '1. ' to '4. ',
+# 'refused: ' or 'verified' is a line of a real run, commit ids and key fingerprints aside.
+SAMPLES = (BIN.parents[1] / 'docs' / 'guide' / 'first-ten-minutes.md', BIN.parents[1] / 'README.md')
+SKIPPED = 'PASS (attestation step skipped)'
 sys.path.insert(0, str(BIN))
 MARKER = 'MARKER-team-config-of-another-team'
 MARKED_CONFIG = f'[team]\nname = {MARKER}\n[environment]\nengine = {MARKER}\n'
@@ -133,14 +138,14 @@ class DemoTest(unittest.TestCase):
             self.assertNotRegex(before_receipt.lower(),
                                 r'is missing|error|traceback|flags|no merge check command exists')
             self.assertNotRegex(done.stdout.lower(), r'is missing|error|traceback')
-            self.assertTrue(done.stdout.rstrip().endswith('PASS'))
+            self.assertEqual(done.stdout.rstrip().splitlines()[-1], SKIPPED if no_key_here() else 'PASS')
             self.assertIn(report['flags'][0], done.stdout)
             self.assertIn('0 model calls', done.stdout)
             self.assertIn('team gate', done.stdout)
             self.assertIn('team merge propose', done.stdout)
             if not no_key_here():
-                self.assertIn('$ team receipt make T-1 ', done.stdout)
-                self.assertIn('$ team verify ', done.stdout)
+                self.assertIn('$ team attest make T-1 ', done.stdout)
+                self.assertIn('$ team attest verify ', done.stdout)
 
     def test_demo_proposal_accepts_real_gate_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -155,7 +160,7 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stderr, '')
         self.assertNotRegex(done.stdout.lower(), r'is missing|unexpected|traceback')
-        self.assertTrue(done.stdout.rstrip().endswith('PASS'))
+        self.assertEqual(done.stdout.rstrip().splitlines()[-1], SKIPPED if no_key_here() else 'PASS')
         self.assertNotIn(MARKER, done.stdout + done.stderr)
 
     def test_demo_without_config_in_the_pack_with_team_dir_outside_it(self):
@@ -222,24 +227,74 @@ class DemoTest(unittest.TestCase):
         self.assertFalse(step['skipped'])
         commands = [r['command'] for r in step['results']]
         self.assertTrue(any(c.startswith('ssh-keygen -q -t ed25519 ') for c in commands), commands)
-        self.assertTrue(any(c.startswith('team receipt make T-1 --reviewed ') for c in commands), commands)
-        made = next(r for r in step['results'] if r['command'].startswith('team receipt make'))
+        self.assertTrue(any(c.startswith('team attest make T-1 --reviewed ') for c in commands), commands)
+        made = next(r for r in step['results'] if r['command'].startswith('team attest make'))
         self.assertEqual(made['code'], 0, made['output'])
         self.assertIn('stored team/receipts/', made['output'])
         good, bad = step['verify']['receipt'], step['verify']['tampered']
         self.assertEqual(good['code'], 0, good['output'])
-        self.assertTrue(good['command'].startswith('team verify '), good['command'])
+        self.assertTrue(good['command'].startswith('team attest verify '), good['command'])
         self.assertIn('ok signature: SHA256:', good['output'])
         self.assertIn('ok brief: brief hash', good['output'])
         self.assertTrue(good['output'].splitlines()[-1].startswith('verified '), good['output'])
-        self.assertIn('1 approval(s) on H', good['output'])
+        self.assertIn('1 bot approval(s) on H', good['output'])
+        # REL022 T-L: the stored attestation is a v2 body in a DSSE envelope, so the line is v2's. The demo has
+        # no writing run and one review on the host.
+        self.assertTrue(good['output'].splitlines()[-1].endswith(
+            "; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not "
+            'observed); 1 host-box run(s)'), good['output'])
+        self.assertNotIn('independent', good['output'])
         self.assertNotEqual(bad['code'], 0, bad['output'])
         self.assertIn('tampered.json', bad['command'])
         self.assertEqual(bad['output'].splitlines()[-1], 'refused: signature: invalid')
         self.assertEqual(sum(line.startswith('refused: ') for line in bad['output'].splitlines()), 1)
         self.assertIn('reviews.rounds[0].bot', step['tampered'])
+        # REL022 T-P: the unmodified stored file, verified by tree in a second repository with history of its own,
+        # against a parentless commit named by id, with the key's fingerprint from ssh-keygen -l (never from verify).
+        fingerprint = re.findall(r'SHA256:[A-Za-z0-9+/]{43}', step['results'][0]['output'])
+        self.assertEqual(len(fingerprint), 1, step['results'][0])
+        landed = made['output'].split()[1].rstrip(':')
+        fresh, other = step['verify']['fresh'], step['verify']['other_tree']
+        for result in (fresh, other):
+            words = result['command'].split()
+            self.assertEqual(words[:4], ['team', 'attest', 'verify', 'team/receipts/' + landed + '.json'], words)
+            options = dict(zip(words[4::2], words[5::2]))
+            self.assertEqual(set(options), {'--repo', '--commit', '--signers', '--key'}, words)
+            self.assertEqual((options['--repo'], options['--signers'], options['--key']),
+                             ('fresh', 'allowed_signers', fingerprint[0]), words)
+            self.assertRegex(options['--commit'], '^[0-9a-f]{40}$')
+            self.assertNotEqual(options['--commit'], landed)
+            self.assertIn('ok signature: ' + fingerprint[0], result['output'])
+        self.assertNotEqual(fresh['command'], other['command'])
+        self.assertEqual(fresh['code'], 0, fresh['output'])
+        self.assertTrue(fresh['output'].splitlines()[-1].startswith(
+            'verified-tree ' + fresh['command'].split('--commit ')[1].split()[0] + ' '), fresh['output'])
+        self.assertEqual(other['code'], 1, other['output'])
+        self.assertEqual(other['output'].splitlines()[-1], 'refused: subject: tree binding')
         for text in PRIVATE_KEY_TEXT:
             self.assertNotIn(text, done.stdout)
+
+    def test_a_tree_helper_that_gives_the_landed_tree_for_other_tree_fails_the_demo(self):
+        self.need_a_key()
+        # bin/team as a user runs it, with demo.fresh_tree giving the landed tree for both commits.
+        code = ('import runpy, sys\n'
+                'sys.path.insert(0, sys.argv[1])\n'
+                'from teamlib import demo\n'
+                'real = demo.fresh_tree\n'
+                'demo.fresh_tree = lambda root, landed, changed: real(root, landed, False)\n'
+                'sys.argv = [sys.argv[2], "demo", "--json"]\n'
+                'runpy.run_path(sys.argv[0], run_name="__main__")\n')
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, '-c', code, str(BIN), str(BIN / 'team')], cwd=folder,
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        report = json.loads(done.stdout)
+        self.assertFalse(report['ok'])
+        step = report['steps'][3]
+        self.assertFalse(step['ok'])
+        other = step['verify']['other_tree']
+        self.assertEqual(other['code'], 0, other)
+        self.assertTrue(other['output'].splitlines()[-1].startswith('verified-tree '), other)
 
     def test_receipt_step_prints_its_commands_and_no_private_key(self):
         self.need_a_key()
@@ -248,12 +303,38 @@ class DemoTest(unittest.TestCase):
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         receipt = done.stdout.split('\n4. ', 1)[1]
-        for line in ('$ ssh-keygen -q -t ed25519 ', '$ team receipt make T-1 ', '$ team verify ',
-                     '$ team verify tampered.json ', 'refused: signature: invalid', 'exit 1'):
+        for line in ('$ ssh-keygen -q -t ed25519 ', '$ team attest make T-1 ', '$ team attest verify ',
+                     '$ team attest verify tampered.json ', 'refused: signature: invalid', 'exit 1',
+                     '$ team attest verify team/receipts/', ' --repo fresh --commit ', ' --key SHA256:'):
             self.assertIn(line, receipt)
-        self.assertTrue(done.stdout.rstrip().endswith('PASS'))
+        results = re.findall(r'^(verified |refused: signature: invalid$|verified-tree |refused: subject: tree binding$)',
+                             receipt, re.M)
+        self.assertEqual(results, ['verified ', 'refused: signature: invalid', 'verified-tree ',
+                                   'refused: subject: tree binding'])
+        self.assertEqual(receipt.rstrip().splitlines()[-1], 'PASS')
+        self.assertEqual(receipt.split('\n\nA fake agent', 1)[0].rstrip().splitlines()[-1], 'PASS')
         for text in PRIVATE_KEY_TEXT:
             self.assertNotIn(text, done.stdout + done.stderr)
+
+    def test_every_sample_line_is_a_line_of_a_real_run(self):
+        self.need_a_key()
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, str(BIN / 'team'), 'demo'], cwd=folder,
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+        def plain(line):  # commit ids and key fingerprints differ on every run
+            return re.sub(r'\b[0-9a-f]{7,40}\b', 'ID', re.sub(r'SHA256:[A-Za-z0-9+/]{43}', 'SHA256:KEY', line))
+
+        real = {plain(line) for line in done.stdout.splitlines()}
+        prefixes = ('1. ', '2. ', '3. ', '4. ', 'refused: ', 'verified')
+        for path in SAMPLES:
+            text = path.read_text(encoding='utf-8')
+            sample = text[text.index('```text\nOffline demo:'):]
+            lines = [line for line in sample[:sample.index('\n```\n')].splitlines() if line.startswith(prefixes)]
+            self.assertEqual(len(lines), 8, (path, lines))  # four parts, verified and refused twice
+            for line in lines:
+                self.assertIn(plain(line), real, (path, line))
 
     def test_receipt_step_is_skipped_without_ssh_keygen(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -267,9 +348,9 @@ class DemoTest(unittest.TestCase):
             self.assertIsNotNone(shutil.which('git', path=str(tools)))
             done = self.demo_with(str(tools))
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertIn('\nreceipt: skipped, ssh-keygen not found\n', done.stdout)
+            self.assertIn('\nattestation: skipped, ssh-keygen not found\n', done.stdout)
             self.assertNotIn('$ ssh-keygen', done.stdout)
-            self.assertTrue(done.stdout.rstrip().endswith('PASS'))
+            self.assertEqual(done.stdout.rstrip().splitlines()[-1], SKIPPED)
             done = self.demo_with(str(tools), '--json')
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             report = json.loads(done.stdout)
@@ -289,10 +370,10 @@ class DemoTest(unittest.TestCase):
     def assert_skipped_at_the_key(self, path, reason):
         done = self.demo_with(path)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn('\nreceipt: skipped, ' + reason + '\n', done.stdout)
+        self.assertIn('\nattestation: skipped, ' + reason + '\n', done.stdout)
         self.assertNotIn('$ git -C repo', done.stdout)
-        self.assertNotIn('$ team receipt', done.stdout)
-        self.assertTrue(done.stdout.rstrip().endswith('PASS'))
+        self.assertNotIn('$ team attest', done.stdout)
+        self.assertEqual(done.stdout.rstrip().splitlines()[-1], SKIPPED)
         done = self.demo_with(path, '--json')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         report = json.loads(done.stdout)
@@ -320,7 +401,7 @@ class DemoTest(unittest.TestCase):
         self.assertFalse(report['ok'])
         step = report['steps'][3]
         self.assertEqual((step['ok'], step['skipped']), (False, False), step)
-        made = next(r for r in step['results'] if r['command'].startswith('team receipt make T-1 '))
+        made = next(r for r in step['results'] if r['command'].startswith('team attest make T-1 '))
         self.assertEqual(made['code'], 1, made)
         self.assertIn('ssh-keygen could not sign the receipt', made['output'])
 
@@ -350,7 +431,9 @@ class DemoTest(unittest.TestCase):
             self.assertTrue(json.loads(done.stdout)['steps'][3]['ok'])
             self.assertEqual(before, snapshot(root, skip={log}))
             calls = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertGreaterEqual(len(calls), 4, calls)  # make the key, its fingerprint, sign, verify (twice)
+        # make the key, its fingerprint, sign, verify (four times: the stored file, the copy, the two trees)
+        self.assertGreaterEqual(len(calls), 7, calls)
+        self.assertGreaterEqual(sum(c['argv'][:2] == ['-Y', 'verify'] for c in calls), 3, calls)
         self.assertTrue(any(c['argv'][:2] == ['-Y', 'sign'] for c in calls), calls)
         self.assertTrue(any(c['argv'][:2] == ['-Y', 'verify'] for c in calls), calls)
         temp = {c['home'] for c in calls}
@@ -361,7 +444,9 @@ class DemoTest(unittest.TestCase):
         for call in calls:
             self.assertIsNone(call['agent'], call)
             keys = [arg for at, arg in enumerate(call['argv']) if at and call['argv'][at - 1] == '-f']
-            if call['argv'][:2] != ['-Y', 'verify']:  # verify's -f is a copy of the signers file, in its own folder
+            # verify's -f is a copy of the signers file, in its own folder; so is find-principals', and
+            # check-novalidate takes no key at all (the two tell why the changed copy's signature was refused)
+            if call['argv'][0] != '-Y' or call['argv'][1] not in ('verify', 'find-principals', 'check-novalidate'):
                 self.assertTrue(keys and all(temp in (Path(call['cwd']) / key).parents for key in keys), call)
             self.assertNotIn(str(home), ' '.join(call['argv']), call)
 

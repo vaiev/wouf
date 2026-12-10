@@ -120,6 +120,30 @@ jobs:
             echo "::error::a bwrap test was skipped"
             exit 1
           fi
+  # The outside check: a stranger verifies a WOUF attestation with jq, base64, printf and ssh-keygen and no WOUF code
+  # (docs/RECEIPTS.md, "Checking without WOUF"), beside the signing and verify tests. Nothing is installed or fetched
+  # here; a missing tool fails the tests (WOUF_REQUIRE_OUTSIDE) and a skipped test fails the job.
+  interop:
+    runs-on: ${{ vars.WOUF_CI_RUNNER == 'self' && fromJSON('["self-hosted","wouf-ci"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Outside check, signing and verify tests (none may skip)
+        shell: bash
+        env:
+          WOUF_REQUIRE_OUTSIDE: '1'
+          # The test modules import their siblings by name, as scripts/test-parallel.py lets them.
+          PYTHONPATH: tests
+        run: |
+          python3 -m unittest tests.test_dsse_outside tests.test_dsse_sign tests.test_verify -v 2>&1 | tee /tmp/interop.log
+          if grep -Eq '\.\.\. skipped|skipped=' /tmp/interop.log; then
+            echo "::error::an interop test was skipped"
+            exit 1
+          fi
   install:
     needs: changes
     if: needs.changes.outputs.install == 'true'

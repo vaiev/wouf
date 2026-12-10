@@ -38,7 +38,7 @@ COMPLETE = {".agents/VERSION": "0.3.0\n", ".agents/upgrade/0.3.0.md": "# 0.3.0\n
             "tests/test_upgrade_0_3_0.py": PASSING}
 # gate.json of a gate with a command, as the base writes it (no complexity line in this suite's output).
 BASE_KEYS = {"task", "head", "base", "outside", "code", "started", "state", "why", "network", "command_sha256",
-             "ended"}
+             "ended", "config_paths", "config_denied", "sandbox", "limits"}
 
 
 def setUpModule() -> None:
@@ -81,8 +81,15 @@ class SeriesGateTest(unittest.TestCase):
         self.git("checkout", "-q", "-B", "work", base or self.main)
         return self.commit(files)
 
+    def paths(self, base: str) -> str:
+        """REL022 T-B: .agents/ is host-executed configuration, which the gate takes only from a brief of Class
+        security whose Paths names each such file exactly; ** covers the rest of the package."""
+        changed = self.git("diff", "--name-only", base, "work").split("\n")
+        return " ".join(["**", *filter(lambda name: name.startswith(".agents/"), changed)])
+
     def gate(self, lines: str = "", base: str | None = None) -> tuple[subprocess.CompletedProcess, dict]:
-        self.brief.write_text(f"Task: T-1\nObjective: one package of a change\n{lines}", encoding="utf-8")
+        self.brief.write_text(f"Task: T-1\nObjective: one package of a change\nClass: security\n"
+                              f"Paths: {self.paths(base or self.main)}\n{lines}", encoding="utf-8")
         done = self.p.team("gate", "T-1", "--repo", f"{self.repo}@work", "--base", base or self.main,
                            "--brief", str(self.brief))
         path = self.folder() / "gate.json"

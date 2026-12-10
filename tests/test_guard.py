@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,6 +19,7 @@ from support import isolate_wouf_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / ".agents" / "bin" / "guard"
+KEY_REASON = "the signing key: only team signs with it"
 
 
 def setUpModule() -> None:
@@ -28,6 +33,8 @@ class GuardTest(unittest.TestCase):
         self.secrets = Path(self.tmp.name) / "secret-store"
         self.team = Path(self.tmp.name) / "team"
         self.memory = Path(self.tmp.name) / "memory"
+        self.home = Path(self.tmp.name) / "home"
+        self.key = self.home / ".ssh" / "wouf-a2a"
         (self.project / ".agents").mkdir(parents=True)
         self.team.mkdir()
         self.secrets.mkdir()
@@ -39,7 +46,8 @@ class GuardTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_guard(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
-        env = {**os.environ, "AGENTS_PROJECT_DIR": str(self.project), "WOUF_TEAM_DIR": str(self.team)}
+        env = {**os.environ, "AGENTS_PROJECT_DIR": str(self.project), "WOUF_TEAM_DIR": str(self.team),
+               "HOME": str(self.home)}
         return subprocess.run(
             [sys.executable, "-I", str(GUARD), *args],
             input=stdin, capture_output=True, text=True, env=env, cwd=self.project,
@@ -171,6 +179,152 @@ class GuardTest(unittest.TestCase):
     def test_unknown_tools_pass(self) -> None:
         payload = {"tool_name": "WebSearch", "tool_input": {"query": "release notes"}}
         self.assertEqual(self.run_guard("hook", stdin=json.dumps(payload)).returncode, 0)
+
+    # ------------------------------------------------------------------------------------------ the signing key
+    def set_key(self, value: str = "~/.ssh/wouf-a2a", key: Path | None = None) -> Path:
+        """A stand-in for the team's key (never a real one) with its .pub, named by [federation] signing_key."""
+        key = key or self.key
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text("not a key\n", encoding="utf-8")
+        Path(f"{key}.pub").write_text("ssh-ed25519 AAAA test\n", encoding="utf-8")
+        with (self.team / "config.ini").open("a", encoding="utf-8") as ini:
+            ini.write(f"[federation]\nname = team-a\nsigning_key = {value}\n")
+        return key
+
+    def assert_key_blocked(self, result: subprocess.CompletedProcess) -> None:
+        self.assert_blocked(result)
+        self.assertIn(KEY_REASON, result.stderr)
+
+    def test_commands_naming_the_signing_key_are_blocked(self) -> None:
+        self.set_key()
+        for cmd in ("cat ~/.ssh/wouf-a2a", "cat $HOME/.ssh/wouf-a2a", 'cat "$HOME"/.ssh/wouf-a2a',
+                    "cat ${HOME}/.ssh/wouf-a2a", 'cat "$HOME/.ssh/wouf-a2a"', f"cat {self.key}", f"cat '{self.key}'",
+                    "cp ~/.ssh/wouf-a2a docs/k", "base64 < ~/.ssh/wouf-a2a", "cd ~ && cat .ssh/wouf-a2a",
+                    "bash -c 'cat ~/.ssh/wouf-a2a'", "ssh-keygen -y -f ~/.ssh/wouf-a2a", "cat ~/.ssh/wouf-a2a;",
+                    "cat ~/.ssh/wouf-a2a ~/.ssh/wouf-a2a.pub", "cat ~/.ssh/wouf-a2a.pub ~/.ssh/wouf-a2a",
+                    "cat ~/.ssh/wouf-a2a.publ"):
+            with self.subTest(cmd=cmd):
+                self.assert_key_blocked(self.run_guard("check-command", cmd))
+
+    def test_ssh_add_and_ssh_keygen_sign_are_blocked_once_a_key_is_set(self) -> None:
+        commands = ("ssh-add", "ssh-add -l", "ssh-add ~/.ssh/other", "/usr/bin/ssh-add -L", "echo ok; ssh-add",
+                    "bash -c 'ssh-add -l'", "ssh-keygen -Y sign -f k -n wouf-a2a file",
+                    "ssh-keygen -f k -n wouf-a2a -Y sign file", "ssh-keygen -Ysign -f k -n x f",
+                    "/usr/bin/ssh-keygen -Y 'sign' -f k", 'ssh-keygen -Y "sign" -f k', "ssh-keygen -Y  sign -f k",
+                    "ssh-keygen -q -Y sign -f k", "x=$(ssh-keygen -Y sign -f k -n x < f)")
+        for cmd in commands:
+            with self.subTest(cmd=cmd, key="unset"):
+                self.assertEqual(self.run_guard("check-command", cmd).returncode, 0)
+        self.set_key()
+        for cmd in commands:
+            with self.subTest(cmd=cmd):
+                self.assert_key_blocked(self.run_guard("check-command", cmd))
+
+    def test_the_public_key_and_the_team_commands_stay_allowed(self) -> None:
+        self.set_key()
+        for cmd in ("cat ~/.ssh/wouf-a2a.pub", f"cat {self.key}.pub", "ssh-keygen -l -f ~/.ssh/wouf-a2a.pub",
+                    "ssh-keygen -Y verify -f allowed -I team-a -n wouf-a2a -s x.sig < x",
+                    "ssh-keygen -Y check-novalidate -n wouf-a2a -s x.sig < x", "ssh-keygen -Y find-principals -s x -f a",
+                    ".agents/bin/team attest make T-1", ".agents/bin/team attest make T-1 --dry-run",
+                    ".agents/bin/federate pack team-b T-1", "python3 .agents/bin/team attest verify T-1",
+                    "git status", "cat ~/.ssh/wouf-a2a-notes.md", "ssh host uptime"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.run_guard("check-command", cmd).returncode, 0)
+
+    def test_without_a_signing_key_nothing_changes(self) -> None:
+        self.assertEqual(self.run_guard("check-command", "cat ~/.ssh/wouf-a2a").returncode, 0)
+
+    def test_a_signing_key_outside_home_is_named_by_its_path(self) -> None:
+        key = self.set_key(key=Path(self.tmp.name).resolve() / "keys" / "team-key",
+                           value=str(Path(self.tmp.name).resolve() / "keys" / "team-key"))
+        self.assert_key_blocked(self.run_guard("check-command", f"cat {key}"))
+        self.assert_key_blocked(self.run_guard("check-path", str(key)))
+        self.assertEqual(self.run_guard("check-command", f"cat {key}.pub").returncode, 0)
+
+    def test_the_signing_key_is_no_path_for_a_file_tool(self) -> None:
+        self.set_key()
+        link = self.project / "docs" / "link"
+        link.parent.mkdir()
+        link.symlink_to(self.key)
+        for path in ("~/.ssh/wouf-a2a", str(self.key), str(link), "docs/link"):
+            with self.subTest(path=path):
+                self.assert_key_blocked(self.run_guard("check-path", path))
+            for tool, tool_input in (("Read", {"file_path": path}), ("Grep", {"pattern": "KEY", "path": path}),
+                                     ("Glob", {"pattern": "*", "path": path}), ("Write", {"file_path": path}),
+                                     ("Edit", {"file_path": path})):
+                with self.subTest(path=path, tool=tool):
+                    payload = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(self.project)})
+                    self.assert_key_blocked(self.run_guard("hook", stdin=payload))
+
+    def test_the_signing_key_rule_comes_before_write_roots(self) -> None:
+        key = self.set_key(key=self.memory / "team-key", value=str(self.memory / "team-key"))
+        self.assert_key_blocked(self.run_guard("check-path", str(key)))
+        self.assertEqual(self.run_guard("check-path", f"{key}.pub").returncode, 0)
+        payload = {"tool_name": "Read", "tool_input": {"file_path": f"{key}.pub"}}
+        self.assertEqual(self.run_guard("hook", stdin=json.dumps(payload)).returncode, 0)
+
+    def test_a_key_value_that_does_not_resolve_keeps_every_other_rule(self) -> None:
+        """A link to itself (Path.resolve raises up to Python 3.12) and a NUL in the value (it raises everywhere):
+        the guard answers as it did, never with a traceback, which a hook would take for a yes (review T-I)."""
+        (self.home / ".ssh").mkdir(parents=True)
+        self.key.symlink_to("wouf-a2a")
+        for value in ("~/.ssh/wouf-a2a", "~/.ssh/a\x00b"):
+            (self.team / "config.ini").write_text(
+                f"[guard]\nsecret_dirs = {self.secrets}\n[federation]\nsigning_key = {value}\n", encoding="utf-8")
+            for cmd, code in (("rm -rf ~", 2), ("git push --force origin main", 2), ("git status", 0),
+                              (f"cat {self.secrets}/api.key", 2), ("ssh-add -l", 2)):
+                with self.subTest(value=value, cmd=cmd):
+                    result = self.run_guard("check-command", cmd)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+            with self.subTest(value=value, path="docs/x.md"):
+                self.assertEqual(self.run_guard("check-path", "docs/x.md").returncode, 0)
+        (self.team / "config.ini").write_text("[federation]\nsigning_key = ~/.ssh/wouf-a2a\n", encoding="utf-8")
+        self.assert_key_blocked(self.run_guard("check-command", "cat ~/.ssh/wouf-a2a"))
+
+    def test_ssh_keygen_sign_after_a_line_continuation_is_blocked(self) -> None:
+        self.set_key()
+        self.assert_key_blocked(self.run_guard("check-command", "ssh-keygen -f k -n wouf-a2a \\\n  -Y sign file"))
+        self.assertEqual(self.run_guard("check-command", "ssh-keygen -l -f k.pub\necho -Y sign").returncode, 0)
+
+    def test_an_unparsable_config_keeps_the_ssh_key_rule(self) -> None:
+        self.set_key()
+        (self.team / "config.ini").write_text("[guard\nno section here\n", encoding="utf-8")
+        for cmd in ("cat ~/.ssh/id_ed25519", "cat ~/.ssh/id_rsa"):
+            with self.subTest(cmd=cmd):
+                self.assert_blocked(self.run_guard("check-command", cmd))
+        # the whole guard refuses then (lead mode counts as on); the rule itself, asked alone, still answers
+        loader = importlib.machinery.SourceFileLoader("guard_under_test", str(GUARD))
+        guard = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        env = {"AGENTS_PROJECT_DIR": str(self.project), "WOUF_TEAM_DIR": str(self.team), "HOME": str(self.home)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(guard)
+            self.assertEqual(guard.signing_keys(), [])
+            self.assertEqual(guard.check_command("cat ~/.ssh/id_ed25519"), "reads secret material")
+            self.assertEqual(guard.check_command("cat .env"), "reads secret material")
+
+
+
+class SigningKeyDocsTest(unittest.TestCase):
+    """The docs say who can reach the signing key, in one sentence each, and promise no more (REL022 T-I)."""
+
+    def test_three_docs_say_who_reaches_the_key(self) -> None:
+        for name in ("docs/FEDERATION.md", "docs/guide/safety.md", "docs/guide/limits.md"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            with self.subTest(doc=name):
+                sentence = next((part for part in text.split(". ") if "signing socket" in part), "")
+                for phrase in ("No sandbox (container, `bwrap`) receives the signing key or a signing socket",
+                               "the lead process signs",
+                               "in `host` mode a bot runs as your own user and can read the key file"):
+                    self.assertIn(phrase, sentence)
+                self.assertIn("a string tripwire, not a boundary", text)
+                self.assertNotIn("out of reach", text.lower())
+
+    def test_setup_names_where_the_key_lies(self) -> None:
+        setup = (ROOT / ".agents" / "skills" / "setup.md").read_text(encoding="utf-8")
+        step = next(line for line in setup.splitlines() if "signing_key = ~/.ssh/wouf-a2a" in line)
+        self.assertIn("outside the project with mode 600", step)
+        self.assertEqual(len(re.findall(r"^## ", setup, re.M)), 6)
 
 
 if __name__ == "__main__":

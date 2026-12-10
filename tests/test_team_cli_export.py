@@ -925,7 +925,8 @@ class ContainerRunTest(unittest.TestCase):
         branch(self.p, "victim", {"gate.sh": VICTIM})
         self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = sh gate.sh\n")
         brief = self.p.root / "gate-brief.md"
-        brief.write_text("Paths: gate.sh\nObjective: a gate\n")
+        # REL022 T-B: the branches change the file [flow] gate executes: Class security, the exact file in Paths
+        brief.write_text("Class: security\nPaths: gate.sh\nObjective: a gate\n")
         gate = self.p.root / ".agents" / "team" / "env" / "gate"
         results = {}
         for task, ref in (("T-81", "attack"), ("T-82", "victim")):

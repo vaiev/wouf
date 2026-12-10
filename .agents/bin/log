@@ -523,10 +523,18 @@ EVENT_DATA_KEYS = {
     'a2a.refused': {'origin', 'code', 'count'},
     'merge.proposed': {'task', 'head', 'branch', 'verdict'},
     'merge.marked': {'task', 'head', 'branch', 'verdict'},
+    # The lead's record of who held merge authority for a proposed head (team merge yes): a claim, never proof.
+    # Its keys are exact, per authority (merge_authorized_check).
+    'merge.authorized': {'task', 'head', 'authority', 'decision', 'decision_sha256', 'by'},
 }
+# merge.authorized: the keys each authority holds next to task, head and authority, and the shape of each value.
+MERGE_AUTHORITY_KEYS = {'standing': ('decision', 'decision_sha256'), 'yes': ('by',)}
+MERGE_AUTHORIZED_SHAPES = {'head': r'[0-9a-f]{40}', 'decision': r'D-[0-9]{1,9}', 'decision_sha256': r'[0-9a-f]{64}',
+                           'by': r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}'}
 # Receipt events (docs/RECEIPTS.md): their data holds exactly task and these hex fields (landed and reviewed commit ids,
 # sha256 of the stored receipt file). Kept apart from EVENT_DATA_KEYS, whose kinds take any subset of their keys.
-RECEIPT_EVENTS = ('receipt.signed', 'receipt.resigned')
+# receipt.countersigned (REL022 T-M): a person's signature was added to the stored file; the sha256 is the new file's.
+RECEIPT_EVENTS = ('receipt.signed', 'receipt.resigned', 'receipt.countersigned')
 RECEIPT_EVENT_HEX = {'landed': 40, 'reviewed': 40, 'sha256': 64}
 EVENT_ORIGIN = re.compile(r'[0-9a-f]{12}')
 EVENT_CONTROL = re.compile(r'[\x00-\x09\x0b-\x1f\x7f-\x9f]')
@@ -602,6 +610,21 @@ def event_keys_check(kind, data) -> None:
         raise ValueError('receipt event landed and reviewed must be 40, sha256 64 lowercase hex characters')
 
 
+def merge_authorized_check(task, data) -> None:
+    """merge.authorized holds exactly task (the event's own), head (40 hex), authority, and decision with
+    decision_sha256 for standing or by for yes; nothing else, each of its own shape."""
+    authority = data.get('authority')
+    more = MERGE_AUTHORITY_KEYS.get(authority) if isinstance(authority, str) else None
+    if more is None or set(data) != {'task', 'head', 'authority', *more}:
+        raise ValueError('merge.authorized holds exactly task, head, authority and decision with decision_sha256 '
+                         '(standing) or by (yes)')
+    if not task or data['task'] != task:
+        raise ValueError('merge.authorized names the task of its event')
+    if not all(isinstance(data[k], str) and re.fullmatch(MERGE_AUTHORIZED_SHAPES[k], data[k], re.ASCII)
+               for k in ('head', *more)):
+        raise ValueError('merge.authorized takes a 40-hex head, a D-<n> decision with its sha256, or a handle')
+
+
 def event_validate(kind, actor, task, data, scope) -> None:
     if not isinstance(kind, str) or (kind not in EVENT_DATA_KEYS and kind not in RECEIPT_EVENTS):
         raise ValueError('unknown event kind')
@@ -630,6 +653,8 @@ def event_validate(kind, actor, task, data, scope) -> None:
     if kind.startswith('merge.') and not (
             isinstance(data.get('head'), str) and re.fullmatch(r'[0-9a-f]{7,40}', data['head'])):
         raise ValueError('merge head must be 7 to 40 lowercase hex characters')
+    if kind == 'merge.authorized':
+        merge_authorized_check(task, data)
 
 
 def event_pairs(pairs):

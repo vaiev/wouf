@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -543,6 +545,164 @@ class MergeTest(StateTest):
                          f"T-1 {OTHER[:12]} marked for the owner; the human merges")
         [event] = self.events("merge.marked")
         self.assertEqual(event["data"], {"task": "T-1", "head": OTHER, "branch": "wouf/T-1", "verdict": "approve"})
+
+
+class MergeYesTest(StateTest):
+    """team merge yes (REL022 T-C): the lead's record of who held merge authority for a proposed head. A claim the
+    lead typed, bound to the proposal and, for a standing yes, to the text of an approved owner decision."""
+
+    flow = MergeTest.flow
+
+    def proposed(self, task: str = "T-1") -> None:
+        self.team("task", "new", "x", "--class", "standard")
+        self.flow(task)
+        self.team("merge", "propose", task, "--head", HEAD)
+
+    def standing(self, title: str = "merge authority: small docs fixes", authority: str = "owner",
+                 approve: bool = True) -> str:
+        out = self.team("decision", "add", title, "--options", "yes", "no", "--why", "saves a round trip",
+                        "--risk", "a wrong merge", "--authority", authority)
+        number = out.split()[0]
+        if approve:
+            self.team("decision", "approve", number)
+        return number
+
+    def refused(self, *args: str, why: str) -> None:
+        before = self.events()
+        self.assertIn(why, self.team("merge", "yes", *args, code=2))
+        self.assertEqual(self.events(), before, "a refusal writes no event")
+
+    def test_a_yes_records_exactly_task_head_authority_and_by(self) -> None:
+        self.proposed()
+        out = self.team("merge", "yes", "T-1", "--head", HEAD, "--by", "owner")
+        self.assertEqual(out.strip(), f"T-1 {HEAD[:12]} merge authority recorded: yes by owner; "
+                                      "a claim, not proof; nothing merged")
+        [event] = self.events("merge.authorized")
+        self.assertEqual((event["actor"], event["task"]), ("lead", "T-1"))
+        self.assertEqual(event["data"], {"task": "T-1", "head": HEAD, "authority": "yes", "by": "owner"})
+
+    def test_a_standing_yes_records_the_decision_and_the_hash_of_its_text(self) -> None:
+        self.proposed()
+        number = self.standing()
+        [approved] = [e for e in self.events("decision.recorded") if e["data"]["status"] == "approved"]
+        text = " ".join(approved["data"][k] for k in ("title", "why", "next"))
+        out = self.team("merge", "yes", "T-1", "--head", HEAD, "--standing", number)
+        self.assertEqual(out.strip(), f"T-1 {HEAD[:12]} merge authority recorded: standing {number}; "
+                                      "a claim, not proof; nothing merged")
+        [event] = self.events("merge.authorized")
+        self.assertEqual(event["data"], {"task": "T-1", "head": HEAD, "authority": "standing", "decision": number,
+                                         "decision_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()})
+        self.assertIn("merge authority: small docs fixes", text)
+
+    def test_the_title_starts_with_merge_authority_as_a_whole_word(self) -> None:
+        # REL022 T-K: the prefix counts only where the title ends there or a space or a colon follows.
+        self.proposed()
+        for title in ("merge authorityX", "merge authority-less work", "merge authority.", "merge authorityship",
+                      "merge authority/docs", "merge authorities", "merge authority;docs"):
+            with self.subTest(title=title):
+                number = self.standing(title=title)
+                self.refused("T-1", "--head", HEAD, "--standing", number, why="title starting `merge authority`")
+        for title in ("merge authority", "merge authority: small docs fixes", "merge authority for docs",
+                      "merge authority:docs"):
+            with self.subTest(title=title):
+                number = self.standing(title=title)
+                out = self.team("merge", "yes", "T-1", "--head", HEAD, "--standing", number)
+                self.assertIn(f"merge authority recorded: standing {number};", out)
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "needs sha256sum for the documented shell line")
+    def test_the_documented_shell_line_gives_the_decision_sha256(self) -> None:
+        # REL022 T-K: docs/RECEIPTS.md gives the recipe for decision_sha256 as one shell line; run here as written.
+        page = (SOURCE.parent / "docs" / "RECEIPTS.md").read_text(encoding="utf-8")
+        lines = [line for line in page.splitlines() if line.startswith("printf ") and "sha256sum" in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.proposed()
+        for title, why, more in (("merge authority: small docs fixes", "saves a round trip", []),
+                                 ("merge authority", "saves a caf\u00e9 round trip", ["--next", "ask again in May"])):
+            with self.subTest(title=title):
+                out = self.team("decision", "add", title, "--options", "yes", "no", "--why", why, "--risk",
+                                "a wrong merge", "--authority", "owner", *more)
+                number = out.split()[0]
+                self.team("decision", "approve", number, "--note", "a note is not covered")
+                self.team("merge", "yes", "T-1", "--head", HEAD, "--standing", number)
+                recorded = self.events("merge.authorized")[-1]["data"]["decision_sha256"]
+                # The three texts as the decision's record holds them: without --next the store wrote its own.
+                record = [e["data"] for e in self.events("decision.recorded")
+                          if e["data"]["number"] == int(number[2:]) and e["data"]["status"] == "approved"][-1]
+                self.assertEqual((record["title"], record["why"]), (title, why))
+                self.assertEqual(record["next"], more[1] if more else "human, approve or reject")
+                env = {"PATH": os.environ["PATH"], **{key: record[key] for key in ("title", "why", "next")}}
+                done = subprocess.run(["sh", "-c", lines[0]], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, recorded), done.stderr)
+                self.assertEqual(recorded, hashlib.sha256(" ".join(env[k] for k in ("title", "why", "next"))
+                                                          .encode("utf-8")).hexdigest())
+
+    def test_refused_without_a_proposal_or_for_another_head(self) -> None:
+        self.team("task", "new", "x", "--class", "standard")
+        self.refused("T-1", "--head", HEAD, "--by", "owner", why="no merge proposal for T-1")
+        self.flow("T-1")
+        self.team("merge", "propose", "T-1", "--head", HEAD)
+        self.refused("T-1", "--head", OTHER, "--by", "owner", why="is not the proposed head")
+        self.refused("T-2", "--head", HEAD, "--by", "owner", why="no merge proposal for T-2")
+        for short in (HEAD[:39], HEAD[:12], HEAD.upper(), HEAD + "0", "main", ""):
+            with self.subTest(head=short):
+                self.refused("T-1", "--head", short, "--by", "owner", why="40 lowercase hex")
+        # A newer proposal wins: the old head has no authority to record.
+        self.flow("T-1", head=OTHER)
+        self.team("merge", "propose", "T-1", "--head", OTHER)
+        self.refused("T-1", "--head", HEAD, "--by", "owner", why="is not the proposed head")
+
+    def test_refused_for_a_decision_that_is_no_approved_owner_merge_authority(self) -> None:
+        self.proposed()
+        self.refused("T-1", "--head", HEAD, "--standing", "D-1", why="D-1 is not recorded")
+        pending = self.standing(approve=False)
+        self.refused("T-1", "--head", HEAD, "--standing", pending, why="status approved")
+        lead = self.standing(authority="lead", approve=False)  # decided by the lead: no human approved it
+        self.refused("T-1", "--head", HEAD, "--standing", lead, why="authority owner")
+        other = self.standing(title="release on Friday; merge authority stays with the owner")
+        self.refused("T-1", "--head", HEAD, "--standing", other, why="title starting `merge authority`")
+        cased = self.standing(title="Merge Authority: docs")
+        self.refused("T-1", "--head", HEAD, "--standing", cased, why="title starting `merge authority`")
+        rejected = self.standing(approve=False)
+        self.team("decision", "reject", rejected)
+        self.refused("T-1", "--head", HEAD, "--standing", rejected, why="status approved")
+        for bad in ("3", "D-", "d-1", "D-1 ", "D-x", ""):
+            with self.subTest(decision=bad):
+                self.refused("T-1", "--head", HEAD, "--standing", bad, why="usage: team merge")
+        self.assertEqual(self.events("merge.authorized"), [])
+
+    def test_refused_for_a_name_outside_the_handle_shape(self) -> None:
+        self.proposed()
+        for bad in ("", "-owner", ".owner", "the owner", "owner\n", "o" * 64, "öwner", "owner/x", "owner;x", "a\tb"):
+            with self.subTest(name=bad):
+                self.refused("T-1", "--head", HEAD, "--by", bad, why="--by takes a handle")
+        for good in ("o", "owner", "Owner.2_x-y", "0" + "o" * 62):
+            self.team("merge", "yes", "T-1", "--head", HEAD, "--by", good)
+        self.assertEqual([e["data"]["by"] for e in self.events("merge.authorized")],
+                         ["o", "owner", "Owner.2_x-y", "0" + "o" * 62])
+
+    def test_refused_with_both_options_or_neither(self) -> None:
+        self.proposed()
+        number = self.standing()
+        self.refused("T-1", "--head", HEAD, why="usage: team merge")
+        self.refused("T-1", "--head", HEAD, "--by", "owner", "--standing", number, why="usage: team merge")
+        self.refused("T-1", "--by", "owner", why="usage: team merge")
+        self.refused("--head", HEAD, "--by", "owner", why="usage: team merge")
+        self.refused("T-1", "--head", HEAD, "--by", "owner", "--by", "other", why="usage: team merge")
+        # --by and --standing belong to yes only.
+        self.assertIn("usage: team merge", self.team("merge", "mark", "T-1", "--head", HEAD, "--by", "owner", code=2))
+        self.assertEqual(self.events("merge.marked"), [])
+
+    def test_it_is_in_team_help_and_never_merges_pushes_or_signs(self) -> None:
+        self.assertIn("team merge yes T --head SHA (--standing D-N | --by NAME)", self.team("help"))
+        self.proposed()
+        refs = self.p.git("for-each-ref")
+        kinds = [e["kind"] for e in self.events()]
+        self.team("merge", "yes", "T-1", "--head", HEAD, "--by", "owner")
+        self.assertEqual(self.p.git("for-each-ref"), refs, "no ref moved, no note written")
+        self.assertEqual([e["kind"] for e in self.events()], [*kinds, "merge.authorized"])
+        self.assertFalse((self.team_dir / "receipts").exists() and list((self.team_dir / "receipts").iterdir()))
+        # The proposal is still the latest one: mark works on it as before.
+        self.team("merge", "mark", "T-1", "--head", HEAD)
 
 
 class ScheduleTest(StateTest):

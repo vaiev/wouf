@@ -1,24 +1,58 @@
 # WOUF
 
-**An agent team in a folder, set up with the AI tool you already use.**
+**Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.**
 
-WOUF runs AI agents as a team with a real separation of roles (one lead you talk to in your own agent CLI, a worker who makes the change, an independent reviewer who checks it), the bots each in their own isolated sandbox (a Docker or Podman container, or `bwrap` on Linux; with `mode = host`, without one), with a model-free gate (checks that run before any review), an egress allowlist (with `network = egress`, a bot reaches only the hosts it is allowed) and signed receipts for each landed change, exportable to in-toto. It is plain standard-library Python.
+Before any review, a check without a model compares the changed files with the brief and runs your tests. An approval counts only for the exact commit it names. Each landed change gets a signed landing attestation that anyone with the team's public key can check offline, without WOUF code.
+
+Each bot works in its own sandbox with nothing of your computer mounted, and no sandbox receives the signing key. With `network = egress` a bot reaches only the hosts on its list. The gate refuses a change to configuration your computer would execute unless the brief names that file. `mode = host` has no sandbox.
+
+An attestation shows what the team recorded and signed, not that the code is right. Roles and rules are instructions to models; only the sandbox, the gate, the exact-commit approval and the signature are checked by code.
+
+A review by a bot is a review by a model, not by a second person.
 
 ```bash
 git clone https://github.com/vaiev/wouf.git && cd wouf && python3 .agents/bin/team demo
 ```
 
-The demo runs offline and shows the model-free gate, an approval tied to an exact commit, a signed receipt verified offline, and a tampered copy refused (Python 3.9+ and git; the receipt step needs `ssh-keygen` and is skipped without it).
+The demo runs offline with a fake agent CLI and needs Python 3.9+ and git; part 4, the landing attestation, also needs `ssh-keygen` and is skipped without it (the run then ends `PASS (attestation step skipped)`). Lines it prints, with the others left out:
 
-It is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`. Bots run on Claude Code, Codex CLI or Antigravity. WOUF is only the example name; call your team whatever you like.
+```text
+Offline demo: disposable git repository, fake agent CLI, no model or network calls.
 
-## A receipt for each landed change
+1. Gate stops work outside Paths before review
+team: gate T-1 red: outside Paths: outside.txt
 
-Once the team has a signing key, the lead makes a receipt after each change lands, with `team receipt make`: a small signed file with the facts of that change. It shows that the files that landed are exactly the files that were tested and reviewed, which reviewers approved that exact version, and that the automatic checks (the gate) passed on it. If the command refuses, for example because a check is missing, the change stays merged without a receipt and the lead writes down why.
+2. Approval on A does not cover B
+Review parser: stale
 
-The receipt is signed with the team's SSH key, the same key that signs its messages to other teams (federation). Anyone with the team's public key can check it on their own computer, without a network, with `team verify SHA --signers FILE`, where SHA is the landed commit and FILE holds the team's public key in the form [docs/RECEIPTS.md](docs/RECEIPTS.md) shows; a copy with one field changed is refused, as the demo shows. To check, you need the WOUF pack (Python 3.9+), git, OpenSSH 8.7 or newer, and a copy (clone) of the repository with the receipt notes, `refs/notes/wouf-receipts`, fetched. In a clone that holds the landed and reviewed commits (as `team demo` shows, or your own team's repository), `team verify` prints `verified` (exit 0); the public vaiev/wouf repository is a fresh-history export, so for the receipts of the development repository a clone of it prints `partial` (exit 3): the signature and the record check out, but the reviewed and landed commits are not in that clone. It also exports to in-toto, a format that supply-chain security tools read (`team receipt export SHA --in-toto`).
+3. Within Paths and approved exact head
+T-1 proposed: demo 264b665381cd, review approve; nothing merged
 
-The fingerprint of the key that signs WOUF's own receipts is `SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w` (key type ED25519); it is published in this repository and on wouf.dev, and a careful user compares it with a second copy, for example the release note of the tag, and with the one `team verify` prints before trusting it. A receipt shows what the team recorded and signed, not that the code is right. How it works and what it does not prove: [docs/RECEIPTS.md](docs/RECEIPTS.md).
+4. Every landed change comes with a landing attestation
+verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
+refused: signature: invalid
+verified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
+refused: subject: tree binding
+PASS
+```
+
+WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`. You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux. Bots run on Claude Code, Codex CLI or Antigravity. WOUF is only the example name; call your team whatever you like.
+
+## A landing attestation for each landed change
+
+Once the team has a signing key, the lead runs `team attest make` after each change lands: it stores a landing attestation, a small file signed with the team's SSH key. `team attest verify` checks with it that the files that landed are the files that were tested and reviewed, which bots approved that exact commit, and that the gate passed on it; a copy with one field changed is refused, as the demo shows. For 0.2.2 the stored file is an in-toto Statement in a DSSE envelope, and `team attest export <id> --in-toto` prints it. The names before 0.2.2, `team receipt ...` and `team verify`, stay as aliases of the same commands.
+
+The fingerprint of the key that signs WOUF's own attestations is `SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w` (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag. An attestation shows what the team recorded and signed, not that the code is right ([docs/RECEIPTS.md](docs/RECEIPTS.md) says what else it does not prove). Checking needs the WOUF pack (Python 3.9+), git and `ssh-keygen` from OpenSSH 8.7 or newer; the check without WOUF needs `jq`, `base64` and `printf` beside `ssh-keygen`, run by bash.
+
+In your own team's clone the landed commit is there, and `team attest verify` checks the record against that commit. There exit 0 does not mean a pinned key: compare the fingerprint it prints, or pass `--key` there too. In a clone of the public vaiev/wouf repository, an export with a history of its own, only an attestation whose landed tree equals the tree of a released commit verifies, by tree, and only when you name that commit by its id and give the key's fingerprint from a source other than the clone:
+
+```sh
+team attest verify receipts/<landed id>.json --commit <full id of the release commit> --key SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w
+```
+
+Accept it only when it ends 0 and its final line starts `verified-tree` followed by the full id you passed. Checked without a named commit, the other attestations end `partial` (exit 3): the signature and the record check out, but no commit of the clone carries what they name; named against a release commit with another tree, they are refused (`refused: subject: tree binding`).
+
+[Checking without WOUF](docs/RECEIPTS.md#checking-without-wouf) is a recipe for bash with `jq`, `base64`, `printf` and `ssh-keygen` and no WOUF code; CI runs it on every pull request. It shows that this key signed these bytes for this team, with the fingerprint you take from outside the repository, and compares nothing with a clone. Generic DSSE tools such as cosign cannot check the SSH signature an attestation carries. A person can countersign the stored bytes with their own SSH key, which the lead adds with `team attest countersign`, and the option `--human-signers FILE` of `team attest verify` checks it against a file of people you keep yourself: it shows that a key holder countersigned.
 
 ## Quickstart (no technical background needed)
 

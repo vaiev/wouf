@@ -9,9 +9,11 @@ from __future__ import annotations
 import configparser
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,12 @@ CONFIG = ("[team]\nname = Werkstatt\n[federation]\nname = werkstatt\n[environmen
 PRIVATE = [proxy("127.0.0.1", "11434", "allowed", "private"), "egress-proxy: listening on port 3128"]
 PUBLIC = [proxy("api.example.com", "443", "allowed", "ok"), *PRIVATE]
 BRIDGE = {"mode": "container", "network": "bridge"}
+HOST = {"mode": "host"}
+NONCE = "5a" * 16  # the nonce team flow passed to its gate run
+V2 = receipt.SCHEMA_V2
+NO_AUTHORITY = {"kind": "unknown", "decision": None, "decision_sha256": None, "by": None, "head": "unknown"}
+# What gate.json and a flow's gate step hold since 0.2.2 (REL022 T-F, T-K) and a record of before lacks.
+SINCE_022 = ("sandbox", "limits", "nonce", "config_paths", "config_sha256")
 # Built from parts so this file holds no contiguous key.
 AWS = "AKIA" + "IOSFODNN7EXAMPL0"
 GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_NOSYSTEM": "1",
@@ -102,13 +110,14 @@ class Records(unittest.TestCase):
     # ------------------------------------------------------------ records
 
     def stage(self, bot: str, run_id: str, commit: str, lines: list | None = PRIVATE, spec: dict = CONTAINER,
-              block: str | None = None, runner: str = "alpha") -> dict:
-        """A run folder as the lead collects it; returns run_record of it, as flow_step keeps it."""
+              block: str | None = None, runner: str = "alpha", commits: bool | None = None) -> dict:
+        """A run folder as the lead collects it; returns run_record of it, as flow_step keeps it. run.json names a
+        branch as team run does: for a bot that commits (commits; by default the run under the task's own id)."""
         stage = self.team / "env" / bot / "tasks" / run_id
         stage.mkdir(parents=True, exist_ok=True)
         run = {**spec, "task": run_id, "member": bot, "name": f"Werkstatt {bot.title()}", "runner": runner,
                "model": "default", "tier": "strong", "commit": commit,
-               "branch": None if run_id != TASK else f"werkstatt/{TASK}"}
+               "branch": f"werkstatt/{TASK}" if (run_id == TASK if commits is None else commits) else None}
         (stage / "run.json").write_text(json.dumps(run))
         result = {"state": "done", "tokens": "1/2/3/4"}
         (stage / "result.json").write_text(json.dumps(result))
@@ -129,15 +138,17 @@ class Records(unittest.TestCase):
                            "tier": "strong", **kept, "status": "ready", "head": self.reviewed})
 
     def gate(self, head: str | None = None, base: str | None = None, network: str = "none",
-             event: bool = True, bound: bool = True) -> dict:
-        """A gate step as flow_step keeps it: gate.json as team gate writes it, read back by gate_step, and its
-        flow.step event (step_event; not bound: a gate event of before it carried head and base)."""
+             event: bool = True, bound: bool = True, **more) -> dict:
+        """A gate step as flow_step keeps it: gate.json as team gate writes it since 0.2.2 (in a container, with
+        limits, the flow's nonce and no changed configuration path; more: other values), read back by gate_step,
+        and its flow.step event (step_event; not bound: a gate event of before it carried head and base)."""
         log = self.root / "gate.log"
         log.write_text("2 files, 30 functions, 0 failures\n")
         ini = ini_of(CONFIG + f"gate_network = {network}\n")
         result = {"task": TASK, "head": head or self.reviewed, "base": base or self.base, "outside": [], "code": 0,
-                  "state": "green", "why": "gate command passed",
-                  **ev.gate_record(ini, "scripts/pre-gate.sh", log, "a.txt\0")}
+                  "state": "green", "why": "gate command passed", "sandbox": "container", "limits": "yes",
+                  "nonce": NONCE, "config_paths": [], "config_denied": [],
+                  **ev.gate_record(ini, "scripts/pre-gate.sh", log, "a.txt\0"), **more}
         step = {"kind": "gate", "outcome": "green", "head": result["head"], "why": result["why"],
                 **ev.gate_step(result)}
         self.steps.append(step)
@@ -185,17 +196,18 @@ class Records(unittest.TestCase):
         self.review(2)
         self.flow()
 
-    def build(self, landed: str, reviewed: str | None = None, **opts) -> dict:
+    def build(self, landed: str, reviewed: str | None = None, schema: str | None = None, **opts) -> dict:
         o = {"--reviewed": reviewed or self.reviewed, "--landed": landed, "--repo": None, "--repo-name": "wouf",
              "--pr": 7, "--brief": None, **opts}
-        body = attest.build(self.ini, TASK, o)
+        body = attest.build(self.ini, TASK, o) if schema is None else attest.build(self.ini, TASK, o, schema)
+        self.assertEqual(body["schema"], schema or "wouf.receipt.v1")  # without a schema: v1, as 0.2.1 stored
         receipt.check_receipt(body)  # the R1 contract, again
         receipt.check_receipt(json.loads(receipt.canonical(body)))
         return body
 
-    def refused(self, landed: str, text: str, **opts) -> str:
+    def refused(self, landed: str, text: str, schema: str | None = None, **opts) -> str:
         with self.assertRaises(receipt.Refused) as caught:
-            self.build(landed, **opts)
+            self.build(landed, schema=schema, **opts)
         message = str(caught.exception)
         self.assertIn(text, message)
         self.assertEqual(len(message.splitlines()), 1)
@@ -421,6 +433,483 @@ class GateTest(Records):
         self.refused(self.squash(), "the gate's base is not change.base")
 
 
+class V2Test(Records):
+    """The v2 body (REL022 T-K): v1 and the new evidence fields, each from a record or unknown. make stores v1."""
+
+    def authorized(self, actor: str = "lead", task: str = TASK, head: str | None = None, **who) -> None:
+        """A merge.authorized event as team merge yes writes it (bin/log takes it from any actor)."""
+        state.store().event_append("merge.authorized", actor, task,
+                                   {"task": task, "head": head or self.reviewed, **who})
+
+    def old_gate_step(self) -> None:
+        """The flow's gate step as a flow of before 0.2.2 left it."""
+        step = next(step for step in self.steps if step["kind"] == "gate")
+        for key in SINCE_022:
+            del step[key]
+        self.flow()
+
+    def test_the_v2_body_is_the_v1_body_and_the_new_fields(self) -> None:
+        self.happy()
+        landed = self.squash()
+        with mock.patch.object(attest, "stamp", return_value=attest.stamp()):
+            v1, v2 = self.build(landed), self.build(landed, schema=V2)
+        self.assertEqual(v2["change"]["base_tree"], self.git("rev-parse", f"{self.base}^{{tree}}"))
+        self.assertEqual({key: v2["gate"][key] for key in receipt.V2_ADDS["gate"]},
+                         {"sandbox": "container", "limits": "yes", "config_paths": 0,
+                          "config_sha256": hashlib.sha256(b"").hexdigest()})
+        self.assertEqual([run["box"] for run in v2["runs"]], ["container"] * 3)
+        self.assertEqual(v2["authority"], NO_AUTHORITY)
+        self.assertEqual(v2["independence"], {"same_bot": False, "same_runner": False, "same_vendor": False,
+                                              "same_model": "unknown", "boxed": True})
+        self.assertNotIn("nonce", v2["gate"])
+        self.assertNotIn(NONCE, receipt.canonical(v2).decode())
+        # Without what v2 adds, and under v1's name, it is the v1 body byte for byte.
+        less = copy.deepcopy(v2)
+        for part, keys in (("change", receipt.V2_ADDS["change"]), ("gate", receipt.V2_ADDS["gate"])):
+            for key in keys:
+                del less[part][key]
+        self.assertEqual([(run["role"], run["commits"]) for run in v2["runs"]],
+                         [("worker", True), ("review", False), ("review", False)])
+        for run in less["runs"]:
+            for key in receipt.V2_ADDS["run"]:
+                del run[key]
+        for key in receipt.V2_ADDS["top"]:
+            del less[key]
+        less["schema"] = v1["schema"]
+        self.assertEqual(receipt.canonical(less), receipt.canonical(v1))
+        self.refused(landed, "the schema must be wouf.receipt.v1 or wouf.receipt.v2", schema="wouf.receipt.v3")
+
+    def test_authority_is_the_leads_newest_own_record_for_the_reviewed_head(self) -> None:
+        self.happy()
+        landed = self.squash()
+        digest = "ab" * 32
+        self.authorized(authority="standing", decision="D-3", decision_sha256=digest)
+        standing = {**NO_AUTHORITY, "kind": "standing", "decision": "D-3", "decision_sha256": digest,
+                    "head": self.reviewed}
+        self.assertEqual(self.build(landed, schema=V2)["authority"], standing)
+        self.authorized(authority="yes", by="owner")  # standing and yes may both be there: the newest counts
+        yes = {**NO_AUTHORITY, "kind": "yes", "by": "owner", "head": self.reviewed}
+        self.assertEqual(self.build(landed, schema=V2)["authority"], yes)
+        self.authorized(authority="standing", decision="D-3", decision_sha256=digest)
+        self.assertEqual(self.build(landed, schema=V2)["authority"], standing)
+        # A record for another head, of another task or by another actor is not the lead's for this head.
+        self.authorized(head=self.base, authority="yes", by="other-head")
+        self.authorized(task="T-8", authority="yes", by="other-task")
+        self.authorized(actor="worker", authority="yes", by="a-bot")
+        self.authorized(actor="human", authority="yes", by="a-human")
+        self.assertEqual(self.build(landed, schema=V2)["authority"], standing)
+        self.assertNotIn("authority", self.build(landed))
+
+    def test_without_the_leads_own_record_for_the_reviewed_head_authority_is_unknown(self) -> None:
+        self.happy()
+        landed = self.squash()
+        self.assertEqual(self.build(landed, schema=V2)["authority"], NO_AUTHORITY)
+        self.authorized(head=self.base, authority="yes", by="owner")
+        self.authorized(task="T-8", authority="yes", by="owner")
+        for actor in ("worker", "review", "human", "team"):
+            self.authorized(actor=actor, authority="yes", by="owner")
+        self.assertEqual(self.build(landed, schema=V2)["authority"], NO_AUTHORITY)
+
+    def test_a_record_of_another_shape_is_unknown_never_a_guess(self) -> None:
+        # bin/log refuses these on append; a file written by hand could hold them. The newest one is the record.
+        self.happy()
+        landed = self.squash()
+        yes = {"task": TASK, "head": self.reviewed, "authority": "yes", "by": "owner"}
+        standing = {"task": TASK, "head": self.reviewed, "authority": "standing", "decision": "D-3",
+                    "decision_sha256": "ab" * 32}
+        bad = [{**yes, "by": "the owner"}, {**yes, "by": ""}, {**yes, "by": None}, {**yes, "by": ["owner"]},
+               {**yes, "by": "unknown"},  # nobody is named: that is kind unknown, not a yes
+               {**yes, "decision": "D-3"}, {**yes, "note": "x"}, {k: v for k, v in yes.items() if k != "by"},
+               {**yes, "authority": "unknown"}, {**yes, "authority": ["yes"]}, {**yes, "authority": "owner"},
+               {**standing, "decision": "3"}, {**standing, "decision_sha256": "unknown"}, {**standing, "by": "owner"},
+               {k: v for k, v in standing.items() if k != "decision_sha256"}, {**standing, "decision": None},
+               {"task": TASK, "head": self.reviewed, "authority": "unknown"}]
+        real = attest.lead_events()
+        for data in bad:
+            with self.subTest(data=data):
+                event = {"kind": "merge.authorized", "actor": "lead", "scope": "local", "task": TASK, "data": data}
+                good = {**event, "data": yes}
+                with mock.patch.object(attest, "lead_events", return_value=[*real, good, event]):
+                    self.assertEqual(self.build(landed, schema=V2)["authority"], NO_AUTHORITY)
+                with mock.patch.object(attest, "lead_events", return_value=[*real, event, good]):
+                    self.assertEqual(self.build(landed, schema=V2)["authority"]["kind"], "yes")
+
+    def test_the_box_of_each_run_comes_from_its_step_and_a_host_review_is_not_boxed(self) -> None:
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2, spec=HOST, lines=None)
+        self.flow()
+        body = self.build(self.squash(), schema=V2)
+        self.assertEqual([(run["run"], run["box"]) for run in body["runs"]],
+                         [(TASK, "container"), (f"{TASK}.r1", "container"), (f"{TASK}.r2", "host")])
+        self.assertIs(body["independence"]["boxed"], False)
+        self.assertEqual(body["flags"], {})
+
+    def test_a_host_worker_is_not_boxed_either(self) -> None:
+        self.worker(spec=HOST, lines=None)
+        self.gate()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        body = self.build(self.squash(), schema=V2)
+        self.assertEqual([run["box"] for run in body["runs"]], ["host", "container", "container"])
+        self.assertIs(body["independence"]["boxed"], False)
+
+    def test_a_step_without_a_box_is_unknown_and_a_review_takes_it_from_its_own_run_json(self) -> None:
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2, spec=HOST, lines=None)
+        for step in self.steps:
+            step.pop("box", None)  # as a flow of before 0.2.2 left its steps
+        self.flow()
+        landed = self.squash()
+        # A review run id never repeats, so its run.json is the record of that run; a worker's may be a later
+        # attempt's, so nothing says what this one ran in.
+        body = self.build(landed, schema=V2)
+        self.assertEqual([run["box"] for run in body["runs"]], ["unknown", "container", "host"])
+        self.assertIs(body["independence"]["boxed"], False)
+        for word in ("Container", "vm", 1, None, ["container"]):
+            self.steps[0]["box"] = word
+            self.flow()
+            self.assertEqual(self.build(landed, schema=V2)["runs"][0]["box"], "unknown", repr(word))
+        # A review whose event is missing has no record beside its step: the step's word stands, and without one
+        # the box is unknown.
+        self.setUp()
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2)
+        self.review(3, event=False)
+        self.flow()
+        self.assertEqual(self.build(self.squash(), schema=V2)["runs"][3]["box"], "container")
+        self.steps[-1].pop("box")
+        self.flow()
+        body = self.build(self.squash(), schema=V2)
+        self.assertEqual(body["runs"][3]["box"], "unknown")
+        self.assertIs(body["independence"]["boxed"], True)  # that review does not count
+
+    def test_a_step_edited_to_another_box_than_its_run_json_is_refused(self) -> None:
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2, spec=HOST, lines=None)
+        review = self.steps[-1]
+        review["box"] = "container"  # the run.json of the counting review says host
+        review["egress"]["mode"] = "none"
+        self.flow()
+        landed = self.squash()
+        self.refused(landed, f"flow step {TASK}.r2 names another box than its run.json", schema=V2)
+        review.pop("box")  # nor does a removed box hide the host: the run.json is the record
+        self.flow()
+        self.refused(landed, "egress.mode must agree on host", schema=V2)
+        self.build(landed)  # v1 holds no box and builds as before
+
+    def test_a_step_whose_run_json_a_rerun_replaced_keeps_its_word(self) -> None:
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2)
+        self.stage("worker", TASK, self.reviewed, spec=HOST, lines=None)  # a later run of the same bot and task
+        self.flow()
+        self.assertEqual(self.build(self.squash(), schema=V2)["runs"][0]["box"], "container")
+
+    def test_a_bot_that_is_no_text_in_a_step_is_refused_not_a_crash(self) -> None:
+        # From reviews A and B, round 1: a hand-edited state.json may hold a list or an object as a step's bot. The
+        # lookups of the step's run event (egress_kept, box_held) took it as a key and raised TypeError.
+        def edited(at: int, bad, third: bool):
+            self.steps.clear()
+            self.happy()
+            if third:  # a review step without a proxy log: only box_held looks its event up
+                self.review(3, spec=HOST, lines=None)
+            self.steps[at]["bot"] = bad
+            self.flow()
+        landed = None
+        cases = (("the worker step", 0, False, TASK), ("a review step with a proxy log", 2, False, f"{TASK}.r1"),
+                 ("a review step without one", -1, True, f"{TASK}.r3"))
+        for bad in (["review"], {"a": 1}):
+            for name, at, third, _ in cases:
+                for schema in (None, V2):
+                    with self.subTest(bot=bad, step=name, schema=schema):
+                        edited(at, bad, third)
+                        landed = landed or self.squash()
+                        self.refused(landed, "", schema=schema)  # Refused, and no other exception
+        # An empty list or object reads as a step without a bot: nothing of the step is believed without its event.
+        for bad in ([], {}):
+            for name, at, third, run_id in cases:
+                for schema in (None, V2):
+                    with self.subTest(bot=bad, step=name, schema=schema):
+                        edited(at, bad, third)
+                        body = self.build(landed, schema=schema)
+                        (run,) = [run for run in body["runs"] if run["run"] == run_id]
+                        self.assertEqual((run["bot"], run["egress"]["log"]), ("unknown", None if third else "unknown"))
+                        self.assertEqual([item["counts"] for item in body["reviews"]["rounds"]
+                                          if item["run"] == run_id], [] if run_id == TASK else [False])
+
+    def test_a_scout_run_alone_is_no_writer_and_nothing_is_known_of_independence(self) -> None:
+        # From review A, round 1: the change was written outside any recorded run (a closed flow, the gate by
+        # hand, two reviews outside the flow). The scout's tool and box say nothing of who wrote it.
+        nothing = dict.fromkeys(receipt.INDEPENDENCE_KEYS, "unknown")
+        self.stage("scout", f"{TASK}.scout", self.base)
+        self.event(f"{TASK}.scout", "scout", self.base)
+        self.gate(event=False)
+        self.steps.clear()
+        self.review(1, flow=False)
+        self.review(2, flow=False)
+        self.flow(status="closed", closed=ClosedFlowTest.CLOSED)
+        landed = self.squash()
+        body = self.build(landed, schema=V2)
+        self.assertEqual([(run["run"], run["role"]) for run in body["runs"]],
+                         [(f"{TASK}.r1", "review"), (f"{TASK}.r2", "review"), (f"{TASK}.scout", "scout")])
+        self.assertEqual(body["reviews"]["approved"], 2)
+        self.assertEqual(body["independence"], nothing)
+        self.worker()  # with the worker's run recorded too, the same record states the separation
+        self.steps.clear()
+        self.flow(status="closed", closed=ClosedFlowTest.CLOSED)
+        body = self.build(landed, schema=V2)
+        self.assertIn((TASK, "worker"), [(run["run"], run["role"]) for run in body["runs"]])
+        self.assertEqual(body["independence"], {"same_bot": False, "same_runner": False, "same_vendor": False,
+                                                "same_model": "unknown", "boxed": True})
+
+    def by_hand(self, bot: str, runner: str = "alpha", commits: bool = False) -> None:
+        """`team run <bot> T-9`: a run outside any flow under the task's own id, its event and its run.json."""
+        self.stage(bot, TASK, self.base, runner=runner, commits=commits)
+        self.event(TASK, bot, f"werkstatt/{TASK}" if commits else self.base)
+
+    def outside(self) -> str:
+        """A closed flow, the gate by hand and two counting reviews outside the flow; returns the landed commit."""
+        self.gate(event=False)
+        self.steps.clear()
+        self.review(1, flow=False)
+        self.review(2, flow=False)
+        self.flow(status="closed", closed=ClosedFlowTest.CLOSED)
+        return self.squash()
+
+    def test_a_bot_that_cannot_commit_run_by_hand_under_the_task_id_is_no_writer(self) -> None:
+        # From reviews C and D, round 2 (DECISIONS 22): such a run is named worker by its run id alone. Its own
+        # run.json holds no branch, so nothing shows a writer, whatever its role says.
+        nothing = dict.fromkeys(receipt.INDEPENDENCE_KEYS, "unknown")
+        landed = None
+        for bot in ("scout", "decide", "planner", "research"):
+            with self.subTest(bot=bot):
+                self.by_hand(bot)
+                landed = landed or self.outside()
+                body = self.build(landed, schema=V2)
+                self.assertEqual([(r["run"], r["role"], r["bot"], r["commits"]) for r in body["runs"]][0],
+                                 (TASK, "worker", bot, False))
+                self.assertEqual(body["reviews"]["approved"], 2)
+                self.assertEqual(body["independence"], nothing)
+                self.assertEqual(receipt.parties(body["runs"], body["reviews"]["rounds"])[0], [])
+                self.assertEqual(self.build(landed)["runs"][0]["role"], "worker")  # v1 is as it was
+        # The control: the worker run by hand under the same id, which could commit, gives the separation.
+        self.by_hand("worker", commits=True)
+        body = self.build(landed, schema=V2)
+        self.assertEqual(body["runs"][0]["commits"], True)
+        self.assertEqual(body["independence"], {"same_bot": False, "same_runner": False, "same_vendor": False,
+                                                "same_model": "unknown", "boxed": True})
+
+    def test_a_later_run_that_cannot_commit_hides_no_shared_runner_behind_a_false(self) -> None:
+        # From review C, round 2: the worker ran by hand on the reviewers' runner, then a scout ran under the same
+        # id on another one. The newest event is the record of that run id: no writer is shown, and no `false`.
+        self.by_hand("worker", runner="beta", commits=True)
+        landed = self.outside()
+        before = self.build(landed, schema=V2)["independence"]
+        self.assertEqual((before["same_runner"], before["same_vendor"]), (True, True))
+        self.by_hand("scout", runner="alpha")
+        after = self.build(landed, schema=V2)
+        self.assertEqual([(r["bot"], r["commits"]) for r in after["runs"] if r["run"] == TASK], [("scout", False)])
+        self.assertEqual(after["independence"], dict.fromkeys(receipt.INDEPENDENCE_KEYS, "unknown"))
+
+    def test_known_limit_independence_speaks_of_the_listed_runs_only(self) -> None:
+        # DECISIONS 22, addendum (review E, round 3), a documented limit and no claim of more: outside a flow the
+        # body lists the newest run of a run id. The worker ran on the reviewers' runner, then the bugfixer under
+        # the same id on another: the body holds the bugfixer alone, and `false` speaks of that run. Pinned so that
+        # listing every run (a 0.2.3 candidate, which changes the v1 body too) is a decision, not a side effect.
+        self.by_hand("worker", runner="beta", commits=True)
+        landed = self.outside()
+        self.assertIs(self.build(landed, schema=V2)["independence"]["same_runner"], True)
+        self.by_hand("bugfixer", runner="alpha", commits=True)
+        body = self.build(landed, schema=V2)
+        self.assertEqual([(r["bot"], r["runner"]) for r in body["runs"] if r["run"] == TASK], [("bugfixer", "alpha")])
+        self.assertIs(body["independence"]["same_runner"], False)
+        page = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECEIPTS.md").read_text().split())
+        self.assertIn("for a run id outside a flow it holds the newest run only", page)
+
+    def planned(self) -> dict:
+        """A flow whose worker step a bot that cannot commit ran (class plan: the planner); returns that step."""
+        kept = self.stage("planner", TASK, self.base, commits=False)
+        self.event(TASK, "planner", self.base)
+        self.steps.append({"kind": "worker", "bot": "planner", "task": TASK, "outcome": "done", "runner": "alpha",
+                           "tier": "strong", **kept, "status": "ready", "head": self.reviewed})
+        self.gate()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        return self.steps[0]
+
+    def test_a_worker_step_run_by_a_bot_that_cannot_commit_is_no_writer(self) -> None:
+        # The third variant (DECISIONS 22): the step's kind is worker, the bot is the planner, commits: no.
+        step = self.planned()
+        self.assertIs(step["commits"], False)
+        landed = self.squash()
+        body = self.build(landed, schema=V2)
+        self.assertEqual([(r["role"], r["bot"], r["commits"]) for r in body["runs"]][0], ("worker", "planner", False))
+        self.assertEqual(body["independence"], dict.fromkeys(receipt.INDEPENDENCE_KEYS, "unknown"))
+        # Nor does an edit of the step name a writer against the run.json the lead still holds.
+        step["commits"] = True
+        self.flow()
+        self.refused(landed, f"flow step {TASK} says another thing of committing than its run.json", schema=V2)
+        self.build(landed)  # v1 holds no commits and builds as before
+
+    def test_a_step_cannot_hide_a_writer_against_its_run_json_and_an_old_step_shows_none(self) -> None:
+        self.happy()
+        landed = self.squash()
+        nothing = dict.fromkeys(receipt.INDEPENDENCE_KEYS, "unknown")
+        worker = self.steps[0]
+        self.assertIs(worker["commits"], True)
+        worker["commits"] = False  # the worker's run.json names its branch
+        self.flow()
+        self.refused(landed, f"flow step {TASK} says another thing of committing than its run.json", schema=V2)
+        review = self.steps[2]
+        worker["commits"], review["commits"] = True, True  # a review's run.json has no branch
+        self.flow()
+        self.refused(landed, f"flow step {TASK}.r1 says another thing of committing than its run.json", schema=V2)
+        review["commits"] = False
+        # A step of before 0.2.2 kept nothing, and a value of another shape is nothing: unknown, so no writer.
+        for word in (None, "true", "yes", 1, 0, "unknown", ["true"], {}):
+            with self.subTest(word=word):
+                worker.pop("commits", None)
+                if word is not None:
+                    worker["commits"] = word
+                self.flow()
+                body = self.build(landed, schema=V2)
+                self.assertEqual(body["runs"][0]["commits"], "unknown")
+                self.assertEqual(body["independence"], nothing)
+        # Without the run.json (a rerun of the bot removed the folder) the step's word stands, as for the box.
+        worker["commits"] = True
+        shutil.rmtree(self.team / "env" / "worker" / "tasks" / TASK)
+        self.flow()
+        self.assertEqual(self.build(landed, schema=V2)["independence"]["same_bot"], False)
+
+    def test_a_review_outside_the_flow_has_the_box_of_its_run_json(self) -> None:
+        self.worker()
+        self.gate()
+        self.review(1)
+        self.review(2, flow=False, spec=HOST, lines=None)
+        self.flow()
+        body = self.build(self.squash(), schema=V2)
+        self.assertEqual([(run["run"], run["box"]) for run in body["runs"]][-1], (f"{TASK}.r2", "host"))
+        self.assertIs(body["independence"]["boxed"], False)
+
+    def test_the_gate_values_are_those_of_gate_json_through_the_step(self) -> None:
+        names = ["AGENTS.md", ".agents/team/config.ini"]
+        digest = hashlib.sha256(b".agents/team/config.ini\0AGENTS.md").hexdigest()
+        for more, expected in (({"sandbox": "bwrap", "limits": "no"}, ("bwrap", "no", 0)),
+                               ({"sandbox": "none", "limits": "no"}, ("none", "no", 0)),
+                               ({"config_paths": names}, ("container", "yes", 2))):
+            with self.subTest(more=more):
+                self.setUp()
+                self.worker()
+                self.gate(**more)
+                self.review(1)
+                self.review(2)
+                self.flow()
+                gate = self.build(self.squash(), schema=V2)["gate"]
+                self.assertEqual((gate["sandbox"], gate["limits"], gate["config_paths"]), expected)
+                self.assertEqual(gate["config_sha256"], digest if "config_paths" in more
+                                 else hashlib.sha256(b"").hexdigest())
+                self.assertNotIn("AGENTS.md", receipt.canonical(gate).decode())
+
+    def test_a_gate_json_with_another_nonce_or_none_beside_the_flows_step_is_refused(self) -> None:
+        # The step holds the nonce of the gate the flow started; a gate run again by hand on the same head is
+        # another gate, whatever else it says.
+        self.worker()
+        result = self.gate()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        landed = self.squash()
+        self.build(landed, schema=V2)
+        for name, later in (("another nonce", {**result, "nonce": "6b" * 16}),
+                            ("no nonce", {k: v for k, v in result.items() if k != "nonce"}),
+                            ("a nonce of another shape", {**result, "nonce": "x"})):
+            for schema in (None, V2):
+                with self.subTest(case=name, schema=schema):
+                    self.gate_json(later)
+                    self.refused(landed, "not the gate gate.json records", schema=schema)
+        for key, other in (("sandbox", "none"), ("limits", "no"), ("config_paths", ["AGENTS.md"])):
+            with self.subTest(key=key):
+                self.gate_json({**result, key: other})
+                self.refused(landed, "not the gate gate.json records", schema=V2)
+
+    def test_gate_json_alone_from_a_gate_run_by_hand_is_accepted_as_before(self) -> None:
+        self.worker()
+        result = self.gate(sandbox="none", limits="no")
+        self.steps.pop()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        self.gate_json({k: v for k, v in result.items() if k != "nonce"})  # team gate without --nonce
+        landed = self.squash()
+        self.build(landed)
+        gate = self.build(landed, schema=V2)["gate"]
+        self.assertEqual((gate["sandbox"], gate["limits"], gate["config_paths"]), ("none", "no", 0))
+
+    def test_a_gate_step_of_before_0_2_2_gives_unknown_never_a_guess(self) -> None:
+        self.happy()
+        self.old_gate_step()
+        landed = self.squash()
+        unknown = dict.fromkeys(receipt.V2_ADDS["gate"], "unknown")
+        # gate.json on the same head says container and yes: the step is the evidence, and it never held them.
+        gate = self.build(landed, schema=V2)["gate"]
+        self.assertEqual({key: gate[key] for key in unknown}, unknown)
+        self.gate_json(None)
+        gate = self.build(landed, schema=V2)["gate"]
+        self.assertEqual({key: gate[key] for key in unknown}, unknown)
+        self.build(landed)
+
+    def test_a_gate_json_of_before_0_2_2_alone_gives_unknown_too(self) -> None:
+        self.worker()
+        result = self.gate()
+        self.steps.pop()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        self.gate_json({k: v for k, v in result.items() if k not in (*SINCE_022, "config_denied")})
+        gate = self.build(self.squash(), schema=V2)["gate"]
+        self.assertEqual({key: gate[key] for key in receipt.V2_ADDS["gate"]},
+                         dict.fromkeys(receipt.V2_ADDS["gate"], "unknown"))
+
+    def test_a_step_that_gate_json_no_longer_holds_keeps_the_new_values_unknown(self) -> None:
+        # As for the network: the gate's event binds head and base, nothing else, so nothing confirms the rest.
+        self.worker()
+        result = self.gate()
+        self.review(1)
+        self.review(2)
+        self.flow()
+        landed = self.squash()
+        for later in ({**result, "head": self.base}, None):
+            self.gate_json(later)
+            gate = self.build(landed, schema=V2)["gate"]
+            self.assertEqual({key: gate[key] for key in ("network", *receipt.V2_ADDS["gate"])},
+                             dict.fromkeys(("network", *receipt.V2_ADDS["gate"]), "unknown"))
+
+    def test_make_dry_run_prints_the_v2_body_make_would_sign(self) -> None:
+        # REL022 T-L: make stores the v2 body in a DSSE envelope, so its dry run prints that body.
+        self.happy()
+        landed = self.squash()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(attest.cmd_receipt(self.ini, ["make", TASK, "--reviewed", self.reviewed, "--landed",
+                                                           landed, "--dry-run"]), 0)
+        body = json.loads(out.getvalue())
+        self.assertEqual(body["schema"], "wouf.receipt.v2")
+        self.assertEqual(sorted(body), sorted(receipt.keys_of(receipt.SCHEMA_V2, "top")))
+        receipt.check_receipt(body, receipt.SCHEMA_V2)
+        self.assertEqual(out.getvalue(), receipt.canonical(body).decode() + "\n")
+
+
 class ClosedFlowTest(Records):
     """A closed flow (state.json has `closed`) is history, not evidence: build reads base and gate from gate.json and
     the runs and rounds from the run events, as without a flow (#158: the lead drove the task after its flow closed)."""
@@ -644,8 +1133,8 @@ class CommandTest(Records):
         self.assertIs(attest.COMMANDS["receipt"], attest.do_receipt)
         done = self.team_cli("help")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("team receipt make TASK --reviewed SHA --landed SHA", done.stdout)
-        self.assertIn("team receipt need TASK", done.stdout)
+        self.assertIn("team attest make TASK --reviewed SHA --landed SHA", done.stdout)
+        self.assertIn("team attest need TASK", done.stdout)
 
     def test_make_dry_run_prints_the_canonical_body_and_need_the_reviews(self) -> None:
         self.happy()
@@ -663,7 +1152,7 @@ class CommandTest(Records):
         done = self.team_cli("receipt", "make", TASK, "--reviewed", self.base, "--landed", landed, "--dry-run")
         self.assertEqual((done.returncode, done.stdout), (1, ""))
         self.assertEqual(len(done.stderr.splitlines()), 1)
-        self.assertIn(f"receipt {TASK}: refused:", done.stderr)
+        self.assertIn(f"attestation {TASK}: refused:", done.stderr)
         done = self.team_cli("receipt", "need", TASK)
         self.assertEqual((done.returncode, done.stdout), (0, "reviews 2\n"))
 

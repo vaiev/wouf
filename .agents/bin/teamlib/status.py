@@ -14,6 +14,9 @@ from teamlib.engine import (NEEDS_RUNNER, cli_of, connector, egress_clean, engin
 from teamlib.flow import flow_line
 from teamlib.run import BOX, RESERVED, STORE, TEAM_SENDERS, reserved, shown
 
+# teamlib.signer plugs its doctor item in here, as teamlib.bwrap plugs into run.BOX: status imports no leaf module.
+DOCTOR: list = []
+
 
 # ---------------------------------------------------------------- doctor, status, runners
 
@@ -187,6 +190,8 @@ def cmd_doctor(ini, clean: bool = False) -> int:
             if needs:
                 check(len(stored(needs)) == len(needs), f"{decl['id']}: connector {name} keys ({', '.join(needs)})",
                       f".agents/bin/secret set {needs[0]}")
+    for item in DOCTOR:
+        item(ini, check)
     say("all good" if not problems else f"{problems} item(s) to fix")
     return 1 if problems else 0
 

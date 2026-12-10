@@ -280,6 +280,27 @@ y = 0; details.handlers.toggle(); flush(); assert.deepStrictEqual(current(), ['#
             self.assertIn('js/site.js', content)
             self.assertIn('js/docs.js', content)
 
+    def test_generated_titles_follow_the_approved_form(self):
+        # CLAIMS.md W3a: `WOUF: <page name>` in title, og:title and twitter:title; no long dash after the name
+        generated = renderer().outputs(ROOT)
+        for name, title in (('docs.html', 'WOUF: Guide'), ('changelog.html', 'WOUF: Changelog'),
+                            ('contribute.html', 'WOUF: Contribute')):
+            with self.subTest(page=name):
+                html = generated[name].decode('utf-8')
+                head = html[:html.index('</head>')]
+                self.assertIn(f'\n<title>{title}</title>\n', head)
+                self.assertIn(f'\n<meta property="og:title" content="{title}">\n', head)
+                self.assertIn(f'\n<meta name="twitter:title" content="{title}">\n', head)
+                self.assertNotIn('—', head)
+                self.assertNotIn('–', head)
+        # the method heading lost "independent" (DECISIONS 30); its old anchors still land on it
+        docs = generated['docs.html'].decode('utf-8')
+        for old, new in (('method-fresh-independent-review', 'method-fresh-review'),
+                         ('sources-fresh-independent-review', 'sources-fresh-review')):
+            self.assertEqual(re.findall(r'\bid="([^"]+)"', docs).count(old), 1, old)
+            self.assertIn(f'id="{new}"', docs)
+            self.assertIn(old, renderer().ALIASES[new])
+
     def test_all_source_blocks_are_present_and_f19_additions_are_accessible(self):
         from test_site import Tree
         build = renderer()

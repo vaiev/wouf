@@ -869,6 +869,8 @@ class Boundary:
     base_path: object
     lead_run: str = ""
     lead_env: str = ""
+    keys: tuple = ()  # the team's signing key, as written and resolved: no path of the lead's, whatever lead_write says
+    key_reason: str = ""
 
     def __post_init__(self) -> None:
         self.patterns = self.globs(self.lead_write)
@@ -930,6 +932,8 @@ class Boundary:
         """Why a write to path (absolute, not yet resolved) is refused; follow=False: the name itself (mv replaces a
         symlink, it does not write through it)."""
         resolved = path.resolve() if follow else path.parent.resolve() / path.name
+        if resolved in self.keys or Path(os.path.normpath(path)) in self.keys:
+            return self.key_reason
         where = self.display(resolved)
         note = "" if where == os.path.normpath(shown) else f" (resolves to {where})"
         why = self.why_refused(resolved)

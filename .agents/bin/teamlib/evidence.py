@@ -1,6 +1,7 @@
 """teamlib.evidence: what a receipt needs, read when it happens (receipts v1, SPEC 2.1). A flow step keeps its run's
 commit, model, CLI, tokens and egress before a rerun deletes them; gate.json keeps the gate's network, command and
-complexity. All the parsing is here. Only names from the config, hex, counts and hosts the egress proxy allowed come
+complexity, and a flow's gate step also keeps its sandbox, limits, nonce and the count and sha256 of the changed
+configuration paths (REL022 T-K). All the parsing is here. Only names from the config, hex, counts and hosts the egress proxy allowed come
 out, never a string a bot chose. A leaf: teamlib.gate and teamlib.flow reach it through gate.EVIDENCE, which this
 module fills when bin/team loads it (as teamlib.bwrap fills gate.BOX)."""
 
@@ -17,6 +18,11 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 # The networks a receipt names (SPEC 2.1 gate.network); any other value is unknown.
 NETWORKS = ("none", "bridge", "host")
+# The sandbox kinds a run names (runs[].box): the run.json mode, when it is one of these words; else unknown.
+BOXES = ("container", "bwrap", "host")
+# What gate.json says of the gate command's sandbox and of its limits (teamlib.gate); any other value is unknown.
+SANDBOXES = ("container", "bwrap", "none")
+LIMITS = ("yes", "no")
 # One line of the egress proxy (egress_proxy.py, ProxyHandler._log) and nothing else: a line of any other shape (the
 # proxy's own messages, a traceback, a line cut short) is not read. Its host field is the proxy's LOGGABLE (which
 # holds `-`); a line of this shape with any other host field (a host masked to ***) is not the proxy's either.
@@ -81,7 +87,7 @@ def egress_mode(spec: dict) -> str:
     """How a run reached the network, from its run.json: proxy with network = egress (container: egress; bwrap:
     bwrap_egress), else its network (container: bridge or none; bwrap: none), host for host mode, else unknown (a
     skipped run's run.json has no mode)."""
-    current = spec.get("mode")
+    current = spec.get("mode") if isinstance(spec.get("mode"), str) else None
     if spec.get("bwrap_egress") or (current == "container" and spec.get("egress")):
         return "proxy"
     if current == "host":
@@ -143,21 +149,38 @@ def cli_name(ini, runner: str | None, current) -> str:
     return (Path(program).name or UNKNOWN) if program else UNKNOWN
 
 
+def box_of(spec: dict) -> str:
+    """The kind of sandbox a run had: its run.json mode when that is container, bwrap or host (host: no sandbox),
+    else unknown. One of four fixed words, whatever run.json holds."""
+    current = spec.get("mode")
+    return current if isinstance(current, str) and current in BOXES else UNKNOWN
+
+
+def commits_of(spec: dict):
+    """Whether a run could commit, as its own run.json shows it (DECISIONS 22): true where it holds a branch (team
+    run names one only for a committing bot in a repository), false where its branch is null, else unknown."""
+    if "branch" not in spec:
+        return UNKNOWN
+    branch = spec["branch"]
+    return True if isinstance(branch, str) and branch else False if branch is None else UNKNOWN
+
+
 def run_record(ini, stage: Path, spec: dict, result: dict, runner: str | None) -> dict:
     """What a flow step keeps of its run (SPEC 2.1 runs[]): the commit it was given and its model, as run.json holds
-    them; its CLI; its tokens as result.json holds them (a usage file, else the adapter line), else unknown; and its
-    egress. Read right after the run, before a rerun of the same bot and task deletes them."""
+    them; its CLI; its tokens as result.json holds them (a usage file, else the adapter line), else unknown; its
+    egress; and its box. Read right after the run, before a rerun of the same bot and task deletes them."""
     commit, tokens = str(spec.get("commit") or ""), str(result.get("tokens") or "")
     return {"commit": commit if SHA.fullmatch(commit) else UNKNOWN, "model": str(spec.get("model") or UNKNOWN),
             "cli": cli_name(ini, runner, spec.get("mode")), "tokens": tokens if TOKENS.fullmatch(tokens) else UNKNOWN,
-            "egress": egress_summary(stage, spec)}
+            "egress": egress_summary(stage, spec), "box": box_of(spec), "commits": commits_of(spec)}
 
 
 def unknown_run(ini, runner: str | None) -> dict:
     """A bot step that never ran (no login, or its run raised): nothing of a run is known but its runner's CLI; its
-    egress log is null (no log was collected)."""
+    egress log is null (no log was collected), its box unknown."""
     return {"commit": UNKNOWN, "model": UNKNOWN, "cli": cli_name(ini, runner, None), "tokens": UNKNOWN,
-            "egress": {"mode": UNKNOWN, "log": None, "hosts": [], "private": 0, "refused": 0}}
+            "egress": {"mode": UNKNOWN, "log": None, "hosts": [], "private": 0, "refused": 0}, "box": UNKNOWN,
+            "commits": UNKNOWN}
 
 
 def never_ran(ini, step: dict, act: dict) -> dict:
@@ -226,16 +249,43 @@ def complexity_kept(found) -> dict | str:
     return {k: found[k] for k in COMPLEXITY_KEYS} if whole else UNKNOWN
 
 
+def word_of(value, words: tuple) -> str:
+    """value when it is one of the fixed words, else unknown."""
+    return value if isinstance(value, str) and value in words else UNKNOWN
+
+
+def config_kept(state: dict) -> dict:
+    """The changed configuration paths of a gate (teamlib.gate_paths), as a count and one sha256, never a name:
+    config_paths is how many gate.json lists, config_sha256 the sha256 of the names as UTF-8 (a byte git gave that is
+    no UTF-8 as it was), sorted by byte and joined by one NUL. A record that holds the count and the sha256 already (a
+    flow's gate step) keeps them. Anything else is unknown for both: a gate of before 0.2.2 lists no paths, and that
+    is not a count of 0."""
+    found, digest = state.get("config_paths"), hex_of(state.get("config_sha256"), SHA256)
+    if type(found) is int and 0 <= found < 2 ** 53 and digest != UNKNOWN:
+        return {"config_paths": found, "config_sha256": digest}
+    try:
+        names = sorted(name.encode("utf-8", "surrogateescape") for name in found) if type(found) is list else None
+    except (AttributeError, UnicodeError):  # an entry that is no text, or text no file name can be
+        names = None
+    if names is None:
+        return {"config_paths": UNKNOWN, "config_sha256": UNKNOWN}
+    return {"config_paths": len(names), "config_sha256": hashlib.sha256(b"\0".join(names)).hexdigest()}
+
+
 def gate_step(state: dict) -> dict:
-    """What a flow's gate step keeps of gate.json: base, code, network, command_sha256 and complexity, each of its own
-    shape, else unknown (the next gate run overwrites gate.json). code is the gate command's exit (an int), None when
-    the gate had no command (gate.json holds null); command_sha256 is 64 lower-case hex."""
-    network, code = state.get("network"), state.get("code", UNKNOWN)
+    """What a flow's gate step keeps of gate.json: base, code, network, command_sha256, complexity, sandbox, limits,
+    the nonce of the flow's own run and the changed configuration paths (config_kept), each of its own shape, else
+    unknown (the next gate run overwrites gate.json). code is the gate command's exit (an int), None when the gate
+    had no command (gate.json holds null); command_sha256 is 64 lower-case hex. A record of before 0.2.2 lacks the
+    last five: they are unknown, never a guess from the mode of today."""
+    code = state.get("code", UNKNOWN)
     return {"base": hex_of(state.get("base"), SHA),
             "code": code if code is None or type(code) is int else UNKNOWN,
-            "network": network if isinstance(network, str) and network in NETWORKS else UNKNOWN,
+            "network": word_of(state.get("network"), NETWORKS),
             "command_sha256": hex_of(state.get("command_sha256"), SHA256),
-            "complexity": complexity_kept(state.get("complexity"))}
+            "complexity": complexity_kept(state.get("complexity")),
+            "sandbox": word_of(state.get("sandbox"), SANDBOXES), "limits": word_of(state.get("limits"), LIMITS),
+            "nonce": hex_of(state.get("nonce"), gate.NONCE), **config_kept(state)}
 
 
 # teamlib.gate and teamlib.flow reach this module only through this hook (gate.evidence); a gate.py without it is

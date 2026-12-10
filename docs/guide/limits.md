@@ -37,6 +37,8 @@ Masking keys in a bot's output prevents accidents. It is not a barrier against a
 
 The key store keeps keys out of the repository, the chat and the bots' storage, but a process running as your own user could still read it.
 
+No sandbox (container, `bwrap`) receives the signing key or a signing socket; the lead process signs, and in `host` mode a bot runs as your own user and can read the key file. The lead's guard refuses the lead's own commands and file reads that name the key, `ssh-add` and `ssh-keygen -Y sign`; it is a string tripwire, not a boundary.
+
 ## The lead reads what bots write
 
 Bot output reaches the lead framed as data, not instructions. The lead is still a model reading text a bot wrote.
@@ -45,10 +47,12 @@ Bot output reaches the lead framed as data, not instructions. The lead is still 
 
 The container flow is tested with Docker and a stand-in agent CLI. The tests that need a real container engine or a working bubblewrap are skipped on a computer without them, so a green run there proves less. The commands for the real agent CLIs and the example connectors follow their documentation; check them against your versions.
 
-## Version 0.2.1
+## Version 0.2.2
 
-Version 0.2.1, dated 2026-11-15, is the latest release; 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains.
+Version 0.2.2, dated 2026-12-10, is the latest release; 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists every known limit of 0.2.2.
 
-### Change receipts
+### Landing attestations
 
-A receipt verifies the team's signed record and local commit binding, not correctness, honest review, or membership on a repository's main branch. Trust the signer and compare its fingerprint with a second copy, for example the release note of the tag; there is no witness or transparency log, and receipts can be withheld. Token, gate and egress evidence depends on the team and sandbox, and private hosts can relay. Signature time uses the signer's clock; CLI vendor is inferred from its name.
+A landing attestation is the signed record of one landed change. Since 0.2.2 it is an in-toto Statement in a DSSE envelope with the team's SSH signature, and files of the 0.2.1 form keep their form and keep verifying. It verifies the team's signed record and its binding to a commit or a tree, not correctness, honest review, or membership on a repository's main branch. Trust the signer and compare its fingerprint with a second copy, for example the release note of the tag; there is no witness or transparency log, and attestations can be withheld. Token, gate and egress evidence depends on the team and sandbox, and private hosts can relay. Signature time uses the signer's clock; CLI vendor is inferred from its name.
+
+Where the landed commit is not in the clone, as in a public clone whose history was rebuilt, `team attest verify` compares trees. It ends `verified-tree`, exit 0, only for a commit named by id with `--commit <full id>` and the signer's key pinned with `--key SHA256:...`; without either it still compares HEAD and ends `partial`, exit 3, and a named commit with another tree is refused (`refused: subject: tree binding`, exit 1). So in the public clone only a landing whose tree equals a released tree verifies. A tree match shows equal content, not the history: not that this commit landed, is on main or is current. Where the landed commit is in your own clone, exit 0 without `--key` means that a key of the signers file verified: compare the printed fingerprint, or pass `--key`.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -13,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import isolate_wouf_env, writable_copy  # noqa: E402
@@ -109,6 +112,97 @@ class FederateTest(unittest.TestCase):
 
     def receive(self, *lines: str) -> subprocess.CompletedProcess:
         return self.b.run("receive", str(self.file("in.jsonl", "\n".join(lines) + "\n")), "--apply")
+
+    # ------------------------------------------------------------ the signing key stays with the lead (REL022 T-H)
+
+    def planted(self, folder: Path, script: str = 'cat "$5"\ncat "$5" >&2\nexit 1\n') -> dict:
+        """A stand-in ssh-keygen first on PATH: it says that it ran and, by default, prints the key file and fails."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "ssh-keygen").write_text(f'#!/bin/sh\necho ran > "{folder}/ran"\nenv > "{folder}/env.txt"\n{script}')
+        (folder / "ssh-keygen").chmod(0o755)
+        return {**self.a.env, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
+
+    def pack_fails(self, env: dict) -> subprocess.CompletedProcess:
+        done = subprocess.run([sys.executable, str(FEDERATE), "pack", "spec_sync", "--file",
+                               str(self.file("api.md", "# API\n")), "--to", "team-b"], env=env, capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertFalse((self.a.dir / "env" / "federation" / "outbox" / "team-b.jsonl").exists())
+        return done
+
+    def test_a_signing_key_in_the_project_or_a_write_root_is_refused(self) -> None:
+        memory = self.tmp / "memory"
+        key = keypair(memory / "key")
+        config = self.a.dir / "config.ini"
+        text = config.read_text().replace(f"signing_key = {self.a.key}", f"signing_key = {key}")
+        config.write_text(text.replace("write_roots =", f"write_roots = {memory}", 1))
+        self.assertIn(f"write_roots = {memory}", config.read_text())
+        done = self.pack_fails(self.a.env)
+        self.assertEqual(done.stderr, "federate: [federation] signing_key must be outside [guard] write_roots, which "
+                         "the lead's session may write\n")
+        fed = helper_module()
+        core = sys.modules["teamlib.core"]
+        with mock.patch.dict(os.environ, WOUF_TEAM_DIR=str(self.a.dir)), \
+                mock.patch.object(core, "PROJECT", self.tmp / "memory"), \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            config.write_text(text)
+            fed.signing_key()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("signing_key must be outside the project, where a bot's work lands", err.getvalue())
+
+    def test_an_ssh_keygen_in_the_team_folder_or_a_write_root_never_runs(self) -> None:
+        memory = self.tmp / "memory"
+        config = self.a.dir / "config.ini"
+        config.write_text(config.read_text().replace("write_roots =", f"write_roots = {memory}", 1))
+        for folder in (self.a.dir / "tools", memory / "tools"):
+            with self.subTest(folder=folder):
+                done = self.pack_fails(self.planted(folder))
+                self.assertIn("federate: ssh-keygen resolves to", done.stderr)
+                self.assertFalse((folder / "ran").exists())
+
+    def test_the_sign_call_gets_an_environment_of_its_own(self) -> None:
+        folder = self.tmp / "tools"
+        env = {**self.planted(folder), "SSH_AUTH_SOCK": "/tmp/agent.sock", "SSH_AGENT_PID": "1", "SSH_ASKPASS": "/x",
+               "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0"}
+        self.pack_fails(env)
+        names = {line.split("=", 1)[0] for line in (folder / "env.txt").read_text().splitlines()}
+        self.assertLessEqual(names, {"PATH", "LC_ALL", "HOME", "PWD", "SHLVL", "_", "OLDPWD"})
+
+    def test_a_failed_pack_that_printed_the_key_leaves_no_key_byte(self) -> None:
+        folder = self.tmp / "tools"
+        done = self.pack_fails(self.planted(folder))
+        self.assertTrue((folder / "ran").exists())
+        self.assertIn("federate: ssh-keygen could not sign: ", done.stderr)
+        body = [line for line in self.a.key.read_text().splitlines() if line and not line.startswith("-----")]
+        self.assertGreaterEqual(len(body), 4)
+        written = "".join(path.read_bytes().decode("utf-8", "replace") for path in sorted(self.a.dir.rglob("*"))
+                          if path.is_file())
+        for line in body:
+            if len(line) >= 20:
+                self.assertNotIn(line[:20], done.stderr + done.stdout + written)
+        self.assertNotIn("PRIVATE KEY", done.stderr)
+
+    def test_a_pack_leaves_no_key_byte_in_its_output_its_outbox_or_the_log(self) -> None:
+        out = self.pack("spec_sync", "--file", str(self.file("api.md", "# API\n")))
+        written = "".join(path.read_bytes().decode("utf-8", "replace") for path in sorted(self.a.dir.rglob("*"))
+                          if path.is_file())
+        self.assertIn(json.loads(out)["id"], written)
+        for line in self.a.key.read_text().splitlines():
+            if len(line) >= 20 and not line.startswith("-----"):
+                self.assertNotIn(line[:20], out + written)
+
+    def test_a_sign_call_that_hangs_is_ended_with_the_receipts_words(self) -> None:
+        fed = helper_module()
+        signer = sys.modules["teamlib.signer"]
+        folder = self.tmp / "slow"
+        env = self.planted(folder, "exec sleep 30\n")
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"], "WOUF_TEAM_DIR": str(self.a.dir)}), \
+                mock.patch.object(signer, "TIMEOUT", 0.3), contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit) as stop:
+            fed.sign({"v": 1}, str(self.a.key))
+        self.assertEqual(stop.exception.code, 2)
+        self.assertEqual(err.getvalue(), "federate: ssh-keygen did not sign within 120 seconds (a key with a "
+                         "passphrase?)\n")
 
     # ------------------------------------------------------------ envelope
 
@@ -721,6 +815,31 @@ class FederateTest(unittest.TestCase):
         done = self.b.run("verify", str(self.file("in.jsonl", json.dumps(env) + "\n")))
         self.assertIn("no trusted Ed25519 key for team-a", done.stdout)
         self.assertRegex(self.b.run("status").stdout, r"team-a\s+no key")
+
+    def test_a_line_that_hides_another_key_trusts_nobody(self) -> None:
+        # DECISIONS 27 and 28, the lines of tests/test_receipt.py: ssh-keygen reads the RSA key from each and accepts
+        # its signature, while the line rule of 0.2.1, splitting with shlex, took it for a plain Ed25519 line.
+        from test_receipt import crafted_lines, plain_for_shlex
+        rsa = keypair(self.tmp / "rsa" / "key", "rsa")
+        other = " ".join(Path(str(rsa) + ".pub").read_text().split()[:2])
+        decoy = " ".join(Path(str(self.a.key) + ".pub").read_text().split()[:2])
+        signers = self.b.dir / "federation" / "allowed_signers"
+        env = json.loads(self.craft())
+        env["sig"] = helper_module().sign(env, str(rsa))
+        message = self.file("in.jsonl", json.dumps(env) + "\n")
+        lines = crafted_lines("other", NAMESPACE, decoy, other, decoy, "team-a")
+        self.assertEqual(len(lines), 6)
+        for line in lines:
+            with self.subTest(line=line[:30]):
+                self.assertTrue(plain_for_shlex(line, "team-a"))
+                signers.write_text(line + "\n")
+                check = subprocess.run(["ssh-keygen", "-Y", "find-principals", "-f", str(signers), "-s", "/dev/stdin"],
+                                       input=env["sig"], capture_output=True, text=True)
+                self.assertIn("team-a", check.stdout)  # ssh-keygen itself: the RSA key is listed for the peer
+                done = self.b.run("verify", str(message))
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("no trusted Ed25519 key for team-a", done.stdout)
+                self.assertRegex(self.b.run("status").stdout, r"team-a\s+no key")
 
     def test_the_signing_key_must_be_ed25519(self) -> None:
         rsa = keypair(self.tmp / "rsa" / "key", "rsa")

@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.1 contains, what is being built now, and what may come after. Version 0.2.1 is the latest release, dated 2026-11-15 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.2 contains, what is being built now, and what may come after. Version 0.2.2 is the latest release, dated 2026-12-10 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.1 contains
+## Now: what 0.2.2 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0 and 0.2.1 add ("New in 0.2.0" and "New in 0.2.1", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1 and 0.2.2 add ("New in 0.2.0", "New in 0.2.1" and "New in 0.2.2", below).
 
 ### The team
 
@@ -23,7 +23,7 @@ Everything 0.1.0 contained, listed here, and what 0.2.0 and 0.2.1 add ("New in 0
 - `team update`: a preflight that lists the changes, an upgrade path from the installed version to the target, a backup before every apply, rollback, and `team --version` (`teamlib/update.py::do_update`, `teamlib/update.py::upgrade_path`, `teamlib/update.py::make_backup`, `teamlib/update.py::restore_backup`). The rules for release entries are in `.agents/upgrade/README.md`.
 - `team update --bots` in container mode: a preview of a team image rebuild when its recipe changed; with `--yes` it builds under a temporary tag, puts the image in use only after a successful build while no bot task runs, and checks each active bot's login read-only; storages, logins and keys stay (`teamlib/update.py::refresh_bots`, `teamlib/update.py::refresh_image`) (T-0108).
 - The redesigned wouf.dev website (`site/`).
-- `team demo`: an offline demonstration with a fake agent of the gate and the exact-head approval (`teamlib/demo.py::do_demo`); since 0.1.0 it ends with a receipt (below).
+- `team demo`: an offline demonstration with a fake agent of the gate and the exact-head approval (`teamlib/demo.py::do_demo`); since 0.2.0 it ends with a landing attestation (below).
 - The test suite runs in parallel processes (`scripts/test-parallel.py::main`).
 
 ### A: speed core
@@ -57,7 +57,7 @@ Everything 0.1.0 contained, listed here, and what 0.2.0 and 0.2.1 add ("New in 0
 
 Not in 0.1.0; `CHANGELOG.md` lists them under "[0.2.0] - 2026-11-12".
 
-- Change receipts (`docs/RECEIPTS.md`): R1 the format and signature (`teamlib/receipt.py::check_receipt`, `teamlib/receipt.py::sign`); R2 and R2.1 the evidence each flow step and `gate.json` keep (`teamlib/evidence.py::never_ran`, `teamlib/evidence.py::egress_summary`); R3 `team receipt make` and `team receipt resign`, with the file in `team/receipts/` and a git note in `refs/notes/wouf-receipts` (`teamlib/attest.py::build`, `teamlib/attest.py::store`, `teamlib/attest.py::resign`); R4 `team verify`, offline (`teamlib/verify.py::do_verify`); R5 `team receipt export --in-toto` (`teamlib/intoto.py::cmd_export`). The lead makes a receipt after a landing (`skills/review-merge.md`); nothing makes one by itself.
+- Change receipts, called landing attestations since 0.2.2 (`docs/RECEIPTS.md`): R1 the format and signature (`teamlib/receipt.py::check_receipt`, `teamlib/receipt.py::sign`); R2 and R2.1 the evidence each flow step and `gate.json` keep (`teamlib/evidence.py::never_ran`, `teamlib/evidence.py::egress_summary`); R3 `team receipt make` and `team receipt resign`, with the file in `team/receipts/` and a git note in `refs/notes/wouf-receipts` (`teamlib/attest.py::build`, `teamlib/attest.py::store`, `teamlib/attest.py::resign`); R4 `team verify`, offline (`teamlib/verify.py::do_verify`); R5 `team receipt export --in-toto` (`teamlib/intoto.py::cmd_export`). The lead makes a receipt after a landing (`skills/review-merge.md`); nothing makes one by itself.
 - `team demo` ends with a receipt made, signed with a throwaway key, verified offline and a tampered copy refused (`teamlib/demo.py::receipt_step`).
 - Task classes from the config: every `[class.<name>]` with a `tier` is a class, and `steps` and `rounds` set its flow and its review rounds (`teamlib/core.py::known_classes`, `teamlib/flow.py::class_table`, `teamlib/flow.py::flow_next`).
 - `[egress] private`: a narrow `host:port` exception for a model server on your own computer (`teamlib/engine.py::egress_prepare`, `catalog/tools/egress-proxy/egress_proxy.py::parse_private`).
@@ -71,11 +71,28 @@ Not in 0.2.0; `CHANGELOG.md` lists them under "[0.2.1] - 2026-11-15". There is n
 - The lead's guard refuses more crafted lines: a `cd` with a redirection or through a missing folder adds its folder, a `cd` whose folder holds `..` and passes a symlink (or runs in a session folder reached through one) and any `cd` after a `cd` that passed a symlink refuse the line, a lead_env value that names a path the line writes refuses it too, a `cp` or `mv` into a folder the line made is checked as the path bash writes, and a `mkdir` with `..` refuses the line (`bin/guardlib_lead.py::cd_way`, `bin/guardlib_lead.py::cd_walk`, `bin/guardlib_lead.py::named`, `bin/guardlib_lead.py::env_value`).
 - The series gate counts passes, runs every importable `tests/test_upgrade_*.py` of the diff and takes `001/002` (`teamlib/gate_series.py::series_of`, `teamlib/gate_series.py::upgrade_tests`, `teamlib/gate_series.py::complete`).
 
+## New in 0.2.2
+
+Not in 0.2.1; `CHANGELOG.md` lists them under "[0.2.2] - 2026-12-10", with every behaviour change and known limit. There is no upgrade step; a signers line needs `namespaces="wouf-receipt-v1,wouf-receipt-v2"` before a 0.2.2 attestation verifies (`.agents/upgrade/0.2.2.md`).
+
+- Landing attestations: the signed record of a landed change has a new name, and its commands are `team attest make|resign|export|need|verify|countersign`, with the old names as aliases on the same handler (`teamlib/attest.py::do_receipt`, `teamlib/verify.py::do_verify`).
+- The gate refuses a change to host-executed configuration unless a Class security brief names the file exactly: agent, editor, hook and CI files, `.agents/`, every link and submodule pointer a branch touches, every file the `[flow] gate` command names, and `[gate] config_paths` (`teamlib/gate_paths.py::check`, `teamlib/gate_paths.py::command_files`, `teamlib/gate_paths.py::is_changed_config`, `teamlib/core.py::CONFIG_ROOTS`); the classifier proposes Class security for those paths (`teamlib/classify.py::CONFIG_GLOBS`).
+- The gate fails closed: no green without a gate run on the flow's head in its declared sandbox, nothing on the host when the sandbox does not start, and a blocked flow on a config deny or an engine fault (`teamlib/gate.py::engine_problem`, `teamlib/gate.py::sandbox_ready`, `teamlib/gate.py::gate_stop`).
+- Each run records its sandbox kind, and `team merge yes` records the lead's claim of merge authority as `merge.authorized` (`teamlib/evidence.py::box_of`, `teamlib/evidence.py::run_record`, `teamlib/state.py::merge_yes`).
+- The signing key stays with the lead: refused inside the project, the team folder or the guard's write roots, never staged into a run, no SSH agent for a host bot, signing with an environment of its own (`teamlib/signer.py::under`, `teamlib/signer.py::staging_check`, `teamlib/signer.py::sign_env`); the lead's guard refuses commands that touch the key, a string tripwire (`bin/guard::signing_keys`).
+- The body `wouf.receipt.v2` with base tree, the gate's sandbox, limits and configuration paths, each run's box and whether it could commit, the lead's recorded authority and an independence summary (`teamlib/receipt.py::check_v2`, `teamlib/receipt.py::independence_of`).
+- DSSE: `team attest make` stores the v2 body as an in-toto Statement in a DSSE envelope with the team's SSH signature over the PAE under `wouf-receipt-v2`; files of 0.2.1 keep their form (`teamlib/intoto.py::statement`, `teamlib/intoto.py::pae`, `teamlib/intoto.py::parse_envelope`, `teamlib/intoto.py::sign`, `teamlib/attest.py::store`).
+- Tree binding: where the landed commit is absent, `team attest verify` ends `verified-tree` only for a commit named by id and a key pinned with `--key` (`teamlib/verify.py::tree_binding`, `teamlib/verify.py::requested_commit`).
+- A person's countersignature, stored with `team attest countersign` and checked with `team attest verify --human-signers` against the verifier's own signers file (`teamlib/attest.py::countersign`, `teamlib/intoto.py::human_key`, `teamlib/verify.py::countersignature`); signers lines count only in one plain Ed25519 form, in verify and in federation (`teamlib/receipt.py::trusted_lines`, `bin/federate::trusted_lines`).
+- A recipe in `docs/RECEIPTS.md` checks an attestation with `jq`, `base64`, `printf` and `ssh-keygen` alone; its test runs it as written, also in the CI job `interop` (`tests/test_dsse_outside.py::recipe`).
+- `team demo` verifies the attestation by tree in a copy with fresh history and refuses it there after one changed byte (`teamlib/demo.py::fresh_tree`, `teamlib/demo.py::by_tree`).
+- The README's scope and the site's new text are pinned byte for byte, and each README sentence there is approved wording or names the test that backs it (`tests/test_readme_claims.py::BLOCKS`, `tests/test_site.py::DEMO_FIGURE`).
+
 ## In progress
 
-- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps) and 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), so no upgrade step from one release to the next has run yet.
+- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps) and 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.1
+## After 0.2.2
 
 Plans, not promises. Nothing here has a date.
 
@@ -85,3 +102,8 @@ Plans, not promises. Nothing here has a date.
 - Connector wiring for Codex CLI (its MCP settings live in its own config file).
 - Moving the remaining useful parts of earlier skills and guardrails projects here, then archiving them.
 - One source for tiers: today a run takes the tier from the command, then the bot's declaration, then `[tiers]` in `config.ini` (`teamlib/run.py::prepare_model`).
+- The plugin and profile folders of the common agent harnesses on the gate's built-in list of host-executed configuration.
+- Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign can check an attestation (a spike first).
+- An attestation body whose `runs[]` holds every finished run of the task, so that `independence` speaks of all of them.
+- Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature.
+- Tool results kept outside the record and bound into the attestation by their digest.

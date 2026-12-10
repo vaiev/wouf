@@ -8,6 +8,9 @@
 
 What it blocks:
 - environment dumps and reads of secret files (the secret store, ~/.ssh keys, .env files);
+- the team's signing key, once [federation] signing_key names it: a command that names the key file (its path, or its
+  place under home after ~, $HOME or a cd there), ssh-add and ssh-keygen -Y sign, and the key as the path of any file
+  tool, reading ones too; the .pub next to it stays readable, and team and federate sign as before;
 - destructive commands: rm -rf on / or home (~, ~/, $HOME, "$HOME", ${HOME}); tofu/terraform destroy; DROP DATABASE;
   force pushes to main or master (-f, --force, --force-with-lease, a +refspec, --mirror), also after git's global
   options (-C path, -c k=v, --git-dir=p ...); deleting main (--delete, -d, :main);
@@ -93,6 +96,12 @@ DESTRUCTIVE = [
     (re.compile(_GIT_PUSH + rf"(?={_SEG}\s--mirror\b)"), "force push to main (--mirror)"),
     (re.compile(r"\bdrop\s+(database|schema)\b", re.I), "dropping a database"),
 ]
+KEY_REASON = "the signing key: only team signs with it"
+_KEY_END = r"(?!\.pub(?![\w.-])|[\w-])"  # the key itself: not its .pub, not a longer name
+KEY_USE = [
+    re.compile(r"(?<![\w.-])ssh-add(?![\w.-])"),
+    re.compile(r"(?<![\w.-])ssh-keygen(?![\w.-])(?:\\\n|[^;&|\n])*\s-[a-zA-Z]*Y\s*[\"']?sign(?![\w-])"),
+]
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 
 
@@ -109,6 +118,42 @@ def setting(key: str) -> list[Path]:
 
 def secret_dirs() -> list[Path]:
     return setting("secret_dirs")
+
+
+def signing_keys() -> list[Path]:
+    """[federation] signing_key as written and where it resolves (a symlink's target); none set, or a config.ini
+    the guard cannot parse: no key rule, and the rules that need no config stay as they are. A value that does not
+    resolve (a link loop, a NUL) counts as written: this never raises, an error here would end the guard without
+    its answer."""
+    ini = configparser.ConfigParser(interpolation=None)
+    try:
+        ini.read(team_dir() / "config.ini")
+        raw = ini.get("federation", "signing_key", fallback="").strip()
+        if not raw:
+            return []
+        key = Path(os.path.expanduser(raw))
+        keys = [Path(os.path.normpath(key if key.is_absolute() else PROJECT / key))]
+    except (configparser.Error, OSError, ValueError, RuntimeError):
+        return []
+    try:
+        keys.append(keys[0].resolve())
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return list(dict.fromkeys(keys))
+
+
+def key_command(cmd: str) -> bool:
+    """Whether a command line names the signing key or uses a key directly (ssh-add, ssh-keygen -Y sign)."""
+    keys = signing_keys()
+    if not keys:
+        return False
+    names = {re.escape(str(key)) for key in keys}
+    home = os.path.expanduser("~")
+    for key in keys:  # under home: also .ssh/name after ~/, $HOME/, "$HOME"/, ${HOME}/ or a cd to home
+        if not home.startswith("~") and Path(home) in key.parents:
+            names.add(rf"(?:^|(?<=[\s'\"=/<>(:])){re.escape(key.relative_to(home).as_posix())}")
+    named = any(re.search(name + _KEY_END, cmd, re.M) for name in names)
+    return named or any(pattern.search(cmd) for pattern in KEY_USE)
 
 
 def deny_patterns() -> list[re.Pattern]:
@@ -174,6 +219,8 @@ def check_command(cmd: str) -> str | None:
     for pattern in SECRET_READ:
         if pattern.search(cmd):
             return "reads secret material"
+    if key_command(cmd):
+        return KEY_REASON
     for store in secret_dirs():
         if str(store) in cmd or (str(store).startswith(str(Path.home())) and
                                  "~" + str(store)[len(str(Path.home())):] in cmd):
@@ -190,6 +237,8 @@ def check_command(cmd: str) -> str | None:
 def check_path(raw: str) -> str | None:
     path = Path(os.path.expanduser(raw))
     path = (path if path.is_absolute() else PROJECT / path).resolve()
+    if path in signing_keys():
+        return KEY_REASON
     for store in secret_dirs():
         if path == store or store in path.parents:
             return "write into the secret store"
@@ -250,7 +299,7 @@ def lead_check(kind: str, value) -> str | None:
         boundary = lead.Boundary(project=PROJECT, pack=PACK, team=team_dir(), roots=setting("write_roots"),
                                  secrets=secret_dirs(), lead_write=guard_value("lead_write"),
                                  base_command=check_command, base_path=check_path, lead_run=guard_value("lead_run"),
-                                 lead_env=guard_value("lead_env"))
+                                 lead_env=guard_value("lead_env"), keys=signing_keys(), key_reason=KEY_REASON)
         return boundary.check(kind, value)
     except Exception as error:  # noqa: BLE001 - any failure of the lead check blocks
         return f"lead mode: cannot tell where this writes (the lead check failed: {type(error).__name__}); brief a bot"

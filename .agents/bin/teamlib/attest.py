@@ -8,7 +8,22 @@ state are leaves too, reached at call time.
 Without --dry-run, make signs the body with the federation key and stores it as SPEC 2.6 says (R3b): the file
 team/receipts/<landed>.json, the receipt.signed event and the note refs/notes/wouf-receipts on the landed commit, one
 set of bytes. resign is the one replacement of a stored receipt: same body, signed_at kept, resigned_at set, the
-current key. Nothing is pushed or fetched here (R5)."""
+current key. Nothing is pushed or fetched here (R5).
+
+build takes a schema (REL022 T-K): for the v2 body it adds the tree of the base, each run's box, what the gate step
+kept of the sandbox and the changed configuration paths, the lead's record of merge authority (authority_of) and
+independence, each unknown where no record holds it.
+
+make builds the v2 body and stores it in a DSSE envelope with the team's signature (REL022 T-L, teamlib.intoto.sign).
+A file of 0.2.1, {receipt, sig} around a v1 body, is kept as it is and never wrapped: make over it compares the v1
+body, and resign signs it again in its own form. Every stored byte is read by the one reader, teamlib.intoto.read
+(sealed, kept_of), before it is written and after it is found.
+
+countersign (REL022 T-M) adds a person's signature to a stored DSSE attestation: --payload prints the bytes the team
+signed, the person signs them outside WOUF with a key no WOUF process holds, and the signature comes back as a file.
+It is hostile input and becomes a further signatures entry only when ssh-keygen verifies it over those bytes
+(teamlib.intoto.human_key); nothing here signs under that namespace. File, note and the receipt.countersigned event
+hold the new bytes; make finds them unchanged, resign drops the added entries."""
 
 from __future__ import annotations
 
@@ -23,19 +38,35 @@ from teamlib.gate import evidence
 from teamlib.run import masked_lines, return_block, stage_of
 
 USAGE = """
-  team receipt make TASK --reviewed SHA --landed SHA [--repo PATH] [--repo-name LABEL] [--pr N] [--brief FILE]
-                    --dry-run                   the unsigned change receipt of one landed commit, checked; prints
-                                                its canonical body and signs nothing (refused, in one line, without
-                                                a green gate on the reviewed head, enough approvals or the reviewed tree)
-                    without --dry-run           signs it with [federation] signing_key and stores it: the file
-                                                team/receipts/<landed>.json, the receipt.signed event and the note
-                                                refs/notes/wouf-receipts on the landed commit (the same bytes); the
-                                                same receipt again changes nothing, another one is refused
-  team receipt resign SHA [--repo PATH]         signs the stored receipt of landed commit SHA again with the current
-                                                key: signed_at kept, resigned_at set, nothing else changed; replaces
-                                                the file and the note, writes receipt.resigned
-  team receipt export SHA --in-toto [--repo PATH]  export a stored receipt as an in-toto Statement
-  team receipt need TASK                        the reviews the task's class requires: reviews <n>"""
+  team attest make TASK --reviewed SHA --landed SHA [--repo PATH] [--repo-name LABEL] [--pr N] [--brief FILE]
+                    --dry-run                   the unsigned landing attestation of one landed commit, checked;
+                                                prints its canonical body and signs nothing (refused, in one line,
+                                                without a green gate on the reviewed head, enough approvals or the
+                                                reviewed tree)
+                    without --dry-run           signs it with [federation] signing_key and stores it as a DSSE
+                                                envelope: the file team/receipts/<landed>.json, the receipt.signed
+                                                event and the note refs/notes/wouf-receipts on the landed commit (the
+                                                same bytes); the same attestation again changes nothing, another one
+                                                is refused; a stored file of 0.2.1 is kept in its form
+  team attest resign SHA [--repo PATH]          signs the stored attestation of landed commit SHA again with the
+                                                current key, in the form it is stored in: signed_at kept, resigned_at
+                                                set, nothing else changed; replaces the file and the note, writes
+                                                receipt.resigned
+  team attest countersign SHA --payload         print the bytes the team signed in the stored DSSE attestation of
+                                                landed commit SHA, exactly and with no newline, for a person to sign
+                                                outside WOUF with their own key (namespace wouf-receipt-v2-human);
+                                                writes nothing
+                    --sig FILE --signer NAME --signers FILE [--repo PATH]
+                                                adds that signature as one more entry when ssh-keygen verifies FILE
+                                                over those bytes for NAME, a plain Ed25519 line of the person's
+                                                signers file (kept outside the project and the team folder); replaces
+                                                the file and the note, writes receipt.countersigned; takes no key
+  team attest export SHA --in-toto [--repo PATH]  print a stored DSSE attestation as it is stored, and one of 0.2.1
+                                                as an in-toto Statement
+  team attest need TASK                         the reviews the task's class requires: reviews <n>
+  team receipt ACTION ..., team verify ...      aliases: the earlier names of the six attest commands, kept"""
+COUNTERSIGN_USAGE = ("usage: team attest countersign SHA --payload | team attest countersign SHA --sig FILE "
+                     "--signer NAME --signers FILE [--repo PATH]")
 
 UNKNOWN = "unknown"
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -52,6 +83,14 @@ NOTES_REF = "refs/notes/wouf-receipts"
 # The times a signature sets; every other byte of a stored receipt is fixed once it is stored (SPEC 2.6).
 TIMES = ("signed_at", "resigned_at")
 RUN_SUFFIX = {"worker": "", "bugfixer": "", "scout": ".scout", "research": ".research"}
+# What a gate step says that only gate.json could confirm: unknown where gate.json no longer holds that gate.
+UNHELD = ("network", "sandbox", "limits", "config_paths", "config_sha256")
+BOXES = ("container", "bwrap", "host")
+# The lead's events that record the bytes of a stored attestation (bin/log RECEIPT_EVENTS).
+STORE_EVENTS = ("receipt.signed", "receipt.resigned", "receipt.countersigned")
+MAX_SIG = 4096  # the file of a person's signature, read whole: an Ed25519 one takes some 300 bytes
+MAX_SIGNERS = 1024 * 1024  # the person's signers file
+SIGNER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,99}")  # one principal of a signers file, no pattern
 
 
 def lib(name: str):
@@ -103,7 +142,7 @@ def change_of(repo: str, base: str, reviewed: str, landed: str, pr) -> dict:
         commit_in(repo, value, what)
     parents = (git_out(repo, "rev-list", "--parents", "-n", "1", landed) or "").split()[1:]
     if len(parents) != 1:
-        refuse(f"the landed commit has {len(parents)} parents: a receipt vouches for a squash or a fast-forward")
+        refuse(f"the landed commit has {len(parents)} parents: an attestation vouches for a squash or a fast-forward")
     if landed == reviewed:
         merge = "fast-forward"
         if git_out(repo, "merge-base", "--is-ancestor", base, reviewed) is None:
@@ -133,8 +172,13 @@ def gate_of(flow: dict, task: str, reviewed: str, base: str, events: dict) -> di
     be change.base. Values of R2.1 as they are; a step of before R2.1 gets its code from its fixed why. A step counts
     only where an independent record holds it: gate.json while it is on the reviewed head, else a green gate event
     bound to that head (flow_gate); a step only the event holds keeps network unknown (no flag rests on a value
-    nothing corroborates). A gate event without a head (an older flow) binds nothing: such a flow builds from
-    gate.json, or is refused."""
+    nothing corroborates), and so sandbox, limits and the configuration paths (UNHELD). A gate event without a head
+    (an older flow) binds nothing: such a flow builds from gate.json, or is refused.
+
+    Every key evidence.gate_step keeps comes back, the nonce too: a step that holds the nonce of the flow's own gate
+    run is compared on it like on any kept key, so a gate.json on the same head with another nonce or none (a gate
+    run again by hand) is refused. build takes the keys of its schema. A step or a gate.json of before 0.2.2 lacks
+    the new keys: they are unknown."""
     steps = flow.get("steps") or []
     found = [at for at, st in enumerate(steps) if isinstance(st, dict) and st.get("kind") == "gate"
              and st.get("head") == reviewed and st.get("outcome") == "green"]
@@ -154,7 +198,7 @@ def gate_of(flow: dict, task: str, reviewed: str, base: str, events: dict) -> di
                        "gate on it): a hand-edited state.json is refused as evidence")
         elif flow_gate(reviewed, base, events):
             # A later gate on another head overwrote gate.json: the gate's own event holds this one.
-            kept["network"] = UNKNOWN
+            kept.update(dict.fromkeys(UNHELD, UNKNOWN))
         else:
             refuse("the flow's green gate step on the reviewed head is held by no record (gate.json is on another "
                    "head, no gate event on the reviewed head): a hand-edited state.json is refused as evidence")
@@ -233,6 +277,13 @@ def stage_record(run_id: str, data: dict, review: bool) -> tuple[Path, dict]:
     return agrees
 
 
+def event_of(run_id: str, step: dict, events: dict):
+    """The run.finished event of a flow step's run and bot, or None. A step whose bot is no text (a hand-edited
+    state.json) has no event: nothing of it is corroborated, and the body's own check refuses the bot."""
+    bot_id = step.get("bot")
+    return events["bots"].get((run_id, bot_id)) if isinstance(bot_id, str) else None
+
+
 def egress_kept(run_id: str, kind: str, step: dict, events: dict) -> dict:
     """runs[].egress of a flow step. A step that claims a complete proxy log (a sha256) holds it only where its run
     corroborates it: its run.finished event (this run and bot), run.json (stage_agrees, the step's commit) and the
@@ -241,7 +292,7 @@ def egress_kept(run_id: str, kind: str, step: dict, events: dict) -> dict:
     kept = egress_of(step.get("egress"))
     if not (isinstance(kept["log"], str) and HEX64.fullmatch(kept["log"])):
         return kept
-    agrees = stage_agrees(run_id, events["bots"].get((run_id, step.get("bot"))), kind == "review")
+    agrees = stage_agrees(run_id, event_of(run_id, step, events), kind == "review")
     if agrees and agrees[1].get("commit") == step.get("commit") and \
             egress_of(lib("evidence").egress_summary(*agrees)) == kept:
         return kept
@@ -302,15 +353,64 @@ def tier_of(value) -> str:
     return tier if lib("receipt").TIER.fullmatch(tier) else UNKNOWN
 
 
-def run_entry(ini, run_id: str, role: str, bot_id, kept: dict, outcome) -> dict:
-    """One runs[] entry from what a step or run_record kept."""
+def run_entry(ini, run_id: str, role: str, bot_id, kept: dict, outcome, v2: bool = False) -> dict:
+    """One runs[] entry from what a step or run_record kept. For the v2 body it copies the box (the kind of sandbox,
+    evidence.box_of: one of three fixed words) and commits (evidence.commits_of: true or false), each unknown where
+    nothing of that shape was kept, as for a step of before 0.2.2. role is a label: who wrote is commits' to say."""
     tokens = kept.get("tokens")
     return {"run": run_id, "role": role, "bot": str(bot_id or UNKNOWN),
             **tool_of(ini, kept.get("runner"), kept.get("cli"), kept.get("model")), "tier": tier_of(kept.get("tier")),
             "commit": recorded_sha(kept.get("commit"), f"run {run_id} commit"),
             "outcome": outcome if isinstance(outcome, str) and outcome else UNKNOWN,
             "tokens": tokens if isinstance(tokens, str) and lib("receipt").TOKENS.fullmatch(tokens) else UNKNOWN,
-            "egress": egress_of(kept.get("egress"))}
+            "egress": egress_of(kept.get("egress")),
+            **({"box": box_word(kept.get("box")), "commits": commits_word(kept.get("commits"))} if v2 else {})}
+
+
+def box_word(value) -> str:
+    """A box as a step or run_record kept it: one of the three fixed words, else unknown."""
+    return value if isinstance(value, str) and value in BOXES else UNKNOWN
+
+
+def commits_word(value):
+    """Whether a run could commit, as a step or run_record kept it: true or false, else unknown (a step of before
+    0.2.2 kept nothing, and no number or word reads as one of the two)."""
+    return value if value is True or value is False else UNKNOWN
+
+
+def commits_held(run_id: str, kind: str, step: dict, events: dict, word):
+    """runs[].commits of a flow step: the step's word, which evidence.run_record took from the run's run.json. Where
+    the run.json of this run id and bot is still there (stage_agrees: it may be a later attempt's, by the same bot)
+    and says the opposite, the step is refused as evidence: no writer is named, and none is hidden, against a record
+    the lead still holds."""
+    agrees = stage_agrees(run_id, event_of(run_id, step, events), kind == "review")
+    found = lib("evidence").commits_of(agrees[1]) if agrees else UNKNOWN
+    if UNKNOWN not in (word, found) and word is not found:
+        refuse(f"flow step {run_id} says another thing of committing than its run.json: a hand-edited state.json is "
+               "refused as evidence")
+    return word
+
+
+def held(run_id: str, kind: str, step: dict, events: dict, run: dict) -> dict:
+    """box and commits of a flow step for the v2 body, as the run's own run.json lets them stand."""
+    return {"box": box_held(run_id, step, events, run["box"]) if kind == "review" else run["box"],
+            "commits": commits_held(run_id, kind, step, events, run["commits"])}
+
+
+def box_held(run_id: str, step: dict, events: dict, box: str) -> str:
+    """runs[].box of a review step of the flow. A review run id never repeats, so where the run's own run.json is
+    there (stage_agrees, the step's commit: always so for a review that counts, see confirmed) it is the record of
+    this very run: the box is that record's, also for a step that names none (a flow of before 0.2.2), and a step
+    that names another one is refused as evidence. Without it the step's word stands. The box of any other step is
+    the step's word alone (run_entry): a worker's run id repeats, and its run.json may be a later attempt's."""
+    agrees = stage_agrees(run_id, event_of(run_id, step, events), True)
+    if not agrees or agrees[1].get("commit") != step.get("commit"):
+        return box
+    found = lib("evidence").box_of(agrees[1])
+    if box not in (UNKNOWN, found):
+        refuse(f"flow step {run_id} names another box than its run.json: a hand-edited state.json is refused as "
+               "evidence")
+    return found
 
 
 def round_entry(run: dict, reviewed: str, verdict, typed, source: str, proof) -> dict:
@@ -337,15 +437,18 @@ def step_runs(task: str, steps: list) -> list:
     return found
 
 
-def flow_records(ini, task: str, flow: dict, reviewed: str, events: dict) -> tuple[list, list]:
+def flow_records(ini, task: str, flow: dict, reviewed: str, events: dict, v2: bool = False) -> tuple[list, list]:
     """runs[] and rounds of the flow's bot steps. A worker run id repeats (worker, then bugfixer); a review run id
-    never does, so a repeated one is refused. A step's egress counts as its run corroborates it (egress_kept)."""
+    never does, so a repeated one is refused. A step's egress counts as its run corroborates it (egress_kept); in
+    the v2 body a review's box is its run.json's and no step contradicts its run.json on committing (held)."""
     runs, rounds, seen = [], [], set()
     for step, kind, run_id in step_runs(task, flow.get("steps") or []):
         if kind not in RUN_KINDS:
             continue
-        run = run_entry(ini, run_id, kind, step.get("bot"), step, step.get("outcome"))
+        run = run_entry(ini, run_id, kind, step.get("bot"), step, step.get("outcome"), v2)
         run["egress"] = egress_kept(run_id, kind, step, events)
+        if v2:
+            run.update(held(run_id, kind, step, events, run))
         runs.append(run)
         if kind == "review":
             # A review run id is new for every round (flow_step: r<n+1>); a repeat is a copied step, not a round.
@@ -358,7 +461,7 @@ def flow_records(ini, task: str, flow: dict, reviewed: str, events: dict) -> tup
     return runs, rounds
 
 
-def outside_records(ini, task: str, known: set, reviewed: str, events: dict) -> tuple[list, list]:
+def outside_records(ini, task: str, known: set, reviewed: str, events: dict, v2: bool = False) -> tuple[list, list]:
     """runs[] and rounds of the task's runs outside the flow, from their run.finished events: their stage folder
     (checked against the event), run_record for commit, model, tokens and egress, cli from the config."""
     runs, rounds = [], []
@@ -372,7 +475,7 @@ def outside_records(ini, task: str, known: set, reviewed: str, events: dict) -> 
                 "runner": spec.get("runner"), "tier": spec.get("tier")}
         if HEX64.fullmatch(str(spec.get("commit"))):
             sha1(spec["commit"], f"run {run_id} commit")
-        run = run_entry(ini, run_id, "review" if review else kind, data.get("bot"), kept, data.get("outcome"))
+        run = run_entry(ini, run_id, "review" if review else kind, data.get("bot"), kept, data.get("outcome"), v2)
         runs.append(run)
         if review:
             proof = confirmed(run_id, data.get("bot"), run["commit"], events)
@@ -431,8 +534,45 @@ def open_flow(flow: dict) -> dict:
     return {} if isinstance(flow.get("closed"), dict) else flow
 
 
-def build(ini, task: str, o: dict) -> dict:
-    """The unsigned receipt of one landed commit, checked by receipt.check_receipt. Raises receipt.Refused."""
+def authority_of(task: str, reviewed: str) -> dict:
+    """authority of a v2 body: the lead's newest own merge.authorized event of the task for the reviewed head (team
+    merge yes), when it has one of the two exact shapes of that event; else unknown. Only lead_events are read: bin/log
+    takes the event from any actor, and another actor's is ignored, however new. The newest counts even where an
+    older one differs (standing, then yes). It is the lead's record, a claim and never proof; the decision's text is
+    not read again here, its sha256 is the one the event recorded."""
+    receipt = lib("receipt")
+    unknown = {"kind": UNKNOWN, "decision": None, "decision_sha256": None, "by": None, "head": UNKNOWN}
+    found = [e["data"] for e in lead_events() if e.get("kind") == "merge.authorized" and e.get("task") == task
+             and e["data"].get("task") == task and e["data"].get("head") == reviewed]
+    data = found[-1] if found else {}
+    kind = data.get("authority")
+    parts = receipt.AUTHORITY_PARTS.get(kind) if isinstance(kind, str) and kind != UNKNOWN else None
+    if parts is None or set(data) != {"task", "head", "authority", *parts}:
+        return unknown
+    authority = {**unknown, "kind": kind, "head": reviewed, **{key: data[key] for key in parts}}
+    try:
+        receipt.check_authority(authority, {"reviewed": reviewed})
+    except receipt.Refused:  # a value of another shape (a file written by hand): no claim is made of it
+        return unknown
+    return authority
+
+
+def v2_parts(repo: str, task: str, change: dict, runs: list, rounds: list) -> dict:
+    """What the v2 body holds beyond v1 outside gate and runs: the tree of the base in change, authority and
+    independence."""
+    tree = git_out(repo, "rev-parse", f"{change['base']}^{{tree}}")
+    if not tree or not HEX40.fullmatch(tree):
+        refuse("the tree of change.base cannot be read")
+    return {"change": {**change, "base_tree": tree}, "authority": authority_of(task, change["reviewed"]),
+            "independence": lib("receipt").independence_of(runs, rounds)}
+
+
+def build(ini, task: str, o: dict, schema: str | None = None) -> dict:
+    """The unsigned body of one landed commit, checked by receipt.check_receipt for its schema: wouf.receipt.v1 by
+    default, which make stores; receipt.SCHEMA_V2 for the v2 body. Raises receipt.Refused."""
+    receipt = lib("receipt")
+    schema = receipt.schema_of(None, schema)  # v1 without one; any other name is refused
+    v2 = schema == receipt.SCHEMA_V2
     flow = read_json(flow_dir(task) / "state.json")
     evident = open_flow(flow)
     reviewed, landed = sha1(o["--reviewed"], "--reviewed"), sha1(o["--landed"], "--landed")
@@ -442,8 +582,8 @@ def build(ini, task: str, o: dict) -> dict:
     change = change_of(str(repo), base, reviewed, landed, o["--pr"])
     events = run_events(task)
     gate = gate_of(evident, task, reviewed, base, events)
-    runs, rounds = flow_records(ini, task, evident, reviewed, events)
-    more_runs, more_rounds = outside_records(ini, task, {r["run"] for r in runs}, reviewed, events)
+    runs, rounds = flow_records(ini, task, evident, reviewed, events, v2)
+    more_runs, more_rounds = outside_records(ini, task, {r["run"] for r in runs}, reviewed, events, v2)
     runs, rounds = runs + more_runs, rounds + more_rounds
     for index, item in enumerate(rounds, 1):
         item["index"] = index
@@ -453,13 +593,15 @@ def build(ini, task: str, o: dict) -> dict:
         refuse(f"{approved} counting approvals of the reviewed head; class {klass} requires {required}")
     team = get(ini, "federation", "name")
     if not team:
-        refuse("[federation] name is not set: the receipt names its team")
-    body = {"schema": lib("receipt").SCHEMA, "team": team, "signed_at": stamp(), "resigned_at": None,
+        refuse("[federation] name is not set: the attestation names its team")
+    body = {"schema": schema, "team": team, "signed_at": stamp(), "resigned_at": None,
             "repo": o["--repo-name"] or Path(str(repo)).resolve().name, "task": task, "class": klass,
-            "brief": brief_of(flow_dir(task), o["--brief"]), "change": change, "gate": gate,
+            "brief": brief_of(flow_dir(task), o["--brief"]), "change": change,
+            "gate": {key: gate[key] for key in receipt.keys_of(schema, "gate")},
             "reviews": {"required": required, "approved": approved, "rounds": rounds}, "runs": runs,
-            "usage": usage_of(runs), "flags": sovereign(runs, gate)}
-    lib("receipt").check_receipt(body)
+            "usage": usage_of(runs), "flags": sovereign(runs, gate),
+            **(v2_parts(str(repo), task, change, runs, rounds) if v2 else {})}
+    receipt.check_receipt(body, schema)
     return body
 
 
@@ -471,13 +613,32 @@ def key_of(ini) -> str:
     return lib("receipt").signing_key(get(ini, "federation", "signing_key") or "")
 
 
-def signed_by(body: dict, sig: str, key: str) -> bool:
-    """Whether sig is a good receipt signature over body by the key whose .pub lies next to key."""
+def team_signer(kept, key: str) -> str | None:
+    """The fingerprint of the key whose .pub lies next to key, when a stored attestation (what intoto.read returned)
+    carries the team's signature of its form by it: for a DSSE file exactly one entry that verifies, wherever it
+    stands (intoto.team_key). Else None."""
     words = Path(f"{key}.pub").read_text(encoding="utf-8", errors="replace").split()[:2]
     with tempfile.TemporaryDirectory() as folder:
         signers = Path(folder) / "allowed_signers"
-        put(signers, f'{body["team"]} namespaces="{lib("receipt").NAMESPACE}" {" ".join(words)}\n')
-        return lib("receipt").signature_ok(body, sig, signers)
+        put(signers, lib("receipt").signers_line(kept.body["team"], words) + "\n")
+        return lib("intoto").team_key(kept, signers)
+
+
+def signed_by(kept, key: str) -> bool:
+    """Whether a stored attestation carries the team's signature by the key whose .pub lies next to key."""
+    return team_signer(kept, key) is not None
+
+
+def sealed(form: str, body: dict, key: str) -> tuple:
+    """(bytes, what intoto.read returns of them) of body signed now by key, in the form given: a v2 body in its DSSE
+    envelope (intoto.sign), a v1 body as the file of 0.2.1. Every byte the store writes comes from here or was
+    found by the reader."""
+    receipt, intoto = lib("receipt"), lib("intoto")
+    data = intoto.sign(body, key) if form == intoto.DSSE else receipt.stored(body, receipt.sign(body, key))
+    kept = intoto.read(data)
+    if kept.form != form or kept.body != body:
+        refuse("the signed attestation is not the body in its form")
+    return data, kept
 
 
 def without_times(body: dict) -> bytes:
@@ -492,7 +653,22 @@ def receipt_path(landed: str) -> Path:
 
 
 def read_stored(path: Path) -> bytes | None:
-    return path.read_bytes() if path.is_file() else None
+    """The bytes of the stored file, at most one over the reader's cap (which refuses them), or None."""
+    if not path.is_file():
+        return None
+    with path.open("rb") as stream:
+        return stream.read(lib("intoto").MAX_ENVELOPE + 1)
+
+
+def kept_of(data: bytes, note_alone: bool):
+    """What the one reader makes of the bytes found for the landed commit. A note without a stored file may be
+    anyone's note: where it is no attestation, the refusal says so."""
+    try:
+        return lib("intoto").read(data)
+    except lib("receipt").Refused:
+        if note_alone:
+            refuse("the attestation note on the landed commit holds no attestation (another note)")
+        raise
 
 
 def notes_env(repo: str) -> dict:
@@ -504,7 +680,7 @@ def notes_env(repo: str) -> dict:
                           text=True)
     found = re.fullmatch(r"(.+) <([^<>]+)> [0-9]+ [+-][0-9]{4}", done.stdout.strip()) if not done.returncode else None
     if not found:
-        refuse("git has no user.name and user.email for the commit of the receipt note")
+        refuse("git has no user.name and user.email for the commit of the attestation note")
     name, email = found.groups()
     return {**GIT_ENV, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
             "GIT_COMMITTER_EMAIL": email}
@@ -518,7 +694,7 @@ def note_of(repo: str, landed: str) -> bytes | None:
         return None
     shown = subprocess.run([*base, "show", landed], env=GIT_ENV, capture_output=True)
     if shown.returncode:
-        refuse("the receipt note on the landed commit cannot be read")
+        refuse("the attestation note on the landed commit cannot be read")
     return shown.stdout
 
 
@@ -531,14 +707,14 @@ def write_receipt(path: Path, data: bytes, replace: bool) -> None:
     try:
         put_bytes(temp, data)
         if temp.read_bytes() != data:
-            refuse("the receipt file would not hold the signed bytes")
+            refuse("the attestation file would not hold the signed bytes")
         if replace:
             os.replace(temp, path)
         else:
             try:
                 os.link(temp, path)
             except FileExistsError:
-                refuse("a receipt for the landed commit was stored meanwhile")
+                refuse("an attestation for the landed commit was stored meanwhile")
     finally:
         temp.unlink(missing_ok=True)
 
@@ -547,21 +723,21 @@ def add_note(repo: str, landed: str, path: Path, data: bytes, env: dict, force: 
     done = subprocess.run(["git", "--no-replace-objects", "-C", repo, "notes", f"--ref={NOTES_REF}", "add",
                            *(["-f"] if force else []), "-F", str(path), landed], env=env, capture_output=True)
     if done.returncode:
-        refuse("git notes add failed for the receipt note")
+        refuse("git notes add failed for the attestation note")
     if note_of(repo, landed) != data:
-        refuse("the receipt note does not hold the bytes of the stored file")
+        refuse("the attestation note does not hold the bytes of the stored file")
 
 
 def recorded(landed: str, digest: str) -> bool:
     """Whether a receipt event of the lead already holds this stored file."""
-    return any(e.get("kind") in ("receipt.signed", "receipt.resigned") and e["data"].get("landed") == landed
+    return any(e.get("kind") in STORE_EVENTS and e["data"].get("landed") == landed
                and e["data"].get("sha256") == digest for e in lead_events())
 
 
 def last_recorded(landed: str) -> str | None:
-    """The sha256 of the newest receipt event of the lead for landed (receipt.signed or receipt.resigned), else None."""
+    """The sha256 of the newest receipt event of the lead for landed (STORE_EVENTS), else None."""
     found = [e["data"].get("sha256") for e in lead_events()
-             if e.get("kind") in ("receipt.signed", "receipt.resigned") and e["data"].get("landed") == landed]
+             if e.get("kind") in STORE_EVENTS and e["data"].get("landed") == landed]
     return found[-1] if found else None
 
 
@@ -583,35 +759,28 @@ def receipts_lock():
 
 def store(ini, task: str, o: dict) -> str:
     """make without --dry-run: the key is checked, the body built, signed and its signature checked before anything
-    is written. A stored file or note for the landed commit that holds the same receipt (all but its times) and a
-    good signature by the current key is kept as it is, and only a missing part is added; any other is refused."""
-    receipt = lib("receipt")
+    is written. A stored file or note for the landed commit that holds the same attestation (all but its times) and
+    a good signature by the current key is kept as it is, and only a missing part is added; any other is refused.
+    The body is v2 in a DSSE envelope; over a kept v1 file the v1 body is built and compared, and the file stays."""
+    receipt, intoto = lib("receipt"), lib("intoto")
     key = key_of(ini)
     o = {**o, "--repo": repo_of(task, o["--repo"])}
     landed = commit_in(o["--repo"], sha1(o["--landed"], "--landed"), "--landed")
     env = notes_env(o["--repo"])
     with receipts_lock():
-        body = build(ini, task, o)
         path = receipt_path(landed)
         on_file, note = read_stored(path), note_of(o["--repo"], landed)
         if on_file is not None and note is not None and on_file != note:
-            refuse("the receipt note on the landed commit is not the stored file")
-        kept = on_file if on_file is not None else note
+            refuse("the attestation note on the landed commit is not the stored file")
+        data = on_file if on_file is not None else note
+        kept = kept_of(data, on_file is None) if data is not None else None
+        body = build(ini, task, o, receipt.SCHEMA if kept and kept.form == intoto.V1 else receipt.SCHEMA_V2)
         if kept is None:
-            sig = receipt.sign(body, key)
-            data = receipt.stored(body, sig)
-        else:
-            if note is not None and on_file is None:
-                try:
-                    receipt.parse(note)
-                except receipt.Refused:
-                    refuse("the receipt note on the landed commit holds no receipt (another note)")
-            old = receipt.parse(kept)
-            if without_times(old["receipt"]) != without_times(body):
-                refuse("a different receipt for the landed commit is stored; only team receipt resign replaces it")
-            body, sig, data = old["receipt"], old["sig"], kept
-        if not signed_by(body, sig, key):
-            refuse("the receipt is not signed by the current key (team receipt resign signs a stored one again)")
+            data, kept = sealed(intoto.DSSE, body, key)
+        elif without_times(kept.body) != without_times(body):
+            refuse("a different attestation for the landed commit is stored; only team attest resign replaces it")
+        if not signed_by(kept, key):
+            refuse("the attestation is not signed by the current key (team attest resign signs a stored one again)")
         done = []
         if on_file is None:
             write_receipt(path, data, replace=False)
@@ -619,11 +788,11 @@ def store(ini, task: str, o: dict) -> str:
         if note is None:
             add_note(o["--repo"], landed, path, data, env, force=False)
             done.append(f"note {NOTES_REF}")
-        kind = "receipt.resigned" if body["resigned_at"] is not None else "receipt.signed"
+        kind = "receipt.resigned" if kept.body["resigned_at"] is not None else "receipt.signed"
         if not recorded(landed, hashlib.sha256(data).hexdigest()):
-            receipt_event(kind, body, data)
+            receipt_event(kind, kept.body, data)
             done.append(f"event {kind}")
-    return f"receipt {landed}: " + (", ".join(done) if done else f"unchanged (team/receipts/{landed}.json)")
+    return f"attestation {landed}: " + (", ".join(done) if done else f"unchanged (team/receipts/{landed}.json)")
 
 
 def resigned_of(body: dict, at: str) -> dict:
@@ -631,50 +800,221 @@ def resigned_of(body: dict, at: str) -> dict:
     return {**copy.deepcopy(body), "resigned_at": at}
 
 
+def same_note(note: bytes | None, kept, data: bytes) -> bool:
+    """Whether the note on the landed commit, when there is one, holds the stored attestation: its bytes, or the
+    same body but for its times."""
+    if note is None or note == data:
+        return True
+    try:
+        return without_times(lib("intoto").read(note).body) == without_times(kept.body)
+    except lib("receipt").Refused:
+        return False
+
+
 def resign(ini, landed: str, o: dict) -> str:
-    """team receipt resign: the stored receipt of landed signed with the current key. Refused unless the new body
-    without signed_at and resigned_at is byte-equal to the stored one and signed_at is kept; then the file and the
-    note (git notes add -f) are replaced and receipt.resigned is written."""
-    receipt = lib("receipt")
+    """team attest resign: the stored attestation of landed signed with the current key, in the form it is stored in
+    (a v1 file stays {receipt, sig}, a DSSE file a DSSE file with the team's one new signature). Refused unless the
+    new body without signed_at and resigned_at is byte-equal to the stored one and signed_at is kept; then the file
+    and the note (git notes add -f) are replaced and receipt.resigned is written."""
     key = key_of(ini)
     landed = sha1(landed, "the landed commit")
     with receipts_lock():
         path = receipt_path(landed)
-        kept = read_stored(path)
-        if kept is None:
-            refuse(f"no stored receipt for {landed} (team/receipts/{landed}.json): team receipt make first")
+        data = read_stored(path)
+        if data is None:
+            refuse(f"no stored attestation for {landed} (team/receipts/{landed}.json): team attest make first")
         # Only the bytes the lead recorded last are signed again: a hand-edited file (its old signature kept or not)
         # would otherwise come out of resign as a good signature by the current key.
-        if last_recorded(landed) != hashlib.sha256(kept).hexdigest():
-            refuse("the stored receipt is not the one the lead's newest receipt event records (an edited file); "
-                   "resign signs only a recorded receipt")
-        old = receipt.parse(kept)["receipt"]
+        if last_recorded(landed) != hashlib.sha256(data).hexdigest():
+            refuse("the stored attestation is not the one the lead's newest attestation event records (an edited "
+                   "file); resign signs only a recorded attestation")
+        kept = lib("intoto").read(data)
+        old = kept.body
         if old["change"]["landed"] != landed:
-            refuse("the stored receipt is not the receipt of its file name's commit")
+            refuse("the stored attestation is not the attestation of its file name's commit")
         repo = repo_of(old["task"], o["--repo"])
         commit_in(repo, landed, "the landed commit")
         env = notes_env(repo)
-        note = note_of(repo, landed)
-        if note is not None and note != kept:
-            try:
-                same = without_times(receipt.parse(note)["receipt"]) == without_times(old)
-            except receipt.Refused:
-                same = False
-            if not same:
-                refuse("the receipt note on the landed commit holds another receipt than the stored file")
+        if not same_note(note_of(repo, landed), kept, data):
+            refuse("the attestation note on the landed commit holds another attestation than the stored file")
         body = resigned_of(old, stamp())
         if without_times(body) != without_times(old) or body.get("signed_at") != old["signed_at"] \
                 or set(body) != set(old):
             refuse("a resign changes signed_at and resigned_at only: the new body differs in another field")
-        sig = receipt.sign(body, key)
-        data = receipt.stored(body, sig)
-        if not signed_by(body, sig, key):
-            refuse("the receipt is not signed by the current key")
+        data, new = sealed(kept.form, body, key)
+        if not signed_by(new, key):
+            refuse("the attestation is not signed by the current key")
         write_receipt(path, data, replace=True)
         add_note(repo, landed, path, data, env, force=True)
         receipt_event("receipt.resigned", body, data)
-    return f"receipt {landed}: re-signed at {body['resigned_at']}, replaced team/receipts/{landed}.json and note " \
-           f"{NOTES_REF}, event receipt.resigned"
+    return f"attestation {landed}: re-signed at {body['resigned_at']}, replaced team/receipts/{landed}.json and note " \
+           f"{NOTES_REF}, event receipt.resigned{dropped(len(kept.signatures) - len(new.signatures))}"
+
+
+def dropped(count: int) -> str:
+    """What resign says of the entries beside the team's that the file held: the new file holds the team's new
+    signature alone, and a countersignature covered the old bytes (DECISIONS 25)."""
+    if count < 1:
+        return ""
+    return f"; {count} other signature entr{'ies' if count > 1 else 'y'} dropped: a countersignature covered the " \
+           "old bytes, the new ones are countersigned anew"
+
+
+# ---------------------------------------------------------------- a person's countersignature (REL022 T-M)
+
+def recorded_file(landed: str) -> tuple:
+    """(path, bytes, what intoto.read returns) of the stored DSSE attestation of landed, only where the bytes are
+    the ones the lead's newest attestation event records: a person is given, and signs, no edited file. A file of
+    0.2.1 holds one signature over its body and takes no second one."""
+    intoto = lib("intoto")
+    path = receipt_path(landed)
+    data = read_stored(path)
+    if data is None:
+        refuse(f"no stored attestation for {landed} (team/receipts/{landed}.json): team attest make first")
+    if last_recorded(landed) != hashlib.sha256(data).hexdigest():
+        refuse("the stored attestation is not the one the lead's newest attestation event records (an edited "
+               "file); only a recorded attestation is countersigned")
+    kept = intoto.read(data)
+    if kept.form != intoto.DSSE:
+        refuse("the stored attestation is of the 0.2.1 form, which holds one signature and takes no "
+               "countersignature")
+    if kept.body["change"]["landed"] != landed:
+        refuse("the stored attestation is not the attestation of its file name's commit")
+    return path, data, kept
+
+
+def payload_text(landed: str) -> str:
+    """team attest countersign SHA --payload: the bytes the team signed (the PAE), which are ASCII. Nothing is
+    written and no lock is taken. They are printed exactly or not at all: where the secret mask of every output
+    would change them, a person would sign other bytes."""
+    kept = recorded_file(sha1(landed, "the landed commit"))[2]
+    text = kept.signed.decode("ascii")
+    if mask_secrets(text, KNOWN) != text:
+        refuse("the secret mask would change the attestation's bytes: they are not printed")
+    return text
+
+
+def read_sig(name: str) -> str:
+    """The armored SSH signature in the file a person made outside WOUF. Hostile input: a plain file (a pipe or a
+    device is never opened), at most MAX_SIG bytes, ASCII, the one shape receipt.SIG takes (which is shorter than
+    MAX_SIG, so no file is taken by its first bytes)."""
+    path = Path(name)
+    try:
+        plain = path.is_file()
+    except OSError:  # a name the system cannot look up
+        plain = False
+    if not plain:
+        refuse("--sig names no plain file")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_SIG + 1)
+        text = data.decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if len(text) > MAX_SIG or not lib("receipt").SIG.match(text):
+        refuse(f"--sig holds no armored SSH signature (one, as ssh-keygen writes it, at most {MAX_SIG} bytes)")
+    return text
+
+
+def signers_file(ini, name: str) -> str:
+    """--signers: the person's own signers file. One inside the project, the team folder or [guard] write_roots is
+    refused, as written and where it resolves (teamlib.signer.under). That is a tripwire against a mistake, not a
+    trust rule: git is asked nothing, and whoever checks the countersignature later brings their own file."""
+    try:
+        why = lib("signer").under(name, ini)
+        size = Path(name).stat().st_size if Path(name).is_file() else None
+    except (OSError, RuntimeError):  # a name the system cannot resolve, such as a link loop
+        refuse("--signers cannot be resolved")
+    if why:
+        refuse(f"--signers must be outside {why}: a person's signers file is kept where no bot and no lead session "
+               "writes")
+    if size is None:
+        refuse("--signers names no file")
+    if size > MAX_SIGNERS:
+        refuse(f"--signers is over {MAX_SIGNERS // 1024} KiB")
+    return name
+
+
+def countersigned_by(kept, armor: str, name: str, signers: str, key: str) -> bytes:
+    """The stored bytes with armor as one more entry (intoto.countersigned), when it is a countersignature
+    (intoto.human_key) by a key the signers file lists for name that is neither the team's own key nor a key that
+    countersigned already. An entry is what it verifies as: no place and no keyid is read. The team's entry stays
+    the one that verifies as the team's."""
+    intoto = lib("intoto")
+    team = team_signer(kept, key)
+    if team is None:
+        refuse("the attestation is not signed by the current key (team attest resign signs a stored one again)")
+    who = intoto.human_key(kept, armor, name, signers)
+    if who is None:
+        refuse(f"--sig is no signature over the attestation's bytes (team attest countersign SHA --payload) under "
+               f"the namespace {intoto.NAMESPACE_HUMAN} by a key that a plain Ed25519 line of --signers lists for "
+               "--signer")
+    if who == team:
+        refuse("--sig is made with the team's own key: a countersignature is a person's, by a key no WOUF process "
+               "holds")
+    if any(intoto.human_key(kept, intoto.armor_of(entry), name, signers) == who for entry in kept.signatures):
+        refuse("that key has countersigned this attestation already")
+    data = intoto.countersigned(kept, armor)
+    if team_signer(intoto.read(data), key) != team:
+        refuse("the countersigned attestation would not carry the team's one signature")
+    return data
+
+
+def countersign(ini, landed: str, o: dict) -> str:
+    """team attest countersign SHA --sig FILE --signer NAME --signers FILE: every check runs before anything is
+    written; then the file and the note (git notes add -f) are replaced and receipt.countersigned is written, one
+    set of bytes. No key is opened and nothing is signed here."""
+    key = key_of(ini)
+    landed = sha1(landed, "the landed commit")
+    if not SIGNER_NAME.fullmatch(o["--signer"]):
+        refuse("--signer takes one name of the signers file (letters, digits and . _ @ + -, no pattern)")
+    signers = signers_file(ini, o["--signers"])
+    armor = read_sig(o["--sig"])
+    with receipts_lock():
+        path, data, kept = recorded_file(landed)
+        repo = repo_of(kept.body["task"], o["--repo"])
+        commit_in(repo, landed, "the landed commit")
+        env = notes_env(repo)
+        if note_of(repo, landed) not in (None, data):
+            refuse("the attestation note on the landed commit is not the stored file")
+        new = countersigned_by(kept, armor, o["--signer"], signers, key)
+        write_receipt(path, new, replace=True)
+        try:
+            add_note(repo, landed, path, new, env, force=True)
+        except lib("receipt").Refused:
+            write_receipt(path, data, replace=True)  # no note of the new bytes: the file holds the old ones again
+            raise
+        receipt_event("receipt.countersigned", kept.body, new)
+    return f"attestation {landed}: countersignature added ({len(kept.signatures) + 1} signatures), replaced " \
+           f"team/receipts/{landed}.json and note {NOTES_REF}, event receipt.countersigned"
+
+
+def countersign_args(rest: list[str]) -> dict:
+    """SHA, then --sig, --signer and --signers, each once with a value, and --repo at most once, in any order. Any
+    other word is a usage error: the command takes no key (-f, --key), since it signs nothing."""
+    o = {"--sig": None, "--signer": None, "--signers": None, "--repo": None}
+    words = rest[1:]
+    for name, value in zip(words[0::2], words[1::2]):
+        if name not in o or o[name] is not None or not value:
+            die(COUNTERSIGN_USAGE)
+        o[name] = value
+    if not rest or len(words) % 2 or None in (o["--sig"], o["--signer"], o["--signers"]):
+        die(COUNTERSIGN_USAGE)
+    return o
+
+
+def cmd_countersign(ini, rest: list[str]) -> int:
+    try:
+        if len(rest) == 2 and rest[1] == "--payload":
+            # Through the masked sink, which payload_text held to change nothing: say() would add a newline to
+            # the bytes a person signs.
+            sink(sys.stdout, payload_text(rest[0]))
+            sys.stdout.flush()
+        else:
+            say(countersign(ini, rest[0] if rest else "", countersign_args(rest)))
+    except lib("receipt").Refused as problem:
+        die(f"attestation {visible(rest[0][:40])}: refused: {problem}", 1)
+    return 0
 
 
 # ---------------------------------------------------------------- commands
@@ -691,7 +1031,7 @@ def make_args(args: list[str]) -> tuple[str, dict, bool]:
         else:
             positional.append(arg)
     if len(positional) != 1 or not o["--reviewed"] or not o["--landed"] or None in [o[k] for k in o if k in args]:
-        die("usage: team receipt make TASK --reviewed SHA --landed SHA [--repo PATH] [--repo-name LABEL] [--pr N] "
+        die("usage: team attest make TASK --reviewed SHA --landed SHA [--repo PATH] [--repo-name LABEL] [--pr N] "
             "[--brief FILE] [--dry-run]")
     if o["--pr"] is not None and not re.fullmatch(r"[1-9][0-9]{0,8}", o["--pr"]):
         die("--pr takes a pull request number from 1")
@@ -709,7 +1049,7 @@ def cmd_receipt(ini, args: list[str]) -> int:
         try:
             klass = class_of(rest[0], read_json(flow_dir(rest[0]) / "state.json"))
         except lib("receipt").Refused as problem:
-            die(f"receipt {rest[0]}: {problem}", 1)
+            die(f"attestation {rest[0]}: {problem}", 1)
         say(f"reviews {class_options(ini, klass)['reviews']}")
         return 0
     if action == "resign":
@@ -717,28 +1057,36 @@ def cmd_receipt(ini, args: list[str]) -> int:
         if len(rest) == 3 and rest[1] == "--repo":
             o["--repo"] = rest[2]
         elif len(rest) != 1:
-            die("usage: team receipt resign SHA [--repo PATH]")
+            die("usage: team attest resign SHA [--repo PATH]")
         try:
             say(resign(ini, rest[0], o))
         except lib("receipt").Refused as problem:
-            die(f"receipt {rest[0][:40]}: refused: {problem}", 1)
+            die(f"attestation {rest[0][:40]}: refused: {problem}", 1)
         return 0
+    if action == "countersign":
+        return cmd_countersign(ini, rest)
     if action != "make":
-        die("usage: team receipt make TASK --reviewed SHA --landed SHA ... [--dry-run] | team receipt resign SHA "
-            "| team receipt export SHA --in-toto [--repo PATH] | team receipt need TASK")
+        die("usage: team attest make TASK --reviewed SHA --landed SHA ... [--dry-run] | team attest resign SHA "
+            "| team attest countersign SHA --payload | team attest export SHA --in-toto [--repo PATH] "
+            "| team attest need TASK | team attest verify TARGET ...")
     task, o, dry = make_args(rest)
     try:
         if not dry:
             say(store(ini, task, o))
             return 0
-        body = build(ini, task, o)
+        body = build(ini, task, o, lib("receipt").SCHEMA_V2)  # the body make would sign
     except lib("receipt").Refused as problem:
-        die(f"receipt {task}: refused: {problem}", 1)
+        die(f"attestation {task}: refused: {problem}", 1)
     say(lib("receipt").canonical(body).decode("ascii"))
     return 0
 
 
 def do_receipt(rest: list[str]) -> int:
+    """team attest ACTION ..., and under its earlier name team receipt ACTION ...: one handler, so the two names cannot
+    drift. verify is teamlib.verify's own command (team verify is its earlier name): it reads no team config, and
+    what follows the action word is its TARGET, whatever that is called."""
+    if rest[:1] == ["verify"]:
+        return lib("verify").do_verify(rest[1:])
     return cmd_receipt(config(), rest)
 
 
@@ -749,4 +1097,5 @@ def task_arg(task: str) -> None:
         die(f"task {task!r}: {problem or 'a task id, not a run id'}")
 
 
-COMMANDS = {"receipt": do_receipt}
+# The documented name first; "receipt" is its alias, kept on the same handler.
+COMMANDS = {"attest": do_receipt, "receipt": do_receipt}

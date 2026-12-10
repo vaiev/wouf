@@ -2,7 +2,7 @@
 
 ## What WOUF is
 
-WOUF is an agent team in a folder, set up with the AI tool you already use. You talk to one lead. The lead hands tasks to a worker, has a reviewer check the result, asks a decider for the hard calls and tells you what happened.
+Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use. You talk to one lead. The lead hands tasks to a worker, has a reviewer check the result, asks a decider for the hard calls and tells you what happened.
 
 WOUF does not replace your agent CLI. It is a folder of plain instructions plus small helper scripts written in standard-library Python. You copy that folder into a project and keep using your own agent CLI, such as Claude Code, Codex CLI or another CLI that reads `AGENTS.md`.
 
@@ -44,4 +44,4 @@ The safety part of this guide explains the sandbox modes and their trade-offs, a
 
 ## Status
 
-This guide describes the repository as it is on `main`. Version 0.2.1, dated 2026-11-15, is the latest release. See the changelog for what it contains.
+This guide describes the repository as it is on `main`. Version 0.2.2, dated 2026-12-10, is the latest release. See the changelog for what it contains.

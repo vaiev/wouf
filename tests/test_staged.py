@@ -124,7 +124,7 @@ class StagedFlowTest(unittest.TestCase):
             (env / member).mkdir(parents=True)
             (env / member / "fake-cli.sh").write_text(script)
         (env / "review" / "plan").write_text("approve\n")
-        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = grep -q work file.txt\n")
+        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = git grep -q work\n")
         self.p.store_secret("ALPHA_KEY", KEY)
         self.p.brief.write_text("Class: standard\nPaths: file.txt\nObjective: change file.txt\n")
 

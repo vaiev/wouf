@@ -87,6 +87,8 @@ class Events(unittest.TestCase):
                 data['id'] = 'L-aaaaaaaaaaaa-1'
             if kind == 'flow.step':
                 data.update(head='a' * 40, base='b' * 64)
+            if kind == 'merge.authorized':  # its two exact shapes: test_merge_authorized_holds_only_its_keys
+                data = {'task': 'T-1', 'head': 'a' * 40, 'authority': 'yes', 'by': 'owner'}
             self.log.event_append(kind, 'team', 'T-1', data)
             with self.assertRaises(SystemExit):
                 self.log.event_append(kind, 'lead', '', {'unknown_field': 'x'})
@@ -120,6 +122,78 @@ class Events(unittest.TestCase):
             with self.subTest(kind=kind, data=data), self.assertRaises(SystemExit):
                 self.log.event_append(kind, 'lead', 'T-1', data)
         self.assertEqual(len(list(self.directory.glob('*.jsonl'))), 1)
+
+    def test_merge_authorized_holds_only_its_keys(self):
+        # REL022 T-C: exactly {task, head, authority} and decision + decision_sha256 (standing) or by (yes).
+        yes = {'task': 'T-1', 'head': 'a' * 40, 'authority': 'yes', 'by': 'owner'}
+        standing = {'task': 'T-1', 'head': 'a' * 40, 'authority': 'standing', 'decision': 'D-3',
+                    'decision_sha256': 'b' * 64}
+        self.assertEqual(self.log.EVENT_DATA_KEYS['merge.authorized'],
+                         {'task', 'head', 'authority', 'decision', 'decision_sha256', 'by'})
+        for data in (yes, standing):
+            self.assertEqual(self.log.event_append('merge.authorized', 'lead', 'T-1', data)['data'], data)
+        written = next(self.directory.glob('*.jsonl')).read_bytes()
+        for what, data in [
+            ('another key', {**yes, 'branch': 'task/T-1'}),
+            ('a verdict', {**yes, 'verdict': 'approve'}),
+            ('no task', {k: v for k, v in yes.items() if k != 'task'}),
+            ('no head', {k: v for k, v in yes.items() if k != 'head'}),
+            ('no authority', {k: v for k, v in yes.items() if k != 'authority'}),
+            ('a short head', {**yes, 'head': 'a' * 12}),
+            ('a sha256 head', {**yes, 'head': 'a' * 64}),
+            ('an upper-case head', {**yes, 'head': 'A' * 40}),
+            ('another task', {**yes, 'task': 'T-2'}),
+            ('an unknown authority', {**yes, 'authority': 'owner'}),
+            ('a bool authority', {**yes, 'authority': True}),
+            ('yes without by', {k: v for k, v in yes.items() if k != 'by'}),
+            ('yes with a decision', {**yes, 'decision': 'D-3'}),
+            ('yes with a hash', {**yes, 'decision_sha256': 'b' * 64}),
+            ('a name with a space', {**yes, 'by': 'the owner'}),
+            ('a name with a newline', {**yes, 'by': 'owner\n'}),
+            ('a name of 64', {**yes, 'by': 'o' * 64}),
+            ('a name that is a number', {**yes, 'by': 1}),
+            ('standing with by', {**standing, 'by': 'owner'}),
+            ('standing without a decision', {k: v for k, v in standing.items() if k != 'decision'}),
+            ('standing without a hash', {k: v for k, v in standing.items() if k != 'decision_sha256'}),
+            ('a decision number', {**standing, 'decision': 3}),
+            ('a decision of another shape', {**standing, 'decision': 'D-x'}),
+            ('a short hash', {**standing, 'decision_sha256': 'b' * 40}),
+            ('an upper-case hash', {**standing, 'decision_sha256': 'B' * 64}),
+            ('a list', [yes]),
+        ]:
+            with self.subTest(what), self.assertRaises(SystemExit):
+                self.log.event_append('merge.authorized', 'lead', 'T-1', data)
+        with self.assertRaises(SystemExit):
+            self.log.event_append('merge.authorized', 'lead', '', yes)
+        self.assertEqual(next(self.directory.glob('*.jsonl')).read_bytes(), written, 'a refusal writes nothing')
+
+    def test_older_event_files_replay_next_to_merge_authorized(self):
+        # A file an older writer left (no merge.authorized) lists and checks as before; so does one with the new
+        # kind, which no projected table takes.
+        state = self.directory / 'state.sqlite'
+        with patch.dict(os.environ, WOUF_STATE_DB=str(state), WOUF_LOG_DIR=str(self.directory / 'logs')):
+            self.log.event_append('task.created', 'lead', 'T-1', {'title': 'x', 'class': 'standard'})
+            self.log.event_append('merge.proposed', 'lead', 'T-1', {'task': 'T-1', 'head': 'abc1234',
+                                                                    'branch': 'task/T-1', 'verdict': 'approve'})
+            self.log.event_append('merge.marked', 'lead', 'T-1', {'task': 'T-1', 'head': 'abc1234'})
+            old = next(self.directory.glob('*.jsonl')).read_bytes()
+            self.assertEqual(self.cli('check').returncode, 0)
+            events, bad = self.log.event_read(next(self.directory.glob('*.jsonl')))
+            self.assertEqual(([e['kind'] for e in events], bad), (['task.created', 'merge.proposed', 'merge.marked'], 0))
+            self.log.event_append('merge.authorized', 'lead', 'T-1', {'task': 'T-1', 'head': 'a' * 40,
+                                                                      'authority': 'yes', 'by': 'owner'})
+            path = next(self.directory.glob('*.jsonl'))
+            self.assertTrue(path.read_bytes().startswith(old))
+            events, bad = self.log.event_read(path)
+            self.assertEqual((len(events), bad, events[-1]['kind']), (4, 0, 'merge.authorized'))
+            self.assertEqual(self.cli('check').returncode, 0)
+            self.assertEqual(self.log.project_event(events[-1]), [])
+            db = self.log.state_db()
+            try:
+                rows = db.execute('SELECT outcome, head FROM runs ORDER BY rowid').fetchall()
+            finally:
+                db.close()
+            self.assertEqual([tuple(r) for r in rows], [('proposed', 'abc1234'), ('marked', 'abc1234')])
 
     def test_extended_fields_reach_the_projection(self):
         state = self.directory / 'state.sqlite'

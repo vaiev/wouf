@@ -186,7 +186,7 @@ class FlowEventsTest(LiveTest):
     def setUp(self) -> None:
         super().setUp()
         (self.env / "worker" / "fake-cli.sh").write_text(FLOW_WORKER)
-        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = grep -q work file.txt\n")
+        self.p.config.write_text(self.p.config.read_text() + "\n[flow]\ngate = git grep -q work\n")
         self.p.brief.write_text("Class: standard\nPaths: file.txt\nObjective: change file.txt\n")
 
     def flow(self, *verdicts: str, code: int = 0) -> str:
@@ -211,7 +211,7 @@ class FlowEventsTest(LiveTest):
         self.assertNotIn("Flows not finished", self.context())
 
     def test_a_red_gate_is_a_step(self) -> None:
-        self.p.config.write_text(self.p.config.read_text().replace("gate = grep -q work file.txt", "gate = false"))
+        self.p.config.write_text(self.p.config.read_text().replace("gate = git grep -q work", "gate = false"))
         self.flow("approve", code=1)
         gates = [e["data"]["status"] for e in self.events("flow.step") if e["data"]["kind"] == "gate"]
         self.assertEqual(set(gates), {"red"})

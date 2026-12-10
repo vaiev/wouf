@@ -7,8 +7,36 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
+from test_readme_claims import BANNED, NEVER
+
 SITE = Path(__file__).resolve().parents[1] / 'site'
 DOC_SECTIONS = ['overview', 'method', 'safety', 'getting-started', 'limits', 'sources']
+# CLAIMS.md W5 and W6 (owner-approved, 2026-12-04): the strength titles in order, and the two limits T-R adds or renames.
+W5 = ('Evidence you can check yourself', 'Each bot in its own workspace', 'A check before review',
+      'No sandbox gets the signing key', 'What the lead recorded: who decided, who reviewed', 'Work you can follow')
+W6 = ('A review bot is not a second person', 'An attestation is not a proof of quality')
+# The strengths and the limits of index.html byte for byte; each sentence is a sentence of README.md, and site/README.md
+# names the heading it stands under (test_every_strength_names_its_readme_source).
+STRENGTHS = (
+    '    <ul class="strengths" role="list">\n'
+    '      <li><h3 class="title-l">Evidence you can check yourself</h3><p>Each landed change gets a signed landing attestation that anyone with the team\'s public key can check offline, without WOUF code. The check without WOUF shows that this key signed these bytes for this team.</p></li>\n'
+    '      <li><h3 class="title-l">Each bot in its own workspace</h3><p>Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders. With <code class="mono">network = egress</code> a bot reaches only the hosts on its list.</p></li>\n'
+    '      <li><h3 class="title-l">A check before review</h3><p>Before any review, a check without a model compares the changed files with the brief and runs your tests. The gate refuses a change to configuration your computer would execute unless the brief names that file.</p></li>\n'
+    '      <li><h3 class="title-l">No sandbox gets the signing key</h3><p>No sandbox receives the signing key. Once the team has a signing key, the lead runs <code class="mono">team attest make</code> after each change lands: it stores a landing attestation, a small file signed with the team\'s SSH key.</p></li>\n'
+    '      <li><h3 class="title-l">What the lead recorded: who decided, who reviewed</h3><p>An approval counts only for the exact commit it names. <code class="mono">team attest verify</code> checks that the files that landed are the files that were tested and reviewed, which bots approved that exact commit, and that the gate passed on it. A person can countersign the stored bytes with their own SSH key; <code class="mono">team attest verify --human-signers FILE</code> then shows that a key holder countersigned.</p></li>\n'
+    '      <li><h3 class="title-l">Work you can follow</h3><p>Team events and readable summaries can live in your Git repository, so you can follow the work over time. The fingerprint of the key that signs WOUF\'s own attestations is <code class="mono">SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w</code> (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag.</p></li>\n'
+    '    </ul>\n')
+LIMITS = (
+    '    <ul class="limits" role="list">\n'
+    '      <li><h3 class="title-m">Host mode has no sandbox</h3><p>Docker, Podman and bubblewrap runs give a bot a separate workspace. Host mode runs without a sandbox and can reach your computer with your permissions.</p></li>\n'
+    '      <li><h3 class="title-m">What you give a bot, it has</h3><p>Inputs, repository content and keys you hand to a bot can still reach it. A sandbox is not a guarantee against every exploit or leak.</p></li>\n'
+    '      <li><h3 class="title-m">The network is open by default</h3><p>The shipped container setting gives open network access. Cloud models need the internet, so what a bot works on goes to the model provider.</p></li>\n'
+    '      <li><h3 class="title-m">Rules are instructions</h3><p>Roles and questions are instructions to the models, not a guarantee that they comply.</p></li>\n'
+    '      <li><h3 class="title-m">A review bot is not a second person</h3><p>A review by a bot is a review by a model, not by a second person.</p></li>\n'
+    '      <li><h3 class="title-m">Legal rules are yours to check</h3><p>Whether a setup meets the law where you work depends on the model and how you run it. WOUF does not settle that for you.</p></li>\n'
+    '      <li><h3 class="title-m">An attestation is not a proof of quality</h3><p>An attestation shows what the team recorded and signed, not that the code is right.</p></li>\n'
+    '    </ul>\n')
+README = SITE.parent / 'README.md'
 
 
 class LandingParser(HTMLParser):
@@ -96,21 +124,19 @@ class SiteRedesignTest(unittest.TestCase):
                        'Make a folder and open it in the terminal', 'Paste one sentence'):
             self.assertIn(phrase, text)
         self.assertEqual(parser.card_icons, [])
-        # F17: the five strengths word for word as approved in CLAIMS.md
-        for claim in ("Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders.",
-                      "The gate command you configure, your tests for example, runs before review without an AI call.",
-                      "For a batch, WOUF checks that the tasks' declared file areas do not overlap before starting them together.",
-                      "Teams can exchange signed handoffs through a shared Git repository, without a dedicated WOUF server.",
-                      "Team events and readable summaries can live in your Git repository, so you can follow the work over time.",
-                      "A landed change can carry a signed receipt of what was measured: the gate's result, the reviews that approved that exact commit and the network hosts the bots reached. Its signature can be checked offline."):
-            self.assertIn(claim, text)
-        self.assertIn("A receipt shows what the team recorded and signed. It does not show that the code is right or that a reviewer read every line.", text)
-        # nothing from CLAIMS.md's "must not appear" list, and no legal promise
+        # T-R: the six strengths (CLAIMS.md W5) and the limits (W6) byte for byte; every sentence is README.md's
+        self.assertIn(STRENGTHS, html)
+        self.assertIn(LIMITS, html)
+        self.assertEqual(re.findall(r'<h3 class="title-l">(.*?)</h3>', STRENGTHS), list(W5))
+        for title in W6:
+            self.assertIn(f'<h3 class="title-m">{title}</h3>', LIMITS)
+        self.assertNotIn('receipt', html.lower())
+        # nothing from CLAIMS.md's "must not appear" list, no word the README never uses, and no legal promise
         for page in ('index.html', 'docs.html', 'examples.html'):
             low = (SITE / page).read_text(encoding='utf-8').lower()
             for banned in ('never mounted', 'nothing of your computer', 'all modes are sandboxed', 'no ai cost',
                            'guarantees quality', 'cannot conflict', 'permanently recorded', 'almost no other',
-                           'masterstroke', 'compliant', 'ensures compliance', 'cloud act prohibits'):
+                           'masterstroke', 'compliant', 'ensures compliance', 'cloud act prohibits') + BANNED + NEVER:
                 self.assertNotIn(banned, low, page)
         # F13: no cards in the bands; F12: no v8 plate (gradient, light edge) and no lip
         self.assertNotRegex(html, r'class="[^"]*\b(?:card|plate|band-plate|band-lip|node)\b')
@@ -119,6 +145,23 @@ class SiteRedesignTest(unittest.TestCase):
         for private in ('e838ca4', 'f968367', '75e55ad', '73 of the 134', 'git log'):
             self.assertNotIn(private, html)
         self.assertIn('In its development repository, more than half of the commits name the task they came from.', text)
+
+    def test_every_strength_names_its_readme_source(self):
+        text = (SITE / 'README.md').read_text(encoding='utf-8')
+        table = text[text.index('## Text changes'):]
+        table = table[:table.index('\n## ', 3)]
+        rows = [[cell.strip() for cell in line.strip('|').split('|')] for line in table.splitlines()
+                if line.startswith('| `')]
+        headings = {line.lstrip('#').strip() for line in README.read_text(encoding='utf-8').splitlines()
+                    if re.match(r'#{1,6} ', line)}
+        cited = [h.strip() for row in rows for h in re.findall(r'README\.md::([^;`]+)', row[-1])]
+        self.assertTrue(cited)
+        for heading in cited:
+            self.assertIn(heading, headings)
+        for title in W5 + W6:
+            named = [row for row in rows if f'"{title}"' in row[0]]
+            self.assertTrue(named, title)
+            self.assertTrue(all('README.md::' in row[-1] for row in named), title)
 
     def test_only_the_home_hero_takes_the_screen(self):
         sheet = re.sub(r'/\*.*?\*/', '', css(), flags=re.S)

@@ -26,6 +26,51 @@ RENDERED = {'apple-touch-icon.png'}
 LEGAL = '\u00a9 2026 VAIEV \u00b7 WOUF is open source under the Apache 2.0 license'
 OTHER_PAGE = {'index.html': {'Docs': 'docs.html'}, 'docs.html': {'Home': 'index.html'},
               '404.html': {'Home': '/', 'Docs': '/docs.html'}, **{n: {'Home': 'index.html', 'Docs': 'docs.html'} for n in ('examples.html', 'changelog.html', 'contribute.html')}}
+# CLAIMS.md W3 and W3a (owner-approved, 2026-12-04): the title, og:title and twitter:title of every page.
+TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': 'WOUF: Guide',
+          'changelog.html': 'WOUF: Changelog', 'contribute.html': 'WOUF: Contribute', 'examples.html': 'WOUF: Examples',
+          '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card'}
+LONG_DASHES = ('—', '–')
+# The head of index.html, lines 7 to 23, byte for byte: W3 three times, W1 as the one description, W4 in the alt text.
+HOME_HEAD = (
+    '<title>WOUF: verifiable, contained agent work</title>\n'
+    '<meta name="description" content="Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.">\n'
+    '<link rel="icon" href="brand/wouf-icon.svg" type="image/svg+xml">\n'
+    '<link rel="canonical" href="https://wouf.dev/">\n'
+    '<meta property="og:title" content="WOUF: verifiable, contained agent work">\n'
+    '<meta property="og:description" content="Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.">\n'
+    '<meta property="og:url" content="https://wouf.dev/">\n'
+    '<meta property="og:type" content="website">\n'
+    '<meta property="og:site_name" content="WOUF">\n'
+    '<meta property="og:locale" content="en_US">\n'
+    '<meta property="og:image" content="https://wouf.dev/og.png">\n'
+    '<meta property="og:image:width" content="1200">\n'
+    '<meta property="og:image:height" content="630">\n'
+    '<meta property="og:image:alt" content="WOUF: Verifiable, contained agent work. An agent team in a folder, set up with the AI tool you already use. wouf.dev">\n'
+    '<meta name="twitter:card" content="summary_large_image">\n'
+    '<meta name="twitter:title" content="WOUF: verifiable, contained agent work">\n'
+    '<meta name="twitter:description" content="Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.">\n')
+ALT_LINE = HOME_HEAD.splitlines()[13]
+HERO_MARK = ('      <p class="hero-mark"><span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" '
+             'width="40" height="40"></span><span>Verifiable, contained agent work.</span></p>\n')
+# og-card.html lines 21 and 22, rendered to og.png: W4, then the rest of W1.
+OG_CARD_LINES = ('  <h1 class="display-l">Verifiable, contained <span class="muted">agent work.</span></h1>',
+                 '  <p class="og-line">An agent team in a folder, set up with the AI tool you already use.</p>')
+# The demo figure in the strengths band, byte for byte: the command and four result lines of `team demo`, each a
+# whole line of the README's sample, which tests/test_demo.py checks against a real run.
+DEMO_LINES = (
+    "verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)",
+    'refused: signature: invalid',
+    "verified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)",
+    'refused: subject: tree binding')
+DEMO_FIGURE = (
+    '    <figure class="log plane"><figcaption>Shortened <code class="mono">team demo</code> output, signed with a throwaway key</figcaption>\n'
+    '      <p><span class="log-hash">$</span>python3 .agents/bin/team demo</p>\n'
+    '      <p>' + DEMO_LINES[0] + '</p>\n'
+    '      <p>' + DEMO_LINES[1] + '</p>\n'
+    '      <p>' + DEMO_LINES[2] + '</p>\n'
+    '      <p>' + DEMO_LINES[3] + '</p>\n'
+    '    </figure>\n')
 
 
 class Page(HTMLParser):
@@ -460,7 +505,8 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertEqual([(n.tag, n.attrs.get('class')) for n in hero.children if isinstance(n, Node)],
                          [('div', 'hero-copy'), ('figure', 'demo')])
         self.assertEqual([n for n in hero.all() if set((n.attrs.get('class') or '').split()) & {'lead', 'btn', 'status-pill'}], [])
-        self.assertIn('An agent team in a folder.', hero.text())
+        self.assertIn('Verifiable, contained agent work.', hero.text())
+        self.assertIn(HERO_MARK, (SITE / 'index.html').read_text(encoding='utf-8'))
         # final round: no setup link in the hero; a cue leads on to how it works
         self.assertNotIn('own folder', hero.text())
         self.assertEqual([a.attrs.get('href') for a in hero.all('a') if a.attrs.get('href', '').startswith('#')], ['#how'])
@@ -507,6 +553,51 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertEqual(next(n for n in docs.all() if n.attrs.get('id') == 'setup-line').text(), expected_sentence)
         self.assertEqual([n.tag for n in next(tree('404.html').all('section', 'hero')).children if isinstance(n, Node)], ['div'])
         # examples.html is no placeholder any more: tests/test_site_examples.py pins it (F18)
+
+    def test_no_title_holds_a_long_dash(self):
+        for page in sorted(SITE.glob('*.html')):
+            with self.subTest(page=page.name):
+                meta = metas(page.name)
+                found = [parse(page).title] + [meta[k] for k in ('og:title', 'twitter:title') if k in meta]
+                for title in found:
+                    for dash in LONG_DASHES:
+                        self.assertNotIn(dash, title)
+
+    def test_every_title_follows_the_approved_form(self):
+        self.assertEqual(sorted(p.name for p in SITE.glob('*.html')), sorted(TITLES))
+        for name, title in TITLES.items():
+            with self.subTest(page=name):
+                meta = metas(name)
+                self.assertEqual(parse(SITE / name).title, title)
+                for key in ('og:title', 'twitter:title'):
+                    if name not in ('404.html', 'og-card.html'):
+                        self.assertEqual(meta.get(key), title, key)
+                    else:
+                        self.assertNotIn(key, meta)
+
+    def test_the_home_head_and_the_preview_words_are_the_approved_ones(self):
+        home = (SITE / 'index.html').read_text(encoding='utf-8')
+        self.assertEqual(''.join(line + '\n' for line in home.splitlines()[6:23]), HOME_HEAD)
+        self.assertEqual((SITE / 'examples.html').read_text(encoding='utf-8').splitlines()[19], ALT_LINE)
+        for name in ('docs.html', 'changelog.html', 'contribute.html'):
+            self.assertEqual(metas(name)['og:image:alt'], metas('index.html')['og:image:alt'], name)
+        self.assertEqual(tuple((SITE / 'og-card.html').read_text(encoding='utf-8').splitlines()[20:22]), OG_CARD_LINES)
+
+    def test_the_home_page_shows_the_demo_result_lines(self):
+        home = (SITE / 'index.html').read_text(encoding='utf-8')
+        self.assertEqual(home.count(DEMO_FIGURE), 1)
+        band = home[home.index('<section class="band" id="strengths"'):]
+        band = band[:band.index('</section>')]
+        self.assertIn(DEMO_FIGURE, band)
+        self.assertEqual(home.count('<figure class="log plane">'), 2)
+        readme = (SITE.parent / 'README.md').read_text(encoding='utf-8')
+        sample = readme[readme.index('```text\nOffline demo:'):]
+        sample = sample[:sample.index('\n```\n')].splitlines()
+        self.assertEqual([line for line in sample if line in DEMO_LINES], list(DEMO_LINES))
+        command = readme[readme.index('```bash\n') + 8:]
+        self.assertTrue(command[:command.index('\n')].endswith(' && python3 .agents/bin/team demo'))
+        for word in ('<script', '<button', 'data-copy', 'second'):
+            self.assertNotIn(word, DEMO_FIGURE)
 
     def test_changelog_and_contribute_have_generated_content(self):
         for name, title in (('changelog.html', 'Changelog'), ('contribute.html', 'Contribute')):

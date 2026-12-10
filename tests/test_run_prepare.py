@@ -269,6 +269,120 @@ class RefusalTest(unittest.TestCase):
         self.refuse(s, "over budget: 0/0 tokens today", "worker", "T-1", "--brief", str(s.p.brief), code=4)
 
 
+class SignerStagingTest(unittest.TestCase):
+    """REL022 T-H: team run never stages the signing key. A planned input, the team's knowledge or a team skill that
+    is the key or a folder that holds it (links followed, another name of the same file too), or a --repo commit
+    whose tree holds the key's path, stops the run with exit 2 before anything is staged. The key here is a throwaway
+    file in a temp folder: the check never opens it, so its content does not matter."""
+
+    REFUSAL = "team: the signing key is never given to a bot: "
+
+    def setUp(self) -> None:
+        self.p = Project(runner="alpha")
+        self.addCleanup(self.p.close)
+        self.p.store_secret("ALPHA_KEY", "alpha-value-1234")
+        self.keys = Path(self.p.tmp.name).resolve() / "keys"
+        self.keys.mkdir()
+        self.key = self.keys / "wouf"
+        self.key.write_text("not a real key: the check reads names only\n")
+        self.key.chmod(0o600)
+        self.p.config.write_text(self.p.config.read_text() + f"\n[federation]\nsigning_key = {self.key}\n")
+        self.team = self.p.root / ".agents" / "team"
+        self.stage = self.team / "env" / "worker" / "tasks" / "T-1"
+
+    def run_bot(self, *args: str) -> subprocess.CompletedProcess:
+        return self.p.team("run", "worker", "T-1", "--brief", str(self.p.brief), *args)
+
+    def refused(self, what: str, *args: str) -> None:
+        done = self.run_bot(*args)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertEqual(done.stderr.splitlines()[-1], self.REFUSAL + what)
+        self.assertFalse((self.stage / "in").exists(), "nothing is staged")
+        self.assertFalse((self.stage / "run.lock").exists())
+
+    def test_an_input_that_is_the_key_or_its_folder_or_a_folder_above(self) -> None:
+        for item in (self.key, self.keys, self.keys.parent):
+            with self.subTest(item=item):
+                self.refused(f"input {item.name} is the key or holds it (links followed)", "--input", str(item))
+
+    def test_an_input_that_links_to_the_key_or_its_folder(self) -> None:
+        notes = self.p.root / "notes"
+        (notes / "deep").mkdir(parents=True)
+        (notes / "a.md").write_text("a\n")
+        cases = {"to-key": self.key, "to-folder": self.keys, "to-above": self.keys.parent}
+        for name, target in cases.items():
+            link = self.p.root / name
+            link.symlink_to(target)
+            with self.subTest(link=name):
+                self.refused(f"input {name} is the key or holds it (links followed)", "--input", str(link))
+            inner = notes / "deep" / "x"
+            inner.symlink_to(target)
+            with self.subTest(inside=name):
+                self.refused("input notes is the key or holds it (links followed)", "--input", str(notes))
+            inner.unlink()
+        two = self.p.root / "two-steps"
+        two.symlink_to(self.p.root / "to-key")
+        self.refused("input two-steps is the key or holds it (links followed)", "--input", str(two))
+
+    def test_an_input_that_is_another_name_of_the_key_file(self) -> None:
+        other = self.p.root / "harmless.txt"
+        try:
+            os.link(self.key, other)
+        except OSError:
+            self.skipTest("no hard links here")
+        self.refused("input harmless.txt is the key or holds it (links followed)", "--input", str(other))
+
+    def test_knowledge_that_links_to_the_key(self) -> None:
+        knowledge = self.team / "knowledge"
+        knowledge.mkdir(exist_ok=True)
+        (knowledge / "keys").symlink_to(self.keys)
+        self.refused("the team's knowledge is the key or holds it (links followed)")
+
+    def test_a_team_skill_that_links_to_the_key(self) -> None:
+        skill = self.team / "skills" / "deploy"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: deploy\nstatus: active\n---\n\n# Deploy\n")
+        (skill / "id").symlink_to(self.key)
+        (self.team / "tools.md").write_text("| Name | Kind | Status | Used by |\n|---|---|---|---|\n"
+                                            "| deploy | skill | active | |\n")
+        self.refused("team skill deploy is the key or holds it (links followed)")
+
+    def test_a_repo_commit_whose_tree_holds_the_keys_path(self) -> None:
+        other = Path(self.p.tmp.name).resolve() / "other"
+        (other / "secrets").mkdir(parents=True)
+        key = other / "secrets" / "wouf"
+        key.write_text("not a real key\n")
+        self.p.config.write_text(self.p.config.read_text().replace(str(self.key), str(key)))
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-C", str(other), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args],
+                           check=True, capture_output=True)
+        git("init", "-q")
+        (other / "a.txt").write_text("a\n")
+        git("add", "a.txt")
+        git("commit", "-q", "-m", "clean")
+        git("branch", "clean")
+        git("add", "secrets/wouf")
+        git("commit", "-q", "-m", "the key, by mistake")
+        self.refused("the --repo commit holds the key's path", "--repo", f"{other}@HEAD")
+        done = self.run_bot("--repo", f"{other}@clean")  # the key is in the folder, not in this commit's tree
+        self.assertNotIn("signing key", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_run_that_plans_none_of_it_starts_and_no_key_set_means_no_check(self) -> None:
+        notes = self.p.root / "notes"
+        notes.mkdir()
+        (notes / "a.md").write_text("a\n")
+        beside = self.keys.parent / "beside.md"  # next to the key's folder, not in it
+        beside.write_text("b\n")
+        done = self.run_bot("--input", str(notes), "--input", str(beside))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.stage / "in" / "notes" / "a.md").is_file())
+        self.p.config.write_text(self.p.config.read_text().split("\n[federation]")[0])
+        done = self.run_bot("--input", str(self.key))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class CallerPathTest(unittest.TestCase):
     """Paths as the caller gives them, read from the caller's folder; main's run.py differs here, so only this tree's
     is run."""

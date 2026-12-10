@@ -12,6 +12,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -89,6 +90,10 @@ elif args[0] == "cp" and args[1].endswith(":/bot") and args[2] == "-":
     tarfile.open(fileobj=sys.stdout.buffer, mode="w|").close()
 elif args[0] == "rm":
     (state / "removed").write_text(args[-1])
+elif args[0] == "logs":
+    print("egress-proxy: listening")
+elif head == ["version", "--format"]:
+    print("27.3.1")
 sys.exit(0)
 '''
 
@@ -105,7 +110,9 @@ sys.exit(subprocess.run(["sh", "-c", " ".join(rest)], env=env).returncode)
 '''
 
 
-class EngineCallsTest(unittest.TestCase):
+class EngineFixture(unittest.TestCase):
+    """A container project with the stand-in engine and ssh; no test of its own."""
+
     def setUp(self) -> None:
         # The lead's own engine key would change the ssh line these tests count; a test sets it where it needs one.
         saved = os.environ.pop("CONTAINER_SSHKEY", None)
@@ -152,6 +159,8 @@ class EngineCallsTest(unittest.TestCase):
     def stamp(self) -> dict:
         return json.loads((self.env / "engine-stamp.json").read_text())
 
+
+class EngineCallsTest(EngineFixture):
     # ---- the count
 
     def test_a_warm_container_run_takes_at_most_three_round_trips(self) -> None:
@@ -384,6 +393,121 @@ class EngineCallsTest(unittest.TestCase):
         for path in [*self.p.root.rglob(".index.sqlite*"), *self.env.rglob("*")]:
             if path.is_file():
                 self.assertNotIn(MARKER.encode(), path.read_bytes(), path)
+
+
+# REL022 T-F: what an engine call that makes a container may hold. A flag that is not here (a bind mount by
+# --mount, --privileged, --pid, --device, --volumes-from, --env-file) fails the test below, as does a mount whose
+# source is not a volume name. True: the flag takes the next argument as its value.
+ENGINE_FLAGS = {"--rm": False, "-i": False, "-it": False, "--read-only": False, "--name": True, "--label": True,
+                "--cap-drop": True, "--security-opt": True, "--pids-limit": True, "--network": True,
+                "--network-alias": True, "--cpus": True, "--memory": True, "-e": True, "-v": True, "-w": True}
+FLAG_VALUES = {"--cap-drop": r"ALL", "--security-opt": r"no-new-privileges", "--pids-limit": r"[0-9]+",
+               "--network": r"none|bridge|wouf-[A-Za-z0-9_.-]+-(?:in|out)", "--network-alias": r"proxy",
+               "--cpus": r"[0-9.]+", "--memory": r"[0-9]+[kmg]?", "-w": r"/bot",
+               "-v": r"[a-z0-9][a-z0-9_.-]*:/[a-z/]*(?::(?:O|ro))?", "-e": r"[A-Za-z_][A-Za-z0-9_]*=.*",
+               "--name": r"[a-z0-9][A-Za-z0-9_.-]*", "--label": r"wouf\.[a-z]+=[A-Za-z0-9_.-]*"}
+VOLUME_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]*")
+ENGINE_SOCKET_ENV = ("DOCKER_HOST", "CONTAINER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+
+
+def container_options(argv: list) -> list:
+    """The options of a `run` or `create` call as (flag, value) pairs, up to the image: the first word that is no
+    option. A flag outside ENGINE_FLAGS raises."""
+    found, rest = [], list(argv[1:])
+    while rest and rest[0].startswith("-"):
+        flag = rest.pop(0)
+        if flag not in ENGINE_FLAGS:
+            raise AssertionError(f"engine flag {flag} is not on the allow-list: {argv[:12]}")
+        found.append((flag, rest.pop(0) if ENGINE_FLAGS[flag] else None))
+    return found
+
+
+class EngineArgvTest(EngineFixture):
+    """Every container the helpers make: only allow-listed flags, mounts from volumes by name, never a path of this
+    computer, never the engine's socket (REL022 T-F)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.kept: list = []
+        self.p.git("branch", "-M", "main")
+
+    def keep(self, done: subprocess.CompletedProcess, code: int = 0) -> None:
+        self.assertEqual(done.returncode, code, done.stderr + done.stdout)
+        self.kept += [c["argv"] for c in self.calls()]
+        self.forget()
+
+    def gate(self, engine_name: str, network: str, *options: str) -> None:
+        fake = self.p.bin / engine_name
+        if not fake.exists():
+            fake.write_text((self.p.bin / "fakeengine").read_text())
+            fake.chmod(0o755)
+        text = self.p.config.read_text().split("\n[flow]")[0].replace("engine = fakeengine", f"engine = {engine_name}")
+        self.p.config.write_text(text + "\n[flow]\ngate = make test\ngate_network = " + network + "\n")
+        self.keep(self.p.team("gate", "T-9", "--repo", "main", "--base", "main", *options))
+
+    def exercise(self) -> None:
+        """The commands whose helpers build a container: bot create, run (plain and through the egress proxy),
+        inspect, doctor, reset (the archive), and the gate on both engines, cold and warm."""
+        self.keep(self.p.team("bot", "create", "worker"))
+        self.keep(self.run_worker())
+        self.keep(self.p.team("bot", "inspect", "worker"))
+        self.keep(self.p.team("doctor"))
+        self.keep(self.p.team("bot", "reset", "worker"))
+        proxy = self.p.root / "tools" / "egress_proxy.py"
+        proxy.parent.mkdir()
+        proxy.write_text("print('the egress proxy')\n")
+        self.p.set("network = bridge", "network = egress")
+        self.p.config.write_text(self.p.config.read_text() + "\n[egress]\nproxy = tools/egress_proxy.py\n"
+                                 "allow = pypi.org\nneeds.alpha = api.alpha.example\n")
+        self.keep(self.run_worker())
+        self.gate("fakeengine", "none")
+        self.gate("podman", "bridge")
+        self.gate("podman", "none", "--warm-cache")
+
+    def test_every_container_uses_only_allow_listed_flags_and_volume_name_mounts(self) -> None:
+        self.exercise()
+        made = [argv for argv in self.kept if argv[0] in ("run", "create")]
+        # the bot's container, the proxy's, the archive's, the throwaway ones and the three gates
+        self.assertGreaterEqual(len(made), 9, [argv[:3] for argv in self.kept])
+        mounts = 0
+        for argv in made:
+            for flag, value in container_options(argv):
+                with self.subTest(call=argv[:4], flag=flag, value=value):
+                    if value is not None:
+                        self.assertRegex(value, r"\A(?:" + FLAG_VALUES[flag] + r")\Z")
+                    if flag == "-v":
+                        mounts += 1
+                        source = value.split(":")[0]
+                        self.assertRegex(source, r"\A" + VOLUME_NAME.pattern + r"\Z")
+                        self.assertTrue(source.startswith("wouf-"), source)
+                    if flag == "-e":
+                        self.assertNotIn(value.split("=")[0], ENGINE_SOCKET_ENV)
+        self.assertGreaterEqual(mounts, 5)
+        networks = {value for argv in made for flag, value in container_options(argv) if flag == "--network"}
+        self.assertIn("none", networks)
+        self.assertNotIn("host", networks)
+
+    def test_no_engine_call_names_a_socket_or_hands_the_engine_address_to_a_container(self) -> None:
+        self.p.set("docker_host = ssh://vps", "docker_host = unix:///run/user/1000/podman/podman.sock")
+        self.exercise()
+        self.assertGreater(len(self.kept), 30)
+        for argv in self.kept:
+            for arg in argv:
+                with self.subTest(call=argv[:3]):
+                    self.assertNotIn(".sock", arg)
+                    self.assertNotIn("DOCKER_HOST", arg)
+                    self.assertNotIn("CONTAINER_HOST", arg)
+
+    def test_the_parser_refuses_what_is_not_listed(self) -> None:
+        for bad in (["run", "--privileged", "image"], ["run", "--mount", "type=bind,src=/,dst=/host", "image"],
+                    ["create", "--volumes-from", "other", "image"], ["run", "--pid", "host", "image"],
+                    ["run", "-v=/:/host", "image"], ["run", "--env-file", "/etc/environment", "image"]):
+            with self.subTest(argv=bad):
+                self.assertRaises(AssertionError, container_options, bad)
+        for value in ("/:/host", "/var/run/docker.sock:/var/run/docker.sock", "./here:/bot", "~/x:/bot",
+                      "..:/bot", "Volume:/bot", "$HOME:/bot"):
+            with self.subTest(mount=value):
+                self.assertNotRegex(value, r"\A(?:" + FLAG_VALUES["-v"] + r")\Z")
 
 
 class TaskMountsTest(unittest.TestCase):

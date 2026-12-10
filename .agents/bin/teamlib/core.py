@@ -909,6 +909,17 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile(f"^{out}$")
 
 
+# Host-executed configuration: what an agent CLI, an editor, git, a hook runner or CI on the lead's or a user's computer
+# runs or obeys once it is in the checkout. teamlib.gate_paths makes the gate refuse a change to one unless the brief's
+# Class is security and its Paths names that file exactly. A root matches its bare name and all below it, at any
+# depth, ignoring case; [gate] config_paths only adds globs.
+CONFIG_ROOTS = (".claude/", ".codex/", ".cursor/", ".gemini/", ".vscode/", ".idea/", ".devcontainer/", ".mcp.json",
+                ".agents/", ".github/workflows/", ".github/actions/", ".github/copilot-instructions.md",
+                ".gitlab-ci.yml", ".circleci/", ".gitattributes", ".gitmodules", ".githooks/", ".husky/",
+                ".pre-commit-config.yaml", "lefthook.yml", ".envrc", "AGENTS.md", "CLAUDE.md", "GEMINI.md",
+                ".cursorrules", ".windsurfrules")
+
+
 def outside_paths(changed: list[str], allowed: list[str]) -> list[str]:
     """Changed files that no allowed glob covers; no globs means no limit."""
     if not allowed:

@@ -12,7 +12,7 @@ Ten minutes is enough to see WOUF work. It is not enough for a team whose bots r
 
 ## Stop 1: the demo, without a model
 
-The demo shows two checks that work without any model, and a signed receipt for the change that passes them. It uses a fake bot, a throwaway git repository and no network. It needs no key and no account.
+The demo shows two checks that work without any model, and a signed landing attestation for the change that passes them. It uses a fake bot, a throwaway git repository and no network. It needs no key and no account.
 
 Open a terminal and type these two lines, pressing Enter after each:
 
@@ -23,7 +23,7 @@ python3 wouf-try/.agents/bin/team demo
 
 The first line downloads WOUF into a new folder, `wouf-try`. The second line runs the demo. The demo itself takes seconds. It works in a temporary folder, removes it at the end, and changes nothing in the folder you start it from.
 
-You should see four parts, each ending in `PASS`, and one more `PASS` at the end. Part 4 needs `ssh-keygen` (part of OpenSSH); without it, part 4 prints `receipt: skipped, ssh-keygen not found` instead of `PASS`, and the last line is still `PASS`. Shortened, it looks like this; the commit numbers differ on every run:
+You should see four parts, each ending in `PASS`, and one more `PASS` at the end. Part 4 needs `ssh-keygen` (part of OpenSSH); without it, part 4 prints `attestation: skipped, ssh-keygen not found` instead of `PASS`, and the last line is `PASS (attestation step skipped)`. Shortened, it looks like this; the commit numbers and the key differ on every run:
 
 ```text
 Offline demo: disposable git repository, fake agent CLI, no model or network calls.
@@ -41,10 +41,12 @@ team: gate T-1 green: gate command passed
 T-1 proposed: demo 74fb285bfec5, review approve; nothing merged
 PASS
 
-4. Every landed change comes with a receipt
-receipt 9cee1746f9c2: stored team/receipts/9cee1746f9c2.json, note refs/notes/wouf-receipts, event receipt.signed
-verified 9cee1746f9c2 T-1: signed by demo-team key; tree of L = tree of H 264b665381cd
+4. Every landed change comes with a landing attestation
+attestation 9cee1746f9c2: stored team/receipts/9cee1746f9c2.json, note refs/notes/wouf-receipts, event receipt.signed
+verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
 refused: signature: invalid
+verified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
+refused: subject: tree binding
 PASS
 
 A fake agent exercised the real gate and the real head check. Nothing was merged; no network calls were made.
@@ -56,7 +58,7 @@ What the four parts mean:
 1. Every task has a brief that names the files a bot may change. Here the fake bot changed another file. The gate, a check without any model, turns red before anyone reviews the work.
 2. A reviewer approved one commit, A. Then a new commit, B, came in. The approval of A does not count for B, so the merge proposal for B is refused.
 3. A change inside the allowed file, approved on its exact commit, passes both checks. Even then, the command only records a proposal. It never merges.
-4. The demo lands that change in its throwaway repository and makes a receipt for it with `team receipt make`: a small file, signed with a throwaway key that exists only in the demo's temporary folder. `team verify` checks it offline and says `verified`. Then the demo changes one field of a copy of the receipt, keeping its signature, and `team verify` refuses that copy (`refused: signature: invalid`). The receipt shows what the team recorded and signed, not that the code is right; the throwaway key stands for no team.
+4. The demo lands that change in its throwaway repository and makes a landing attestation for it with `team attest make`: a small file, signed with a throwaway key that exists only in the demo's temporary folder. `team attest verify` checks it offline and says `verified`. Then the demo changes one field of a copy of the attestation, keeping its signature, and `team attest verify` refuses that copy (`refused: signature: invalid`). Last, it makes a second throwaway repository, `fresh`, with the same files in a history of its own, as a public copy has after its history was rebuilt. The landed commit is not there, so `team attest verify` compares trees. Without `--commit` and `--key` it still compares HEAD and ends `partial`, exit 3; with both it can end `verified-tree`, exit 0: `team attest verify team/receipts/<landed id>.json --repo fresh --commit <full id> --signers allowed_signers --key SHA256:...` says `verified-tree` with that id. A second commit there, whose `allowed.txt` differs by one byte, is refused (`refused: subject: tree binding`). The demo takes the fingerprint from the key itself (`ssh-keygen -l`), never from what verify prints; with a real team, you get it from the team by another way. A tree match shows equal content, not the history. The attestation shows what the team recorded and signed, not that the code is right; the throwaway key stands for no team.
 
 The demo does not show a real model at work. That is stop 2. When you are done, you can delete the `wouf-try` folder.
 

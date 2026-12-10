@@ -48,7 +48,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(self.verify(self.file, '--commit', self.head).returncode, 0)
 
     def test_export_refusals(self):
-        for sha, reason in [('A' * 40, '40'), ('a' * 40, 'no stored receipt')]:
+        for sha, reason in [('A' * 40, '40'), ('a' * 40, 'no stored attestation')]:
             with self.subTest(reason=reason):
                 done = self.export(sha, '--in-toto')
                 self.assertEqual(done.returncode, 1)
@@ -67,8 +67,45 @@ class ExportTest(unittest.TestCase):
         self.assertIn('landed', done.stderr)
         self.assertEqual(len(done.stderr.splitlines()), 1)
 
+    def test_a_dsse_file_is_printed_as_it_is_stored(self):
+        # REL022 T-L: a stored envelope is in-toto already; a v1 file keeps the bytes of 0.2.1 (the tests above).
+        dsse = test_verify.DsseVerifyTest('test_a_dsse_attestation_verifies_and_the_line_is_the_v2_line')
+        dsse.setUp()
+        self.addCleanup(dsse.doCleanups)
+        store = dsse.dir / 'team' / 'receipts'
+        store.mkdir()
+        data = dsse.file.read_bytes()
+        (store / (dsse.head + '.json')).write_bytes(data)
+        env = {**os.environ, 'WOUF_TEAM_DIR': str(dsse.dir / 'team')}
+        done = subprocess.run([sys.executable, str(test_verify.TEAM), 'attest', 'export', dsse.head, '--in-toto'],
+                              capture_output=True, env=env)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, data, b''))
+        value = json.loads(done.stdout)
+        self.assertEqual(sorted(value), ['payload', 'payloadType', 'signatures'])
+        (store / (dsse.head + '.json')).write_bytes(json.dumps(value).encode() + b'\n')  # another byte form
+        done = subprocess.run([sys.executable, str(test_verify.TEAM), 'attest', 'export', dsse.head, '--in-toto'],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('canonical', done.stderr)
+        (store / (dsse.base + '.json')).write_bytes(data)  # the envelope of another commit under this name
+        done = subprocess.run([sys.executable, str(test_verify.TEAM), 'attest', 'export', dsse.base, '--in-toto'],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('landed', done.stderr)
+        self.assertEqual(len(done.stderr.splitlines()), 1)
+        full = test_verify.filled(dsse.body, dsse.entry(), 128 * 1024)  # exactly the cap, then one byte more
+        (store / (dsse.head + '.json')).write_bytes(full)
+        done = subprocess.run([sys.executable, str(test_verify.TEAM), 'attest', 'export', dsse.head, '--in-toto'],
+                              capture_output=True, env=env)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, full, b''))
+        (store / (dsse.head + '.json')).write_bytes(full + b'\n')
+        done = subprocess.run([sys.executable, str(test_verify.TEAM), 'attest', 'export', dsse.head, '--in-toto'],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('over 128 KiB', done.stderr)
+
     def test_requires_format(self):
         done = self.export(self.head)
         self.assertEqual(done.returncode, 2)
         self.assertEqual(done.stdout, '')
-        self.assertIn('usage: team receipt export', done.stderr)
+        self.assertIn('usage: team attest export', done.stderr)

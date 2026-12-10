@@ -24,8 +24,8 @@ from teamlib.usage import *  # noqa: F401,F403  (the run's numbers: the adapter 
 # command). A kernel module never imports a leaf; without it, nothing is written. Only the lead's side writes events;
 # nothing of the store enters a sandbox.
 STORE: list = []
-# The login (teamlib.login) plugs itself in the same way.
-LOGIN: list = []
+LOGIN: list = []  # The login (teamlib.login) plugs itself in the same way.
+SIGNER: list = []  # teamlib.signer the same way: no planned input, knowledge, skill or commit holds the signing key.
 # Staged runs (teamlib.staged) plug in the same way: their result view, and the flow's stop after a staged work step.
 STAGED: list = []
 # mode = bwrap (teamlib.bwrap) plugs in the same way: its checks, its folders, its sandbox and its way back.
@@ -572,6 +572,7 @@ def prepare_checks(ini, o: dict, repo_dir: Path | None, repo: str | None, contai
         if reach.returncode:
             die(f"the container engine is not reachable: {(reach.stderr or reach.stdout).strip()[-300:]} "
                 f"(start Docker or Podman; .agents/bin/team doctor shows the fix)")
+    for hook in SIGNER: hook(ini, o, repo_dir, commit)
     check_inputs(o["inputs"], repo, connectors)
     return commit
 
@@ -835,11 +836,10 @@ def attach(spec: dict, stdin_text: str, masks: list) -> tuple[int, bool, str]:
         (stage / "out").mkdir(parents=True, exist_ok=True)
         Path(spec["log_dir"]).mkdir(parents=True, exist_ok=True)
         full = ["sh", "-c", spec["script"], "sh", *spec["argv"]]
-        env = {**os.environ, "WOUF_LOG_DIR": spec["log_dir"]}
-        # A Claude Code lead marks its session; a bot started from it is its own session, not a nested one.
-        env.pop("CLAUDECODE", None)
-        # A host bot's own log helper masks the same values (it writes the receipts this folder keeps).
-        env["WOUF_MASK"] = json.dumps(KNOWN)
+        # A Claude Code lead marks its session; a bot started from it is its own session, not a nested one. The lead's
+        # SSH agent and askpass stay with the lead. A host bot's own log helper masks the same values (WOUF_MASK).
+        env = {k: v for k, v in {**os.environ, "WOUF_LOG_DIR": spec["log_dir"], "WOUF_MASK": json.dumps(KNOWN)}.items()
+               if k not in ("CLAUDECODE", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")}
         cwd, kill, pack, errors = stage, None, None, subprocess.STDOUT
     # Host runs get their own process group, so a stop ends the agent CLI and everything it started.
     proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

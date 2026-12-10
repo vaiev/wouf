@@ -38,7 +38,6 @@ import json
 import os
 import re
 import secrets as random
-import shlex
 import shutil
 import subprocess
 import sys
@@ -127,7 +126,15 @@ def ssh_keygen() -> str:
     found = shutil.which("ssh-keygen")
     if not found:
         die("ssh-keygen (OpenSSH 8.1 or newer) is needed to sign and check envelopes")
-    return found
+    binary, problem = signer().keygen(found)
+    if problem:
+        die(problem)
+    return binary
+
+
+def signer():
+    """teamlib.signer, the rule this helper shares with teamlib.receipt; bin/team, loaded above, loaded it."""
+    return importlib.import_module("teamlib.signer")
 
 
 def signing_key() -> str:
@@ -137,8 +144,9 @@ def signing_key() -> str:
         die("set [federation] signing_key in team/config.ini to an Ed25519 key outside the team folder "
             "(a person makes it: ssh-keygen -t ed25519 -f ~/.ssh/wouf-a2a)")
     path = Path(value).expanduser().resolve()
-    if path == team.team_dir() or team.team_dir() in path.parents:
-        die("[federation] signing_key must be outside the team folder, which goes into git")
+    problem = signer().key_problem(value)
+    if problem:
+        die(problem)
     if not path.is_file():
         die(f"[federation] signing_key {team.visible(str(path))}: no such file")
     public = Path(f"{path}.pub")  # the key type is read from here: the private key itself is never opened
@@ -153,21 +161,26 @@ def allowed_signers() -> Path:
     return team.team_dir() / "federation" / "allowed_signers"
 
 
+PLAIN_LINE = re.compile(
+    r'[ \t]*([^ \t"#][^ \t"]*)[ \t]+(?:((?:[A-Za-z-]+="[^ \t"]*",)*[A-Za-z-]+="[^ \t"]*")[ \t]+)?'
+    r'ssh-ed25519[ \t]+AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48}(?:[ \t].*)?')
+UNSAFE = re.compile(r"['\\\x00-\x08\x0a-\x1f\x7f-\x9f]")
+OPTIONS = {"namespaces", "valid-after", "valid-before"}
+
+
 def trusted_lines(peer: str) -> list[str]:
     """The allowed_signers lines that trust a plain Ed25519 key for this peer; other key types and CA lines never
-    count, whatever ssh-keygen would accept."""
+    count, whatever ssh-keygen would accept. A line counts only in one form, so that this rule and ssh-keygen read
+    the same key from it: no single quote, backslash or control character; split at blank and tab, a principals word
+    without a double quote, at most one options word (namespaces, valid-after, valid-before, each once, values quoted
+    and without a blank), the word ssh-ed25519, a key word of 68 base64 characters that starts as an Ed25519 key
+    does, and after it nothing or a comment (teamlib.receipt.trusted_lines has the same rule)."""
     path = allowed_signers()
     found = []
     for line in path.read_text(encoding="utf-8").split("\n") if path.is_file() else []:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        try:
-            words = shlex.split(line)
-        except ValueError:
-            continue
-        kind = next((w for w in words[1:] if w.startswith(("ssh-", "ecdsa-", "sk-"))), None)
-        options = words[1:words.index(kind)] if kind else []
-        if peer in words[0].split(",") and kind == KEY_TYPE and not any("cert-authority" in o for o in options):
+        form = None if UNSAFE.search(line) else PLAIN_LINE.fullmatch(line)
+        names = [name.lower() for name in re.findall(r'(?:^|",)([A-Za-z-]+)="', form.group(2) or "")] if form else []
+        if form and peer in form.group(1).split(",") and len(set(names)) == len(names) and set(names) <= OPTIONS:
             found.append(line)
     return found
 
@@ -192,11 +205,13 @@ def canonical(env: dict) -> bytes:
 
 
 def sign(env: dict, key_path: str) -> str:
-    done = subprocess.run([ssh_keygen(), "-Y", "sign", "-q", "-f", key_path, "-n", NAMESPACE], input=canonical(env),
-                          capture_output=True)
+    try:
+        done = signer().sign(ssh_keygen(), key_path, NAMESPACE, canonical(env))
+    except subprocess.TimeoutExpired:
+        die(signer().TIMED_OUT)
     signature = done.stdout.decode("ascii", "replace")
     if done.returncode or not SIG.match(signature):
-        die(f"ssh-keygen could not sign: {team.visible(done.stderr.decode('utf-8', 'replace').strip()[:200])}")
+        die(f"ssh-keygen could not sign: {signer().said(done.stderr)}")
     return signature
 
 

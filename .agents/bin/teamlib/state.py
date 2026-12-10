@@ -45,6 +45,10 @@ USAGE = """
   team decision approve|reject D-n [--note TEXT]   the human's call on a pending decision
   team merge propose T --head SHA               record a ready flow's head, branch and review verdict; never merges
   team merge mark T --head SHA                  flag the proposed head for the owner; refused for any other head
+  team merge yes T --head SHA (--standing D-N | --by NAME)
+                                                record who held merge authority for the proposed head (full SHA): an
+                                                approved owner decision titled "merge authority ...", or the handle
+                                                of who said yes; a claim, not proof; never merges, pushes or signs
   team schedule add WHEN "what" --owner ID --kind reminder|deadline|routine [--ending standing-yes|draft]
                                                 a clock entry (S-<n>): ISO time with zone or a cron line
   team schedule done S-n                        the entry is done; it leaves schedule.md, the store keeps it
@@ -76,6 +80,10 @@ QID = re.compile(r"Q-([0-9]{1,9})")
 DID = re.compile(r"D-([0-9]{1,9})")
 SID = re.compile(r"S-([0-9]{1,9})")
 HEX = re.compile(r"[0-9a-f]{7,40}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# Who said yes to a merge, as merge.authorized keeps it (published in an attestation): a handle, never free text.
+HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
+MERGE_AUTHORITY = "merge authority"  # how the title of a standing merge decision starts
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CRON_WORD = re.compile(r"[0-9A-Za-z*/,?#LW-]{1,20}")
 MARKDOWN = re.compile(r"([\\<>|\[\]`])")  # federate's set: no cell can start markup or split the row
@@ -744,9 +752,58 @@ def latest(merges: list, task: str, outcome: str) -> dict | None:
     return max(rows, key=lambda m: (m.get("updated") or "", seq_of(m["id"])), default=None)
 
 
+def standing_yes(snap: dict, decision: str) -> dict:
+    """What merge.authorized keeps of a standing yes: the decision and the sha256 of its recorded text (title, why
+    and next, as the store holds them now). Refused unless D-N is recorded with authority owner, status approved
+    and a title starting `merge authority`: only the human approves an owner decision. The title starts with it
+    only where it ends there or a space or a colon follows: `merge authorityX` names something else."""
+    found = next((d for d in snap["decisions"] if d["id"] == decision[2:]), None)
+    if found is None:
+        die(f"{decision} is not recorded")
+    title = found.get("title")
+    if found.get("authority") != "owner" or found.get("status") != "approved" or \
+            not (isinstance(title, str) and (title == MERGE_AUTHORITY or
+                                             title.startswith((f"{MERGE_AUTHORITY} ", f"{MERGE_AUTHORITY}:")))):
+        die(f"{decision} is not a standing merge authority: it needs authority owner, status approved and a title "
+            f"starting `{MERGE_AUTHORITY}` (alone, or with a space or a colon after it)")
+    text = found.get("text")
+    return {"authority": "standing", "decision": decision,
+            "decision_sha256": hashlib.sha256((text if isinstance(text, str) else "").encode("utf-8")).hexdigest()}
+
+
+def merge_yes(rest: list[str], usage: str) -> int:
+    """team merge yes: one merge.authorized event, the lead's record of who held merge authority for the proposed
+    head. The lead types it, so it is a claim of a human yes, never proof. Nothing here merges, pushes or signs."""
+    positional, opts = parse(rest, usage, single=("--head", "--standing", "--by"))
+    if len(positional) != 1 or "--head" not in opts or ("--standing" in opts) == ("--by" in opts):
+        die(usage)
+    task, head, decision, by = need(task_id, positional[0]), opts["--head"], opts.get("--standing"), opts.get("--by")
+    if decision is not None and not DID.fullmatch(decision):
+        die(usage)
+    if not FULL_SHA.fullmatch(head):
+        die("--head takes the full proposed head: 40 lowercase hex characters")
+    if by is not None and not HANDLE.fullmatch(by):
+        die("--by takes a handle such as owner: a letter or digit, then up to 62 letters, digits, dots, dashes "
+            "or underscores")
+
+    def prepare(snap):
+        proposal = latest(snap["merges"], task, "proposed")
+        if proposal is None:
+            die(f"no merge proposal for {task}; team merge propose {task} --head SHA first")
+        if proposal["head"] != head:
+            die(f"--head {head} is not the proposed head of {task} ({proposal['head'][:12]}); propose it again")
+        who = {"authority": "yes", "by": by} if decision is None else standing_yes(snap, decision)
+        said = f"yes by {by}" if decision is None else f"standing {decision}"
+        return [("merge.authorized", "lead", task, {"task": task, "head": head, **who})], \
+            f"{task} {head[:12]} merge authority recorded: {said}; a claim, not proof; nothing merged"
+    return transact(prepare)
+
+
 def do_merge(rest: list[str]) -> int:
     usage = usage_of("merge")
     action = rest[0] if rest else ""
+    if action == "yes":
+        return merge_yes(rest[1:], usage)
     if action not in ("propose", "mark"):
         die(usage)
     positional, opts = parse(rest[1:], usage, single=("--head",))

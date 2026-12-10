@@ -30,7 +30,7 @@ The brief's `Class:` line picks the bot, the tier and the number of reviews: for
 
 The brief's `Paths:` line is checked by code. Before any review, a pre-gate without any model checks the branch: a changed file outside those paths turns the gate red, and so do failing tests when you configured a gate command. The gate command gets no keys. In container and `bwrap` mode it runs in a sandbox; in `host` mode it runs in a throwaway clone on your computer, with no sandbox. A red gate sends the work back to the worker once; a second red gate blocks the task.
 
-## Fresh, independent review
+## Fresh review
 
 A second bot checks every result, in a fresh context and its own sandbox, so it does not inherit the worker's reasoning. It checks the result against the brief, not against the worker's summary.
 

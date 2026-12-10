@@ -9,7 +9,7 @@ import threading
 from teamlib.core import *  # noqa: F401,F403
 from teamlib import engine
 from teamlib.engine import TIERS, egress_allows, egress_base, egress_hosts, egress_needs, login_check, mode, uses_login
-from teamlib.gate import GATE_LINES, evidence
+from teamlib.gate import GATE_LINES, evidence, flow_gate, gate_stop
 from teamlib.run import (LAUNCH, STAGED, STORE, TEAM, block_items, check_ref_conflict, check_task, commits,
                          masked_lines, record, return_block, shown, split_repo, stage_of)
 
@@ -519,6 +519,8 @@ def gate_done(flow: dict, last: dict, chain: list, opts: dict, again) -> dict | 
     # Reviews start only here, after a green gate: never on a head the gate has not passed.
     if last.get("outcome") == "green":
         return enter(after(chain, "gate"), opts)
+    if gate_stop(last):  # a config deny, a sandbox that did not start: no worker's rework repairs it
+        return {"end": "blocked", "why": gate_stop(last)}
     if sum(1 for st in flow["steps"] if st["kind"] == "gate" and st.get("outcome") == "red") >= 2:
         return {"end": "blocked", "why": "the gate was red twice"}
     return {"do": "worker", "tier": "strong", "after": "gate"}
@@ -862,12 +864,10 @@ def flow_step(ini, flow: dict, act: dict, folder: Path, opts: dict) -> dict:
         if kind == "gate":
             # A flow of team batch: its gate (bundle_commit's git update-ref) goes through team _locked as well.
             locked = ["_locked"] if os.environ.get("WOUF_BATCH") or flow.get("batch") else []
-            subprocess.run([sys.executable, me, *locked, "gate", task, "--repo", f"{flow['repo']}@{flow['branch']}",
-                            "--base", flow["base"], "--brief", str(folder / "brief.md")], stdout=log,
-                           stderr=subprocess.STDOUT)
-            state = read_json(env_dir() / "gate" / task / "gate.json")
-            step = {"kind": "gate", "outcome": state.get("state", "red"), "head": state.get("head"),
-                    "why": state.get("why", "the gate did not run"), **evidence("gate_step", state)}
+            argv = [sys.executable, me, *locked, "gate", task, "--repo", f"{flow['repo']}@{flow['branch']}", "--base",
+                    flow["base"], "--brief", str(folder / "brief.md")]
+            # Red, the gate did not run, unless the record is this run's on this head (gate.flow_gate, its nonce).
+            step = flow_gate(subprocess.run, argv, log, env_dir() / "gate" / task / "gate.json", head_of(flow))
             record([step_event(task, step)])
             return step
         member = act_member(ini, act, opts)

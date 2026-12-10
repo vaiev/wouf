@@ -174,6 +174,15 @@ class LeanPackTest(unittest.TestCase):
         size = sum(len(p.read_bytes()) for p in core_files())
         self.assertLess(size, CORE_BYTES_BEFORE, f"{size} bytes")
 
+    def test_review_merge_step_5_names_the_merge_yes_command(self) -> None:
+        # REL022 T-C: the lead records who held merge authority before it merges; the step says it is a claim.
+        text = (PACK / "skills" / "review-merge.md").read_text(encoding="utf-8")
+        [step] = [line for line in section(text, "## Sequence of work").splitlines() if line.startswith("5. ")]
+        for words in ("`team merge mark <task> --head <sha>`", "`team merge yes <task> --head <sha> --by <handle>`",
+                      "`--standing D-<n>`", "`merge authority", "never by force"):
+            self.assertIn(words, step)
+        self.assertLess(step.index("team merge yes"), step.index("merge the way the repository merges"))
+
     def test_the_boot_reads_stay_small(self) -> None:
         # START.md, rules.md and roles/lead.md are read at every boot next to `team context` (the M1 proxy of
         # tests/test_team_cli.py BootBudgetTest): 10 286 bytes before T-0019-29; at most 4 320 keeps the busy boot

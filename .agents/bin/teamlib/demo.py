@@ -1,5 +1,5 @@
-"""A disposable, offline demonstration of the real gate and merge proposal checks, and of a change receipt made,
-signed with a throwaway key and verified offline."""
+"""A disposable, offline demonstration of the real gate and merge proposal checks, and of a landing attestation
+made, signed with a throwaway key (a v2 body in a DSSE envelope) and verified offline."""
 from __future__ import annotations
 
 import configparser
@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -27,7 +28,9 @@ TEAM_CONFIG = '# Disposable demo team: no key is needed by `team merge propose`.
 DEMO_TEAM = 'demo-team'
 REVIEW_RUN = 'T-1.r1'
 KEY = 'keys/demo_ed25519'
-# Why the step is skipped, printed after 'receipt: skipped, ' and kept as the step's reason.
+# The second throwaway repository: the landed files in commits of its own, without the landed commit or its parents.
+FRESH = 'fresh'
+# Why the step is skipped, printed after 'attestation: skipped, ' and kept as the step's reason.
 NO_SSH_KEYGEN = 'ssh-keygen not found'
 NO_KEY = 'ssh-keygen cannot make a key here: '
 
@@ -221,24 +224,70 @@ def review_run(root, ini, head):
 
 
 def tamper(root, landed):
-    """A copy of the stored receipt that names another reviewer, its signature kept: written in the one stored form
-    (receipt.stored), so only the signature can refuse it."""
-    receipt = importlib.import_module('teamlib.receipt')
-    kept = receipt.parse((team_dir() / 'receipts' / (landed + '.json')).read_bytes())
-    body = copy.deepcopy(kept['receipt'])
-    body['reviews']['rounds'][0]['bot'] = 'someone-else'
-    put_bytes(root / 'tampered.json', receipt.stored(body, kept['sig']))
-    return ('tampered.json: a copy of that receipt with reviews.rounds[0].bot changed from '
-            + kept['receipt']['reviews']['rounds'][0]['bot'] + ' to someone-else, its signature kept')
+    """A copy of the stored attestation that names another reviewer, its signature kept: the changed body is one the
+    checker passes, written as the envelope of its payload (intoto.envelope) with the stored signature entries, so
+    only the signature can refuse it."""
+    intoto = importlib.import_module('teamlib.intoto')
+    kept = intoto.read((team_dir() / 'receipts' / (landed + '.json')).read_bytes())
+    body = renamed(kept.body, 'someone-else')
+    put_bytes(root / 'tampered.json', intoto.envelope(intoto.payload(body), kept.signatures))
+    return ('tampered.json: a copy of that attestation with reviews.rounds[0].bot changed from '
+            + kept.body['reviews']['rounds'][0]['bot'] + ' to someone-else, its signature kept')
+
+
+def renamed(body, bot):
+    """A copy of the body whose review round, and the run of that round, name another bot: a v2 body holds each
+    round as exactly one run, so both change or the checker refuses the copy before any signature is looked at."""
+    body = copy.deepcopy(body)
+    for item in [body['reviews']['rounds'][0], *body['runs']]:
+        if item['run'] == REVIEW_RUN:
+            item['bot'] = bot
+    return body
+
+
+def fresh_tree(root, landed, changed):
+    """The landed allowed.txt, its first byte changed when changed is set, written into the second throwaway
+    repository (made by the first call) and kept there as a tree: the result and the tree id ('' if it failed)."""
+    text = subprocess.run(['git', '-C', 'repo', 'cat-file', 'blob', landed + ':allowed.txt'], cwd=root,
+                          capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+    if changed and text:
+        text = bytes([text[0] ^ 1]) + text[1:]
+    (root / FRESH).mkdir(exist_ok=True)
+    put_bytes(root / FRESH / 'allowed.txt', text)
+    made = shown(root, 'git -C fresh add allowed.txt && git -C fresh write-tree',
+                 ['git', 'init', '-q', '--template=', FRESH], ['git', '-C', FRESH, 'add', 'allowed.txt'],
+                 ['git', '-C', FRESH, 'write-tree'])
+    made['note'] = (FRESH + ': a second repository with a history of its own; allowed.txt as landed'
+                    + (', its first byte changed' if changed else ''))
+    return made, made['output'] if made['code'] == 0 else ''
+
+
+def by_tree(root, team, landed, key, changed):
+    """A parentless commit of fresh_tree's tree, and the real verify of the unmodified stored attestation against
+    it: by tree alone, as in a copy with fresh history, so it names the commit by id and the key by its fingerprint.
+    The results, verify's result (None if a step before it failed) and the commit's id."""
+    made, tree = fresh_tree(root, landed, changed)
+    if not tree:
+        return [made], None, ''
+    commit = shown(root, 'git -C fresh commit-tree ' + tree[:12] + ' -m "fresh history"',
+                   ['git', '-C', FRESH, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                    'commit-tree', tree, '-m', 'fresh history'])
+    if commit['code']:
+        return [made, commit], None, ''
+    stored = 'team/receipts/' + landed + '.json'
+    args = ['--repo', FRESH, '--commit', commit['output'], '--signers', 'allowed_signers', '--key', key]
+    checked = shown(root, ' '.join(['team attest verify', stored, *args]), [*team, stored, *args])
+    return [made, commit, checked], checked, commit['output']
 
 
 def receipt_step(root, repo, base, head):
-    """4: the approved head lands; team receipt make builds its receipt from the team's records and signs it with a
-    throwaway key; team verify checks it offline against an allowed_signers file of that key alone, then refuses a
-    copy with one field changed. Skipped, before any other command, without ssh-keygen or where it cannot make the
-    key."""
-    step = {'name': '4. Every landed change comes with a receipt', 'skipped': False, 'reason': '', 'results': [],
-            'verify': {}}
+    """4: the approved head lands; team attest make builds its attestation from the team's records and signs it
+    with a throwaway key; team attest verify checks it offline against an allowed_signers file of that key alone,
+    refuses a copy with one field changed, verifies the stored file by tree in a second repository with a history of
+    its own, and refuses it there against a tree one byte apart. Skipped, before any other command, without
+    ssh-keygen or where it cannot make the key."""
+    step = {'name': '4. Every landed change comes with a landing attestation', 'skipped': False, 'reason': '',
+            'results': [], 'verify': {}}
     if not shutil.which('ssh-keygen'):
         return {**step, 'ok': True, 'skipped': True, 'reason': NO_SSH_KEYGEN}
     with isolated(root):  # again, whoever calls: HOME in the temp folder, no SSH_AUTH_SOCK, for every ssh-keygen
@@ -263,25 +312,35 @@ def signed_and_verified(root, repo, base, head, step):
     results.append(review_run(root, ini, head))
     args = ['make', 'T-1', '--reviewed', head, '--landed', landed, '--repo', str(repo),
             '--brief', str(root / 'brief.md')]
-    results.append(capture('team receipt make T-1 --reviewed ' + head + ' --landed ' + landed
+    results.append(capture('team attest make T-1 --reviewed ' + head + ' --landed ' + landed
                            + ' --repo repo --brief brief.md', lambda rest: attest.cmd_receipt(ini, rest), args))
     if any(result['code'] != 0 for result in results):
         return {**step, 'ok': False}
     public = (root / (KEY + '.pub')).read_text(encoding='utf-8').split()[:2]
-    namespace = importlib.import_module('teamlib.receipt').NAMESPACE
-    put(root / 'allowed_signers', DEMO_TEAM + ' namespaces="' + namespace + '" ' + ' '.join(public) + '\n')
-    team = [sys.executable, str(Path(__file__).resolve().parents[1] / 'team'), 'verify']
-    good = shown(root, 'team verify ' + landed + ' --repo repo --signers allowed_signers --brief brief.md',
+    put(root / 'allowed_signers', importlib.import_module('teamlib.receipt').signers_line(DEMO_TEAM, public) + '\n')
+    team = [sys.executable, str(Path(__file__).resolve().parents[1] / 'team'), 'attest', 'verify']
+    good = shown(root, 'team attest verify ' + landed + ' --repo repo --signers allowed_signers --brief brief.md',
                  [*team, landed, '--repo', 'repo', '--signers', 'allowed_signers', '--brief', 'brief.md'])
     step['tampered'] = tamper(root, landed)
-    bad = shown(root, 'team verify tampered.json --commit ' + landed + ' --repo repo --signers allowed_signers',
+    bad = shown(root, 'team attest verify tampered.json --commit ' + landed + ' --repo repo --signers allowed_signers',
                 [*team, 'tampered.json', '--commit', landed, '--repo', 'repo', '--signers', 'allowed_signers'])
     bad['note'] = step['tampered']
     results += [good, bad]
-    step['verify'] = {'receipt': good, 'tampered': bad}
-    last = [(result['output'].splitlines() or [''])[-1] for result in (good, bad)]
-    step['ok'] = good['code'] == 0 and last[0].startswith('verified ') and bad['code'] != 0 and \
-        last[1] == 'refused: signature: invalid'
+    # The fingerprint of the throwaway key, as ssh-keygen -l printed it from its public half (the key step).
+    key = (re.findall(r'SHA256:[A-Za-z0-9+/]{43}', results[0]['output']) or [''])[0]
+    shown_fresh, fresh, commit = by_tree(root, team, landed, key, False)
+    shown_other, other, _ = by_tree(root, team, landed, key, True)
+    results += shown_fresh + shown_other
+    step['verify'] = {'receipt': good, 'tampered': bad, 'fresh': fresh, 'other_tree': other}
+
+    def ends(result, code, line):
+        """Whether verify ran, exited code and its last line is line ('verified...' lines: starts with it)."""
+        last = (result['output'].splitlines() or [''])[-1] if result else None
+        return result is not None and result['code'] == code and \
+            (last.startswith(line) if line.startswith('verified') else last == line)
+
+    step['ok'] = bool(key and commit) and ends(good, 0, 'verified ') and ends(bad, 1, 'refused: signature: invalid') \
+        and ends(fresh, 0, 'verified-tree ' + commit + ' ') and ends(other, 1, 'refused: subject: tree binding')
     return step
 
 
@@ -313,9 +372,9 @@ def do_demo(args):
                 say('exit ' + str(result['code']))
             if 'model_calls' in step:
                 say(str(step['model_calls']) + ' model calls; ' + str(step['fake_agent_calls']) + ' fake agent calls')
-            say('receipt: skipped, ' + step['reason'] if step.get('skipped') else 'PASS' if step['ok'] else 'FAIL')
+            say('attestation: skipped, ' + step['reason'] if step.get('skipped') else 'PASS' if step['ok'] else 'FAIL')
         say('\n' + report['flags'][0])
-        say('PASS' if report['ok'] else 'FAIL')
+        say(('PASS (attestation step skipped)' if steps[3].get('skipped') else 'PASS') if report['ok'] else 'FAIL')
     return 0 if report['ok'] else 1
 
 
