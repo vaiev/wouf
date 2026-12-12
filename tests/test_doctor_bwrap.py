@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '.agents/bin'))
-from teamlib import bwrap, engine, status
+from teamlib import bwrap, core, engine, status
 
 
 class FirstBotDoctorTest(unittest.TestCase):
@@ -73,18 +73,22 @@ class FirstBotDoctorTest(unittest.TestCase):
                 self.ini['environment']['network'] = network
                 self.assertEqual(self.doctor()[0], 1)
 
-    def test_egress_requires_a_proxy_file(self):
+    def test_egress_requires_a_proxy_file_in_the_project(self):
         self.ini['environment']['network'] = 'egress'
-        self.ini['egress'] = {'proxy': str(self.root / 'missing.py')}
-        for proxy in ('', str(self.root), str(self.root / 'missing.py')):
-            self.ini['egress']['proxy'] = proxy
-            code, text = self.doctor()
-            self.assertEqual(code, 1, text)
-            self.assertIn('egress proxy', text)
-        proxy = self.root / 'proxy.py'
-        proxy.write_text('# synthetic proxy stand-in\n')
-        self.ini['egress']['proxy'] = str(proxy)
-        self.assertEqual(self.doctor()[0], 0)
+        self.ini['egress'] = {'proxy': ''}
+        project, outside = self.root / 'project', self.root / 'proxy.py'
+        project.mkdir()
+        outside.write_text('# synthetic proxy stand-in\n')
+        (project / 'linked.py').symlink_to(outside)
+        with patch.object(core, 'PROJECT', project):
+            for name in ('', '.', 'missing.py', 'linked.py', str(outside), '../proxy.py'):
+                self.ini['egress']['proxy'] = name
+                code, text = self.doctor()
+                self.assertEqual(code, 1, name)
+                self.assertIn('egress proxy', text)
+            (project / 'proxy.py').write_text('# synthetic proxy stand-in\n')
+            self.ini['egress']['proxy'] = 'proxy.py'
+            self.assertEqual(self.doctor()[0], 0)
 
     def test_bwrap_checks_each_bots_login(self):
         self.ini['runner.fake'].update({'auth': 'login', 'login_check': 'test -s "$HOME/.fake/login"'})

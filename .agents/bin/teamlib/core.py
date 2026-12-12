@@ -514,6 +514,21 @@ def get(ini, section: str, key: str, default: str = "") -> str:
     return ini.get(section, key, fallback=default).strip()
 
 
+def egress_proxy_file(ini) -> Path | None:
+    """The file [egress] proxy names, which the setup copies into this project: a regular file read below the
+    project's own folder, the name relative to it (an absolute name only where it is written below it), with no ..
+    and no link at any step. None for anything else, so no link and nothing outside the project is ever followed,
+    for a run, the prefix build, a login and doctor."""
+    name, root = get(ini, "egress", "proxy"), PROJECT.resolve()
+    written = Path(name)
+    if written.is_absolute():
+        written = next((written.relative_to(top) for top in (root, PROJECT) if written.is_relative_to(top)), Path(".."))
+    if not name or ".." in written.parts or not written.parts:
+        return None
+    way = [root.joinpath(*written.parts[:i + 1]) for i in range(len(written.parts))]
+    return way[-1] if way[-1].is_file() and not any(step.is_symlink() for step in way) else None
+
+
 def team_name(ini) -> str:
     return get(ini, "team", "name", "WOUF") or "WOUF"
 
@@ -917,7 +932,12 @@ CONFIG_ROOTS = (".claude/", ".codex/", ".cursor/", ".gemini/", ".vscode/", ".ide
                 ".agents/", ".github/workflows/", ".github/actions/", ".github/copilot-instructions.md",
                 ".gitlab-ci.yml", ".circleci/", ".gitattributes", ".gitmodules", ".githooks/", ".husky/",
                 ".pre-commit-config.yaml", "lefthook.yml", ".envrc", "AGENTS.md", "CLAUDE.md", "GEMINI.md",
-                ".cursorrules", ".windsurfrules")
+                ".cursorrules", ".windsurfrules", ".opencode/", "opencode.json", "opencode.jsonc", ".windsurf/",
+                ".devin/", ".continue/", ".continuerc.json", ".aider.conf.yml", ".aider.model.settings.yml", ".roo/",
+                ".roomodes", ".roorules", ".cline/", ".clinerules", ".kiro/", ".zed/", ".rules", ".amazonq/",
+                "AmazonQ.md", ".junie/", ".goose/", ".goosehints", ".qwen/", "QWEN.md", ".lsp.json", ".github/hooks/",
+                ".github/copilot/", ".github/agents/", ".github/mcp.json", ".github/skills/", ".github/instructions/",
+                ".github/prompts/", "AGENT.md", "AGENTS.local.md")
 
 
 def outside_paths(changed: list[str], allowed: list[str]) -> list[str]:

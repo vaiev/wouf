@@ -48,17 +48,20 @@
 <main class="page site wide" id="top">
   <section class="hero home-hero" aria-labelledby="hero-h">
     <div class="hero-copy">
-      <p class="hero-mark"><span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" width="40" height="40"></span><span>Verifiable, contained agent work.</span></p>
-      <h1 class="display-m" id="hero-h">Say what you need. An AI team does the work and asks when it needs you.</h1>
+      <span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" width="40" height="40"></span>
+      <hgroup class="hero-title">
+        <h1 class="display-m" id="hero-h">Verifiable, contained agent work.</h1>
+        <p class="hero-sub">Say what you need. An AI team does the work and asks when it needs you.</p>
+      </hgroup>
       <a class="hero-cue" href="#how">See how it works<svg class="icon" aria-hidden="true"><use href="icons.svg#chevron-down"/></svg></a>
     </div>
 
     <figure class="demo" data-demo aria-labelledby="demo-cap">
       <div class="demo-bar">
         <div class="demo-chips" role="group" aria-label="Choose an example">
-          <button class="chip" type="button" data-scenario="project" aria-pressed="true">Project</button>
+          <button class="chip" type="button" data-scenario="code" aria-pressed="true">Code</button>
+          <button class="chip" type="button" data-scenario="project" aria-pressed="false">Project</button>
           <button class="chip" type="button" data-scenario="team" aria-pressed="false">Team</button>
-          <button class="chip" type="button" data-scenario="code" aria-pressed="false">Code</button>
         </div>
         <div class="demo-controls">
           <button class="demo-btn" type="button" data-demo-toggle>Pause</button>
@@ -66,7 +69,14 @@
         </div>
       </div>
       <div class="demo-panes">
-        <ol class="demo-dialog" data-scenario="project" data-active aria-label="Project example">
+        <ol class="demo-dialog" data-scenario="code" data-active aria-label="Code example">
+          <li class="msg msg-you"><span class="who">You</span><p>Add a check for missing titles.</p></li>
+          <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll brief worker and ask review to check the change.</p></li>
+          <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>Should an empty title be rejected?</p></li>
+          <li class="msg msg-you"><span class="who">You</span><p>Yes.</p></li>
+          <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed change and its test are ready on the task branch for your decision.</p></li>
+        </ol>
+        <ol class="demo-dialog" data-scenario="project" aria-label="Project example">
           <li class="msg msg-you"><span class="who">You</span><p>Help me plan our community event.</p></li>
           <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll ask the worker to draft a plan and the review bot to check it.</p></li>
           <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>What date should the plan use?</p></li>
@@ -79,13 +89,6 @@
           <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>Who should own the welcome desk?</p></li>
           <li class="msg msg-you"><span class="who">You</span><p>Sam.</p></li>
           <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed task list is ready in the task files, with Sam as owner.</p></li>
-        </ol>
-        <ol class="demo-dialog" data-scenario="code" aria-label="Code example">
-          <li class="msg msg-you"><span class="who">You</span><p>Add a check for missing titles.</p></li>
-          <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll brief worker and ask review to check the change.</p></li>
-          <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>Should an empty title be rejected?</p></li>
-          <li class="msg msg-you"><span class="who">You</span><p>Yes.</p></li>
-          <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed change and its test are ready on the task branch for your decision.</p></li>
         </ol>
       </div>
       <p class="demo-compose" aria-hidden="true"><span class="demo-prompt">›</span><span class="demo-typed" data-demo-typed></span><span class="demo-send"><svg class="icon icon-s"><use href="icons.svg#send"/></svg></span></p>

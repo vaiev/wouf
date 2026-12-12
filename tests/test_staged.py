@@ -78,6 +78,25 @@ class StagedRunTest(unittest.TestCase):
         self.assertIn("ready-for-review", shown.stdout)
         self.assertIn("commits are on branch wouf/T-1", shown.stdout)
 
+    def test_apply_adds_no_tag_from_the_bundle(self) -> None:
+        # T-5: the bot's own bundle carries a lightweight and an annotated tag on its task branch (without
+        # refs/wouf/start the sandbox's bundle step fails, so this bundle stays); apply takes the commits, no tag.
+        (self.worker / "fake-cli.sh").write_text(
+            "#!/bin/sh\nc() {\n" + COMMIT + "}\ncd repo\nc first\nc second\ngit tag v9.9\n"
+            "git tag -a -m release v9.8\ngit bundle create ../out/result.bundle task/T-1 --tags >/dev/null 2>&1\n"
+            "git update-ref -d refs/wouf/start\ncd ..\necho 'WOUF Worker · T-1 · ready-for-review'\n")
+        self.assertEqual(self.run_bot("--staged").returncode, 0)
+        heads = subprocess.run(["git", "bundle", "list-heads", str(self.stage() / "out" / "result.bundle")],
+                               capture_output=True, text=True).stdout
+        for tag in ("refs/tags/v9.9", "refs/tags/v9.8"):
+            self.assertIn(tag, heads, "the bundle carries the tag")
+        shown = self.p.team("result", "worker", "T-1")
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        applied = self.p.team("apply", "worker", "T-1")
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertEqual(self.p.git("log", "-2", "--format=%s", "wouf/T-1").split(), ["second", "first"])
+        self.assertEqual(self.p.git("for-each-ref", "refs/tags"), "", "no tag is added")
+
     def test_apply_refuses_an_existing_branch(self) -> None:
         self.assertEqual(self.run_bot("--staged").returncode, 0)
         self.p.git("branch", "wouf/T-1")

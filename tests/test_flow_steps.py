@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import configparser
 import io
+import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 
-from test_flow_parts import NOW, SOURCE, gate, review, run, team_module
+from support import isolate_wouf_env, wouf_env
+from test_flow_parts import HEAD, NOW, SOURCE, gate, review, run, team_module
 
 TABLES = {"mechanical": "worker gate review", "standard": "worker gate review",
           "complex": "scout worker gate review", "security": "scout worker gate review*2", "decision": "worker",
@@ -22,6 +26,11 @@ def table(text: str) -> list:
         kind, _, count = token.partition("*")
         steps.append({"kind": kind, "count": int(count or 1)})
     return steps
+
+
+def setUpModule() -> None:
+    # No test of this module sees a WOUF_* of the caller; a test's own wouf_env(...) adds what it sets.
+    isolate_wouf_env()
 
 
 def ini_of(text: str = "") -> configparser.ConfigParser:
@@ -192,6 +201,111 @@ class FlowStepsTest(unittest.TestCase):
                 self.assertIn("steps", text)
                 self.assertIn("rounds", text)
                 self.assertIn("review*2", text)
+
+
+class RefusedImportTest(unittest.TestCase):
+    """T-3: a work step whose commits did not reach the flow's branch blocks the flow; it is never ready on the old
+    head, so no gate and no review judge a head the bot did not deliver."""
+
+    BUNDLE = "/team/env/worker/tasks/T-1/out/result.bundle"
+    ERROR = (f"the commits did not reach branch wouf/T-1: not a fast-forward of wouf/T-1 (the bot rewrote or "
+             f"reordered its history); they are in {BUNDLE}")
+
+    def setUp(self) -> None:
+        self.team = team_module()
+        self.opts = {**self.team.class_options(ini_of(), "security"), "bot": "worker"}
+
+    def step(self, kind: str, result: dict) -> dict:
+        with tempfile.TemporaryDirectory() as folder, wouf_env(WOUF_TEAM_DIR=folder):
+            module = self.team
+            module.record = lambda *a, **k: None
+            module.subprocess = type("NoRun", (), {"run": staticmethod(lambda *a, **k: None), "STDOUT": None})
+            module.flow_brief = lambda *a: Path(folder) / "brief.md"
+            module.head_of = lambda flow: HEAD
+            module.bot = lambda member: {"id": member, "name": member.title()}
+            ini = configparser.ConfigParser(interpolation=None)
+            member = module.act_member(ini, {"do": kind}, self.opts)
+            stage = module.stage_of(member, "T-1")
+            stage.mkdir(parents=True)
+            (stage / "run.json").write_text(json.dumps({"runner": "claude", "tier": "strong"}))
+            (stage / "result.json").write_text(json.dumps(result))
+            sign = f"{module.display(ini, module.bot(member))} · T-1 · ready-for-review"
+            (stage / "output.log").write_text(f"{sign}\nEvidence: x\nQuestions: none\nFlags: none\n")
+            flow = {"task": "T-1", "steps": [], "repo": folder, "base": "b", "branch": "wouf/T-1",
+                    "class": "security"}
+            return module.flow_step(ini, flow, {"do": kind}, Path(folder), self.opts)
+
+    def next(self, steps: list) -> dict | list:
+        return self.team.flow_next({"steps": steps}, self.opts, {}, NOW)
+
+    def test_a_worker_whose_commits_did_not_reach_the_branch_blocks_the_flow(self) -> None:
+        step = self.step("worker", {"state": "done", "error": self.ERROR})
+        self.assertEqual((step["outcome"], step["status"]), ("done", "blocked"))
+        for part in ("wouf/T-1", self.BUNDLE, "not a fast-forward"):
+            self.assertIn(part, step["why"])
+        self.assertEqual(self.next([run("scout"), step]), {"end": "blocked", "why": step["why"]})
+
+    def test_a_bugfixer_whose_commits_did_not_reach_the_branch_blocks_the_flow(self) -> None:
+        step = self.step("bugfixer", {"state": "done", "error": self.ERROR})
+        self.assertEqual((step["outcome"], step["status"]), ("done", "blocked"))
+        for part in ("wouf/T-1", self.BUNDLE, "not a fast-forward"):
+            self.assertIn(part, step["why"])
+        history = [run("scout"), run("worker"), gate("green"), review("changes", bugs=["[bug] x"]),
+                   review("approve", 2)]
+        self.assertEqual(self.next(history + [step]), {"end": "blocked", "why": step["why"]})
+
+    def test_the_why_is_masked_and_capped(self) -> None:
+        key = "sk-" + "ant-api03-" + "q" * 40
+        step = self.step("worker", {"state": "done", "error": self.ERROR + "; " + key + " x" * 600})
+        self.assertNotIn(key, step["why"])
+        self.assertLessEqual(len(step["why"]), 500)
+
+    def test_the_status_line_shows_the_reason(self) -> None:
+        step = self.step("worker", {"state": "done", "error": self.ERROR})
+        flow = {"task": "T-1", "branch": "wouf/T-1", "status": "blocked", "why": self.next([step])["why"]}
+        line = self.team.flow_line(flow)
+        self.assertTrue(line.startswith("blocked the commits did not reach branch wouf/T-1"), line)
+        self.assertIn("not a fast-forward", line)
+
+    # T-5: any result error of a done work step blocks (decision D-2: fail closed), not a list of known texts.
+    COLLECT = "the results could not be collected from the container; no partial copy was kept"
+    OTHERS = "the commits of side did not reach wouf/T-1--side; they are in /team/env/worker/tasks/T-1/out/other.bundle"
+
+    def test_a_work_step_whose_results_were_not_collected_blocks_the_flow(self) -> None:
+        history = [run("scout"), run("worker"), gate("green"), review("changes", bugs=["[bug] x"]),
+                   review("approve", 2)]
+        for kind, before in (("worker", [run("scout")]), ("bugfixer", history)):
+            for error in (self.COLLECT, self.OTHERS, self.COLLECT + "; " + self.ERROR):
+                with self.subTest(kind=kind, error=error[:30]):
+                    step = self.step(kind, {"state": "done", "error": error})
+                    self.assertEqual((step["outcome"], step["status"]), ("done", "blocked"))
+                    self.assertEqual(step["why"], self.team.bot_text(error))
+                    self.assertEqual(step["head"], HEAD)
+                    self.assertEqual(self.next(before + [step]), {"end": "blocked", "why": step["why"]})
+
+    def test_any_result_error_blocks_and_its_why_is_masked_and_capped(self) -> None:
+        key = "sk-" + "ant-api03-" + "q" * 40
+        for error in (self.COLLECT, self.OTHERS, "a new error no list names"):
+            with self.subTest(error=error[:30]):
+                step = self.step("worker", {"state": "done", "error": error + "; " + key + " x" * 600})
+                self.assertEqual(step["status"], "blocked")
+                self.assertTrue(step["why"].startswith(error), step["why"])
+                self.assertNotIn(key, step["why"])
+                self.assertLessEqual(len(step["why"]), 500)
+
+    def test_the_status_line_shows_the_collect_reason(self) -> None:
+        for error in (self.COLLECT, self.OTHERS):
+            with self.subTest(error=error[:30]):
+                step = self.step("worker", {"state": "done", "error": error})
+                flow = {"task": "T-1", "branch": "wouf/T-1", "status": "blocked", "why": self.next([step])["why"]}
+                line = self.team.flow_line(flow).splitlines()[0]
+                self.assertEqual(line, f"blocked {error}")
+
+    def test_a_worker_without_an_error_stays_ready_on_the_branch_head(self) -> None:
+        step = self.step("worker", {"state": "done"})
+        self.assertEqual((step["status"], step["head"]), ("ready", HEAD))
+        self.assertNotIn("why", step)
+        self.assertEqual(self.next([run("scout"), step]), {"do": "gate"})
 
 
 if __name__ == "__main__":

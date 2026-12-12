@@ -25,9 +25,9 @@ import time
 from pathlib import Path
 
 from teamlib import engine, gate, run
-from teamlib.core import (PROJECT, active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put,
-                          read_json, say, team_dir, visible, words)
-from teamlib.core import task_problem
+from teamlib.core import (active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put, read_json,
+                          say, team_dir, visible, words)
+from teamlib.core import egress_proxy_file, task_problem
 
 # Always on: every namespace of its own (user, PID, network, IPC, UTS, cgroup), no host environment variable, no
 # controlling terminal, no capability, and the sandbox dies with the process that started it. --unshare-user is
@@ -320,7 +320,7 @@ def egress_stage(stage_dir: Path) -> dict:
         return {}
     source = Path(EGRESS[0]["source"])
     if source.is_symlink() or not source.is_file():
-        die(f"the egress proxy {source} is not a regular file; name egress_proxy.py in [egress] proxy")
+        die(f"the egress proxy {visible(str(source))} is not a regular file; name egress_proxy.py in [egress] proxy")
     put(stage_dir / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
     lists = {"allow": list(EGRESS[0]["allow"]), "private": list(EGRESS[0].get("private", []))}
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
@@ -485,19 +485,25 @@ def inspect(ini, member: str, decl: dict, rest: list[str]) -> None:
                   + ("@" if path.is_symlink() else "/" if path.is_dir() else "") for path in found))
 
 
-def in_box(member: str, script: str, **streams) -> subprocess.CompletedProcess:
+def in_box(member: str, script: str, ctl: Path | None = None, **streams) -> subprocess.CompletedProcess:
     """script in a sandbox on the bot's storage alone: box as /bot, HOME=/bot/home, its own passwd, no network and
-    no variable of this computer's environment but TERM."""
+    no variable of this computer's environment but TERM. With ctl (a started proxy's ctl/, read-only at /run/wouf),
+    the relay first and the proxy's variables, as in an egress run: still no network of its own."""
     box = make_box(member)
     with tempfile.TemporaryDirectory() as etc:
         put(Path(etc) / "passwd", f"bot:x:{os.getuid()}:{os.getgid()}:bot:/bot/home:/bin/sh\n")
         put(Path(etc) / "group", f"bot:x:{os.getgid()}:\n")
-        argv = box_argv({"passwd": str(Path(etc) / "passwd"), "group": str(Path(etc) / "group"), "box": str(box),
-                         "prefix": str(prefix_dir() / "opt")}, "none")
+        binds = {"passwd": str(Path(etc) / "passwd"), "group": str(Path(etc) / "group"), "box": str(box),
+                 "prefix": str(prefix_dir() / "opt")}
+        if ctl is not None:
+            binds["ctl"] = str(ctl)
+        argv = box_argv(binds, "none")
         term = os.environ.get("TERM", "")
         shown = ["--setenv", "TERM", term] if re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", term) else []
+        proxy = [arg for name, value in BOT_PROXY.items() for arg in ("--setenv", name, value)] if ctl else []
         return subprocess.run([shutil.which("bwrap") or "bwrap", *argv[1:-1], "--setenv", "PATH", INSIDE_PATH,
-                               "--setenv", "HOME", "/bot/home", *shown, "--", "sh", "-c", script], env={}, **streams)
+                               "--setenv", "HOME", "/bot/home", *shown, *proxy, "--", "sh", "-c",
+                               (RELAY if ctl else "") + script], env={}, **streams)
 
 
 def login_check(member: str, test: str) -> bool:
@@ -506,6 +512,24 @@ def login_check(member: str, test: str) -> bool:
         return in_box(member, test, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
     except OSError:
         return False
+
+
+def login_proxy(ini, member: str, runner: str, stage: Path) -> dict | None:
+    """The proxy of a login: [egress] proxy into ctl/, and of the network only the runner's model and login hosts
+    ([egress] needs.<runner>, else the built-in list of its CLI), never [egress] allow; None without [egress] proxy,
+    and the login then has no network. The box never shares this computer's network (FLAGS)."""
+    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
+    if source is None:
+        said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
+                else "no [egress] proxy")
+        say(f"team: {said}: the login of {member} has no network; a runner that signs in online needs "
+            "the egress proxy (egress_proxy.py of the catalog's egress-proxy tool, named in [egress] proxy)", err=True)
+        return None
+    put(stage / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
+    allow = engine.egress_needs(ini, runner)
+    say(f"team: the login of {member} reaches: {' '.join(allow) or 'nothing but the proxy'}"
+        + ("" if allow else f"; name its hosts in [egress] needs.{runner}"), err=True)
+    return {"allow": allow}
 
 
 def login(ini, member: str, decl: dict, rest: list[str]) -> None:
@@ -519,7 +543,21 @@ def login(ini, member: str, decl: dict, rest: list[str]) -> None:
         die(f"[runner.{runner}] needs auth = login and a login command for this")
     if not bwrap_usable():
         die(UNUSABLE)
-    done = in_box(member, f'mkdir -p "$HOME" && {command}')
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        for sub in ("ctl", "egress"):
+            (stage / sub).mkdir(mode=0o700)
+        spec = {"stage": str(stage), "bwrap_egress": login_proxy(ini, member, runner, stage)}
+        try:
+            if spec["bwrap_egress"]:
+                proxy_up(spec)  # inside the try: an interrupt while it starts still ends it
+            ctl = stage / "ctl" if spec["bwrap_egress"] else None
+            done = in_box(member, f'mkdir -p "$HOME" && {command}', ctl=ctl)
+        finally:
+            proxy_down(spec)  # its log masked by the sinks, which bin/team gave every stored value
+            kept = stage / "egress.log"
+            if kept.is_file():
+                put(env_dir() / member / "logs" / "login-egress.log", kept.read_text(encoding="utf-8"))
     ok = engine.login_check(ini, member, runner)
     lead_log("-", "done" if done.returncode == 0 and ok is not False else "failed", f"login {member} ({runner})")
     say(f"{display(ini, decl)}: login {'done' if ok else 'not confirmed' if ok is None else 'missing'}")
@@ -658,10 +696,11 @@ def build_lines(ini, lines: list[str], new: Path, skipped: list[str], log: list[
 def build_proxy(ini, lines: list[str], stage: Path) -> dict | None:
     """The proxy of a build: [egress] proxy into ctl/, the list [egress] allow plus the install hosts; None without
     [egress] proxy (the lines then have no network at all)."""
-    proxy = get(ini, "egress", "proxy")
-    source = (PROJECT / proxy).resolve() if proxy else None
-    if source is None or source.is_symlink() or not source.is_file():
-        say("team: no [egress] proxy: the prefix build has no network", err=True)
+    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
+    if source is None:
+        said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
+                else "no [egress] proxy")
+        say(f"team: {said}: the prefix build has no network", err=True)
         return None
     put(stage / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
     allow = engine.egress_base(ini)

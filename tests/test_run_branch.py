@@ -20,10 +20,10 @@ class RunBranchTest(unittest.TestCase):
         self.worker = self.p.root / ".agents" / "team" / "env" / "worker"
         self.worker.mkdir(parents=True)
 
-    def run_bot(self, script: str) -> subprocess.CompletedProcess:
+    def run_bot(self, script: str, *ref: str) -> subprocess.CompletedProcess:
         (self.worker / "fake-cli.sh").write_text(
             "#!/bin/sh\nc() {\n" + COMMIT + "}\ncd repo\n" + script + "cd ..\necho 'WOUF Worker · T-1 · ready-for-review'\n")
-        return self.p.team("run", "worker", "T-1", "--brief", str(self.p.brief), "--repo")
+        return self.p.team("run", "worker", "T-1", "--brief", str(self.p.brief), "--repo", *ref)
 
     def result(self) -> dict:
         return json.loads((self.worker / "tasks" / "T-1" / "result.json").read_text())
@@ -103,6 +103,73 @@ class RunBranchTest(unittest.TestCase):
         self.assertEqual((result["state"], result["branch"]), ("needs-attention", None))
         self.assertEqual(result["kept"], ["wouf/T-1--side"])
         self.assertEqual(self.p.git("log", "-1", "--format=%s", "wouf/T-1--side").strip(), "other")
+
+    def test_a_rewritten_history_leaves_the_branch_and_names_the_cause(self) -> None:
+        # T-3: the bot rewrote its history; the import is refused and says why, the branch is never forced.
+        first = self.run_bot("c one\nc two\n")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        refs = self.p.git("for-each-ref", "--format=%(refname) %(objectname)")
+        before = self.p.git("rev-parse", "wouf/T-1").strip()
+        run = self.run_bot("git reset -q --hard HEAD~1\nc rewritten\n", "wouf/T-1")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        result = self.result()
+        self.assertEqual((result["state"], result["branch"]), ("done", None))
+        bundle = self.worker / "tasks" / "T-1" / "out" / "result.bundle"
+        self.assertIn("the commits did not reach branch wouf/T-1: not a fast-forward of wouf/T-1", result["error"])
+        self.assertIn(str(bundle), result["error"])
+        self.assertTrue(bundle.is_file(), "the bundle is kept")
+        self.assertEqual(self.p.git("rev-parse", "wouf/T-1").strip(), before, "the branch stays where it was")
+        self.assertEqual(self.p.git("for-each-ref", "--format=%(refname) %(objectname)"), refs, "no ref is added")
+        self.assertIn("not a fast-forward", run.stdout + run.stderr)
+
+    def test_a_refused_import_keeps_other_branches_out_of_the_repository(self) -> None:
+        # T-3b: a refused task import also leaves other.bundle unimported; both bundles stay, no ref is added.
+        first = self.run_bot("c one\nc two\n")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        refs = self.p.git("for-each-ref", "--format=%(refname) %(objectname)")
+        run = self.run_bot("git reset -q --hard HEAD~1\nc rewritten\ngit checkout -q -b side\nc aside\n", "wouf/T-1")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        result = self.result()
+        self.assertEqual((result["branch"], result["kept"]), (None, []))
+        self.assertIn("not a fast-forward of wouf/T-1", result["error"])
+        out = self.worker / "tasks" / "T-1" / "out"
+        self.assertTrue((out / "result.bundle").is_file(), "the task bundle is kept")
+        self.assertTrue((out / "other.bundle").is_file(), "the side bundle is kept")
+        self.assertEqual(self.p.git("for-each-ref", "--format=%(refname) %(objectname)"), refs, "no ref is added")
+
+    def test_a_refused_import_adds_no_tag_from_the_bundle(self) -> None:
+        # T-3c: the bot's own bundle carries its rewritten task branch and a tag on that head (without refs/wouf/start
+        # the sandbox's bundle step fails, so this bundle stays); the refused import must not store the tag.
+        first = self.run_bot("c one\nc two\n")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        refs = self.p.git("for-each-ref", "--format=%(refname) %(objectname)")
+        run = self.run_bot("git reset -q --hard HEAD~1\nc rewritten\ngit tag v9.9\n"
+                           "git bundle create ../out/result.bundle task/T-1 --tags >/dev/null 2>&1\n"
+                           "git update-ref -d refs/wouf/start\n", "wouf/T-1")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        result = self.result()
+        bundle = self.worker / "tasks" / "T-1" / "out" / "result.bundle"
+        heads = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True).stdout
+        self.assertIn("refs/tags/v9.9", heads, "the bundle carries the tag")
+        self.assertIn("the commits did not reach branch wouf/T-1: not a fast-forward of wouf/T-1", result["error"])
+        self.assertIn(str(bundle), result["error"])
+        self.assertTrue(bundle.is_file(), "the bundle is kept")
+        self.assertEqual(self.p.git("for-each-ref", "--format=%(refname) %(objectname)"), refs, "no ref is added")
+
+    def test_a_successful_import_adds_no_tag_from_the_bundle(self) -> None:
+        # T-5: the bot's own bundle carries its task branch and a lightweight and an annotated tag on its head (without
+        # refs/wouf/start the sandbox's bundle step fails, so this bundle stays); the import takes the commits, no tag.
+        run = self.run_bot("c one\nc two\ngit tag v9.9\ngit tag -a -m release v9.8\n"
+                           "git bundle create ../out/result.bundle task/T-1 --tags >/dev/null 2>&1\n"
+                           "git update-ref -d refs/wouf/start\n")
+        bundle = self.worker / "tasks" / "T-1" / "out" / "result.bundle"
+        heads = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True).stdout
+        for tag in ("refs/tags/v9.9", "refs/tags/v9.8"):
+            self.assertIn(tag, heads, "the bundle carries the tag")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual((self.result()["state"], self.result()["branch"]), ("done", "wouf/T-1"))
+        self.assertEqual(self.p.git("log", "-2", "--format=%s", "wouf/T-1").split(), ["two", "one"])
+        self.assertEqual(self.p.git("for-each-ref", "refs/tags"), "", "no tag is added")
 
     def test_no_commits_stays_done(self) -> None:
         run = self.run_bot("git checkout -q -b empty\n")

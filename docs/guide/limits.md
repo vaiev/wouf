@@ -47,9 +47,11 @@ Bot output reaches the lead framed as data, not instructions. The lead is still 
 
 The container flow is tested with Docker and a stand-in agent CLI. The tests that need a real container engine or a working bubblewrap are skipped on a computer without them, so a green run there proves less. The commands for the real agent CLIs and the example connectors follow their documentation; check them against your versions.
 
-## Version 0.2.2
+## Version 0.2.3
 
-Version 0.2.2, dated 2026-12-10, is the latest release; 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists every known limit of 0.2.2.
+Version 0.2.3, dated 2026-12-12, is the latest release; 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2 and 0.2.3.
+
+0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must name a regular file in the project, with no `..` and no link on the way: a name outside the project, through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and without it the login has none and says so. `team doctor` checks `[egress] proxy` only with `network = egress`. Git 2.31 or newer is needed, for `git fetch --atomic`; `team doctor` does not check the version.
 
 ### Landing attestations
 

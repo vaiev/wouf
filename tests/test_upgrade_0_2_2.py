@@ -15,6 +15,7 @@ import test_upgrade_0_2_1 as fixture  # noqa: E402  (a module, so its own tests 
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTE = ROOT / '.agents' / 'upgrade' / '0.2.2.md'
+RELEASE = (ROOT / '.agents' / 'VERSION').read_text(encoding='utf-8').strip()  # the pack's own release, no longer 0.2.2
 GOLDEN = ROOT / 'tests' / 'golden' / 'receipt-v1.json'
 SIGNERS = ROOT / 'tests' / 'golden' / 'allowed_signers'
 LANDED = '244aa29cec4b87bec3cacd2f5ad03201d9d33ff1'  # change.landed of the golden file: its commit is not in the fixture
@@ -39,11 +40,11 @@ class UpgradeTo022Test(fixture.UpgradeTo021Test):
         self.commit(self.project)
 
     def test_the_real_path_from_0_2_1_to_0_2_2(self) -> None:
-        self.assertEqual((self.source / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.2\n')
+        self.assertEqual((self.source / '.agents/VERSION').read_text(encoding='utf-8'), RELEASE + '\n')
         env_before = self.snapshot(self.project / '.agents/team/env')
         result = self.update()
-        self.assertIn('Upgrade path: 0.2.1 -> 0.2.2\n', result.stdout)
-        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.2\n')
+        self.assertIn('Upgrade path: 0.2.1 -> 0.2.2', result.stdout)
+        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), RELEASE + '\n')
         self.assertEqual((self.project / fixture.CONFIG).read_bytes(), self.config.encode('utf-8'))
         self.assertEqual(self.snapshot(self.project / '.agents/team/env'), env_before)
 
@@ -59,7 +60,7 @@ class UpgradeTo022Test(fixture.UpgradeTo021Test):
         self.assertEqual(len(new_backups), len(old_backups) + 1, sorted(new_backups))
         self.assertEqual({k: new_backups.get(k) for k in old_backups}, old_backups)
         self.assertEqual(self.backups(after_second, inside=False), self.backups(after_first, inside=False))
-        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.2\n')
+        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), RELEASE + '\n')
 
     def test_an_attestation_stored_by_0_2_1_keeps_its_bytes_and_its_signature(self) -> None:
         data = GOLDEN.read_bytes()

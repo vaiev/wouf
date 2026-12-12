@@ -239,6 +239,13 @@ class OpenSourceFilesTest(unittest.TestCase):
         self.assertIn("private vulnerability reporting", (ROOT / "SECURITY.md").read_text(encoding="utf-8").lower())
         self.assertTrue((ROOT / ".github" / "pull_request_template.md").is_file())
 
+    def test_install_names_git_2_31_for_fetch_atomic(self) -> None:
+        # T-5 (decision D-4): an import is fetch --atomic, which git has since 2.31; older git can leave a ref behind.
+        text = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
+        section = text.split("## 3. Check the requirements", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(section, r"git[^\n]*2\.31 or newer")
+        self.assertIn("`git fetch --atomic`", section)
+
     def test_readme_has_quickstart_and_license(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("## Set it up", readme)

@@ -4,6 +4,47 @@ All notable changes to WOUF are recorded in this file. The format follows Keep a
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-12
+
+The fifth release; it follows 0.2.2 and has no upgrade step (`.agents/upgrade/0.2.3.md`). `.agents/team/config.ini` is kept as it is, and the upgrade never touches bot storages or logins. No config key is new, and no config edit is needed except for three things an existing team meets: an `[egress] proxy` that names a file outside the project, or reaches it through a link or `..`, is now refused (T-4b); `team bot login` in `bwrap` mode has network only through `[egress] proxy`, and without it the login has none and says so (T-4); and git 2.31 or newer is the minimum, for `git fetch --atomic` (T-5).
+
+### Changed
+
+- The minimum git version is 2.31, named in INSTALL.md step 3: the import of a bot's task branch after a run uses `git fetch --atomic`, which keeps a refused import from leaving any ref (T-5).
+- The gate's built-in list of host-executed configuration (`CONFIG_ROOTS`) also denies plugin, hook, profile, MCP and rules paths of OpenCode, Windsurf / Devin Desktop, Continue, Aider, Roo Code, Cline, Kiro, Zed, Amazon Q Developer, JetBrains Junie, Goose, Qwen Code and GitHub Copilot, and the rule files `AGENT.md` and `AGENTS.local.md`; a change to one of them needs a Class security brief that names the file (T-2).
+
+### Fixed
+
+- A worker or bugfixer step whose commits did not reach the flow's branch (for example because the bot rewrote its history) now ends the flow blocked with the reason, which `team flow <T> --status` shows, instead of counting as ready on the old head that the gate and the reviews then judged. The run's error names the cause, `not a fast-forward of <branch>` or git's own message, where it was empty before; the branch is still never forced and the bundle is kept (T-3).
+- A worker or bugfixer step whose run ended done but reports any result error now ends the flow blocked with that error, which `team flow <T> --status` shows, instead of counting as ready on the old head: also when its results could not be collected from the container or the commits of its other branches did not reach their refs, not only when its commits did not reach the flow's branch (T-5).
+- An import of a bot's commits (`team run`, `team flow`, `team apply`, and the bot's other branches) no longer takes the tags in its bundle, also when the import succeeds: these imports bring no tag of a bot into this repository, where it could be taken for a release or a reviewed commit (T-5).
+- `team bot login` in `bwrap` mode can reach the network through the egress proxy where `[egress] proxy` is set, whatever `network` is: the login box still has no network of its own, only the proxy's socket, and the proxy, which runs with this computer's network, is given the runner's own hosts (`[egress] needs.<runner>`, else the built-in list of its CLI), never `[egress] allow`. The catalog's `egress_proxy.py` lets only those hosts through; another script named in `[egress] proxy` decides for itself. If the proxy does not start, the login stops with that error. The proxy's log is kept as `env/<id>/logs/login-egress.log`. Before, the box had no network, so a device login such as `codex login --device-auth` could not sign in. Without `[egress] proxy` the login still has no network and says so (T-4).
+- `[egress] proxy` is read by one rule for a run with `network = egress` and, in `bwrap` mode, the prefix build, a login (whatever `network` is) and `team doctor`, which checks it only with `network = egress`: a regular file in this project, as the setup copies it, named relative to the project (an absolute name only where it is written below the project), with no `..` and no link at any step below the project's folder. Before, a run, the prefix build and doctor resolved a link first, so the check for a link never fired, and a file outside the project was taken although the setup asks for a copy in it (T-4b).
+
+### Known limits
+
+What 0.2.3 does not show or does not hold, from the texts of its pull requests, each checked again on this release.
+
+The gate's list:
+
+- Left out on purpose: paths read only from the home directory, ignore files (`.rooignore`, `.clineignore`), `.env`, marketplace manifests, and name families that need a glob (`.roorules-<mode>`, `.clinerules-<mode>`, `*.continuerc.json`); a project adds the ones in its repository with `[gate] config_paths` (T-2).
+- Matching is case folded and at any depth, so `AGENT.md` also covers, for example, `docs/agent.md`, as `AGENTS.md` already did (T-2).
+
+The login and the egress proxy:
+
+- A real `codex login --device-auth` against live hosts was not tried (T-4).
+- The proxy's log is written to `env/<id>/logs/login-egress.log` by a plain write that follows a link there, as `merge_log` does for the run logs; a bot in `bwrap` mode cannot write that folder (T-4).
+- A name in `[egress] proxy` longer than the file system allows ends the command with an `OSError` instead of a refusal (seen with Python 3.13) (T-4b).
+- `team doctor` checks `[egress] proxy` only with `network = egress`: with `network = none` a refused name shows only where the prefix build or a login says that it has no network (T-4, T-4b).
+- The check first asks whether the full name is a regular file with a lookup that follows links (`is_file`), and only then tests each step for a link: an existing link at the file or at a folder on its way is followed for that lookup of metadata, then the name is refused, so the linked script is not taken (T-4b).
+- The file is checked and then read by its name, not in one step: a link put in its place, or in the place of a folder on its way, between the check and the read is followed (T-4b).
+
+Imports and git:
+
+- `team doctor` does not check the git version. A git older than 2.31 was not tried: `git fetch` there does not know `--atomic`, so the import of a run's task branch is expected to fail, the run to report the error and a flow to end blocked (fail closed); `team apply` and the import of a bot's other branches do not use `--atomic` (T-5).
+- The `--no-tags` of the import of a bot's other branches (`engine.keep_others`) has no test of its own (T-5).
+- `team flow <T> --answer` grants no extra review round when parallel reviews end with the approving review recorded last; this stays open in 0.2.3 (T-3, T-5).
+
 ## [0.2.2] - 2026-12-10
 
 The fourth release; it follows 0.2.1 and has no upgrade step (`.agents/upgrade/0.2.2.md`). `.agents/team/config.ini` is kept as it is, and the upgrade never touches bot storages, logins or keys; attestations stored by 0.2.1 keep their bytes and keep verifying without a re-sign. The signed record of a landed change is now called a landing attestation (up to 0.2.1 a "change receipt") and its commands are `team attest ...`; the old names stay as aliases. The main changes need no config edit: the gate refuses a change to host-executed configuration unless a Class security brief names the file, the gate and the flow fail closed, `team attest make` stores a DSSE envelope with the body `wouf.receipt.v2`, and `team attest verify` reads signers lines by one strict rule, accepts an attestation by its signed tree and prints other lines (see Changed). One edit is needed before a 0.2.2 attestation verifies with an existing signers file: the team's line needs `namespaces="wouf-receipt-v1,wouf-receipt-v2"`. The one key new here is optional and does nothing until you set it: `[gate] config_paths`.

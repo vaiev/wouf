@@ -8,12 +8,15 @@ the listed name resolves to a public address that it connects to a test server o
 from __future__ import annotations
 
 import configparser
+import contextlib
 import http.server
+import io
 import ipaddress
 import json
 import os
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -28,7 +31,7 @@ from test_team_cli import KEY  # noqa: E402
 from support import TIME_FACTOR  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "bin"))
-from teamlib import bwrap, engine  # noqa: E402
+from teamlib import bwrap, core, engine  # noqa: E402
 
 PROXY = Path(__file__).resolve().parents[1] / "catalog" / "tools" / "egress-proxy" / "egress_proxy.py"
 LISTED, UNLISTED = "listed.example", "unlisted.example"
@@ -173,6 +176,75 @@ class HandOffTest(unittest.TestCase):
         p.set("network = bridge", "network = egress")
         plan = p.plan("worker", "T-1", "--brief", str(p.brief))
         self.assertEqual(plan["mode"], "bwrap")
+
+
+
+class ProxyFileTest(unittest.TestCase):
+    """[egress] proxy is read as written, by one rule for a run, the prefix build, a login and doctor: a regular file
+    reached without a link, neither the name nor a folder of it below the project (no bubblewrap needed)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "project"
+        (self.root / "tools").mkdir(parents=True)
+        (self.root / "tools" / "egress_proxy.py").write_text("# synthetic proxy stand-in\n")
+        self.elsewhere = self.root.parent / "elsewhere"
+        self.elsewhere.mkdir()
+        (self.elsewhere / "egress_proxy.py").write_text("# synthetic proxy stand-in\n")
+        self.ini = configparser.ConfigParser()
+        self.ini.read_string("[egress]\nproxy = tools/egress_proxy.py\n")
+        saved = core.PROJECT
+        core.PROJECT = self.root
+        self.addCleanup(setattr, core, "PROJECT", saved)
+
+    def name(self, proxy: str) -> None:
+        self.ini["egress"]["proxy"] = proxy
+
+    def test_a_regular_file_in_the_project_is_the_proxy_and_unset_is_none(self) -> None:
+        here = self.root / "tools" / "egress_proxy.py"
+        for proxy in ("tools/egress_proxy.py", "./tools//egress_proxy.py", str(here)):
+            with self.subTest(proxy=proxy):
+                self.name(proxy)
+                self.assertEqual(core.egress_proxy_file(self.ini), here)
+        for proxy in ("", ".", "tools", "tools/missing.py"):
+            with self.subTest(proxy=proxy):
+                self.name(proxy)
+                self.assertIsNone(core.egress_proxy_file(self.ini))
+
+    def test_nothing_outside_the_project_is_the_proxy(self) -> None:
+        # The setup copies the proxy into this project; a file elsewhere, also through .. or an alias, is refused.
+        (self.root.parent / "alias").symlink_to(self.root)
+        alias = self.root.parent / "alias" / "tools" / "egress_proxy.py"
+        for proxy in (str(self.elsewhere / "egress_proxy.py"), "../elsewhere/egress_proxy.py",
+                      "tools/../../elsewhere/egress_proxy.py", str(alias), f"/{self.root}/tools/egress_proxy.py",
+                      f"{self.elsewhere}/../{self.root.name}/tools/egress_proxy.py"):
+            with self.subTest(proxy=proxy):
+                self.name(proxy)
+                self.assertIsNone(core.egress_proxy_file(self.ini))
+
+    def test_no_link_is_followed_on_the_way(self) -> None:
+        (self.root / "tools" / "linked.py").symlink_to(self.elsewhere / "egress_proxy.py")
+        (self.root / "linked").symlink_to(self.elsewhere)
+        (self.root / "itself").symlink_to(self.root)
+        (self.root / "tools" / "loop").symlink_to(self.root / "tools" / "loop")
+        (self.root.parent / "out").symlink_to(self.root / "linked")
+        for proxy in ("tools/linked.py", "linked/egress_proxy.py", "itself/tools/egress_proxy.py",
+                      str(self.root / "linked" / "egress_proxy.py"), "linked/../tools/egress_proxy.py",
+                      "tools/loop/egress_proxy.py", str(self.root.parent / "out" / "egress_proxy.py")):
+            with self.subTest(proxy=proxy):
+                self.name(proxy)
+                self.assertIsNone(core.egress_proxy_file(self.ini))
+
+    def test_the_prefix_build_gets_no_network_through_a_linked_proxy(self) -> None:
+        (self.root / "tools" / "linked.py").symlink_to(self.elsewhere / "egress_proxy.py")
+        self.name("tools/linked.py")
+        with tempfile.TemporaryDirectory() as stage:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertIsNone(bwrap.build_proxy(self.ini, [], Path(stage)))
+            self.assertFalse((Path(stage) / "ctl" / bwrap.PROGRAM).exists(), "no proxy program staged")
+        self.assertIn("[egress] proxy tools/linked.py is not a regular file", err.getvalue())
 
 
 class Upstream(http.server.ThreadingHTTPServer):
@@ -397,6 +469,114 @@ class LongStagePathTest(EgressProject, unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr + built.stdout)
         self.assertEqual((self.env / "_prefix" / "opt" / "listed.txt").read_text(), BODY)
         self.assertFalse(os.path.lexists(build), "no socket remains")
+
+
+# A runner signed in with auth = login: the login reaches the network only through the egress proxy, and of it only
+# the runner's own hosts ([egress] needs.<runner>), never [egress] allow (T-4: a device login had no network at all).
+NET_LOGIN = """#!/bin/sh
+mkdir -p "$HOME/.fake" && echo signed-in > "$HOME/.fake/auth.json"
+python3 - > /bot/login-net.txt 2>&1 <<'EOF'
+import os, urllib.request
+def fetch(url):
+    try:
+        with urllib.request.urlopen(url, timeout=15) as reply:
+            return f"{reply.status} {reply.read().decode()[:60].strip()}"
+    except urllib.error.HTTPError as error:
+        return f"refused {error.code}"
+    except Exception as error:
+        return f"failed {type(error).__name__}"
+print("listed:", fetch("http://listed.example/"))
+print("allow-only:", fetch("http://allowonly.example/"))
+print("unlisted:", fetch("http://unlisted.example/"))
+print("proxy:", os.environ.get("HTTPS_PROXY", "none"))
+EOF
+"""
+NET_LOGIN_RUNNER = ("light =\nauth = login\nlogin = sh /bot/fake-login.sh\n"
+                    "login_check = test -s \"$HOME/.fake/auth.json\"\n")
+
+
+@unittest.skipUnless(USABLE, "bwrap is not installed or cannot start a sandbox here (user namespaces)")
+class BwrapLoginEgressTest(EgressProject, unittest.TestCase):
+    """team bot login in bwrap mode: the person's interactive login, its network the proxy's alone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.p.set("light =\nauth = ALPHA_KEY\n", NET_LOGIN_RUNNER)
+        self.p.set(f"allow = {LISTED}\n", f"allow = allowonly.example\nneeds.fake = {LISTED}\n")
+        (self.env / "worker" / "box" / "fake-login.sh").write_text(NET_LOGIN)
+
+    def login(self) -> tuple[subprocess.CompletedProcess, str]:
+        """team bot login worker on a terminal of its own, as a person runs it; (result, what the terminal showed)."""
+        master, slave = os.openpty()
+        try:
+            done = subprocess.run([sys.executable, str(self.p.root / ".agents" / "bin" / "team"), "bot", "login",
+                                   "worker"], env=self.p.env, cwd=self.p.root, stdin=slave, stdout=slave,
+                                  stderr=subprocess.PIPE, text=True, timeout=300)
+        finally:
+            os.close(slave)
+        shown = b""
+        try:
+            while True:
+                chunk = os.read(master, 4096)
+                if not chunk:
+                    break
+                shown += chunk
+        except OSError:
+            pass
+        os.close(master)
+        return done, shown.decode(errors="replace")
+
+    def net(self) -> dict:
+        text = (self.env / "worker" / "box" / "login-net.txt").read_text()
+        return dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+
+    def test_the_login_reaches_the_runners_hosts_through_the_proxy_and_nothing_else(self) -> None:
+        done, shown = self.login()
+        self.assertEqual(done.returncode, 0, done.stderr + shown)
+        self.assertIn("login done", shown)
+        self.assertIn(f"the login of worker reaches: {LISTED}", done.stderr)
+        net = self.net()
+        self.assertEqual(net.get("listed"), f"200 {BODY}", net)
+        self.assertEqual(net.get("allow-only"), "refused 403", "[egress] allow is the runs' list, not the login's")
+        self.assertEqual(net.get("unlisted"), "refused 403", net)
+        self.assertEqual(net.get("proxy"), "http://127.0.0.1:3128", net)
+        log = (self.env / "worker" / "logs" / "login-egress.log").read_text()
+        self.assertIn(f"host={LISTED} port=80 result=allowed", log)
+        self.assertIn("host=allowonly.example port=80 result=refused reason=not-allowed", log)
+        proxies, boxes = self.recorded()
+        self.assertEqual(len(proxies), 1, proxies)
+        self.assertEqual(len(boxes), 2, "the login and its check")
+        for call in boxes:
+            self.assertNotIn("--share-net", call["argv"], "the box never shares this computer's network")
+        login, check = boxes
+        at = login["argv"].index("/run/wouf")
+        self.assertEqual(login["argv"][at - 2], "--ro-bind", "ctl/ read-only")
+        self.assertNotIn("/run/wouf", check["argv"], "the check has no network")
+        self.sock = Path(login["argv"][at - 1]) / "egress.sock"  # the login's own stage, a temporary folder
+        self.assert_nothing_left()
+        self.assertFalse(self.sock.parent.exists(), "the login's stage is removed")
+
+    def test_a_proxy_named_as_a_link_gives_the_login_no_network(self) -> None:
+        tools = self.p.root / "tools"
+        (tools / "egress_proxy.py").rename(tools / "real_proxy.py")
+        (tools / "egress_proxy.py").symlink_to("real_proxy.py")
+        done, shown = self.login()
+        self.assertEqual(done.returncode, 0, done.stderr + shown)
+        self.assertIn("[egress] proxy tools/egress_proxy.py is not a regular file", done.stderr)
+        self.assertTrue(self.net().get("listed", "").startswith("failed"), self.net())
+        proxies, _ = self.recorded()
+        self.assertEqual(proxies, [], "no proxy started")
+
+    def test_without_the_proxy_the_login_has_no_network_and_says_so(self) -> None:
+        self.p.set("proxy = tools/egress_proxy.py\n", "")
+        done, shown = self.login()
+        self.assertEqual(done.returncode, 0, done.stderr + shown)
+        self.assertIn("no [egress] proxy: the login of worker has no network", done.stderr)
+        net = self.net()
+        self.assertTrue(net.get("listed", "").startswith("failed"), net)
+        self.assertEqual(net.get("proxy"), "none", net)
+        _, boxes = self.recorded()
+        self.assertTrue(all("--share-net" not in call["argv"] for call in boxes))
 
 
 if __name__ == "__main__":

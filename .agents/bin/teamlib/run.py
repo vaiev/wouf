@@ -899,18 +899,29 @@ def collect_lessons(spec: dict, masks=(), skipped=()) -> None:
     """Collect lessons using the run's shared event store and sanitization."""
     engine_collect_lessons(spec, STORE, record, bot_text, masks, skipped)
 
+def import_result(bundle: Path, task: str, branch: str, at) -> tuple:
+    """(branch, None) once the bot's commits are on it, else (None, why not). Never forced: it only moves forward,
+    from the commit the bot started on. Without -q, git's cause is kept; no ancestor of the bundle's head: rewritten."""
+    fetched = git("fetch", "--atomic", "--no-tags", str(bundle), f"task/{task}:refs/heads/{branch}", check=False, at=at)
+    if not fetched.returncode:
+        return branch, None
+    tip = git("bundle", "list-heads", str(bundle), f"refs/heads/task/{task}", check=False, at=at).stdout[:40]
+    cause = " ".join(fetched.stderr.split())[-200:]
+    if tip and git("merge-base", "--is-ancestor", f"refs/heads/{branch}", tip, check=False, at=at).returncode == 1:
+        cause = f"not a fast-forward of {branch} (the bot rewrote or reordered its history)"
+    return None, f"the commits did not reach branch {branch}: {cause}; they are in {bundle}"
+
 def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     """Bring results, logs and commits back, write result.json and the receipt, release the lock. The bot's
     receipts lose any key (the run's own keys and every recognized one) on the way in."""
     stage, member, task, name = Path(spec["stage"]), spec["member"], spec["task"], spec["name"]
-    skipped, binary, fetch_error = [], [], None
+    skipped, binary, fetch_error, logs = [], [], None, Path(spec["log_dir"])
     if spec["mode"] == "container":
         fetched, receipts = fetch_results(spec, stage / "out", binary, skipped)
         egress_end(spec)  # the proxy's log into egress.log, then the proxy and the networks go, before the result
         fetch_error = None if fetched else "the results could not be collected from the container; no partial copy was kept"
         # The bot's own receipts only, added to what came back before (a reset starts a new file in the sandbox).
         if receipts is not None:
-            logs = Path(spec["log_dir"])
             logs.mkdir(parents=True, exist_ok=True)
             merge_text(receipts, logs / f"{member}.jsonl", masks)
         collect_lessons(spec, masks, skipped)
@@ -919,31 +930,21 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
         collect_lessons(spec, masks, skipped)
     else:
         collect_lessons(spec, masks)
-        mask_log(Path(spec["log_dir"]) / f"{member}.jsonl", masks)
+        mask_log(logs / f"{member}.jsonl", masks)
         binary = mask_tree(stage / "out")
-    branch, error = None, fetch_error
-    result_bundle = stage / "out" / "result.bundle"
+    branch, refused, bundle = None, None, stage / "out" / "result.bundle"
     staged = bool(spec.get("staged"))  # staged: nothing comes back into the repository until team apply
-    if spec.get("branch") and result_bundle.is_file() and not staged:
-        # Never forced: the branch only moves forward, from the commit the bot started on.
-        fetched = git("fetch", "-q", str(result_bundle), f"task/{task}:refs/heads/{spec['branch']}", check=False,
-                      at=spec.get("repo_dir"))
-        if fetched.returncode:
-            error = ((error + "; " if error else "") + f"the commits did not reach branch {spec['branch']}: {fetched.stderr.strip()[:200]}; "
-                     f"they are in {result_bundle}")
-        else:
-            branch = spec["branch"]
-    # Never a silent done when the commits are on another branch; a staged run keeps them in other.bundle.
-    others = keep_others({**spec, "branch": None} if staged else spec)
-    error = "; ".join(e for e in (error, others.pop("error")) if e) or None
+    if spec.get("branch") and bundle.is_file() and not staged:
+        branch, refused = import_result(bundle, task, spec["branch"], spec.get("repo_dir"))
+    # Never a silent done when the commits are on another branch; a staged or refused run keeps them in other.bundle.
+    others = keep_others({**spec, "branch": None} if staged or refused else spec)
+    error = "; ".join(e for e in (fetch_error, refused, others.pop("error")) if e) or None
     # The bot's own copy of the index is a cache of its receipts, and the bot may have built it from receipts that
     # held a value before they were masked: it is removed here. The team's index (logs/.index.sqlite) is not: its
     # stamp sees the changed receipts, so it is built again from the masked receipts on the next search.
-    for stale in Path(spec["log_dir"]).glob(".index.sqlite*"):
+    for stale in logs.glob(".index.sqlite*"):
         stale.unlink(missing_ok=True)
-    state = "timeout" if timed_out else ("done" if code == 0 else "failed")
-    if (stage / "stopped").exists():
-        state = "stopped"
+    state = "stopped" if (stage / "stopped").exists() else "timeout" if timed_out else "done" if code == 0 else "failed"
     output = stage / "output.log"
     lines = output.read_text(encoding="utf-8", errors="replace").splitlines() if output.is_file() else []
     tokens, unread, numbers, lines = run_numbers(stage, lines, spec)  # usage.json > the adapter line > unknown
@@ -961,8 +962,7 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     block = lines[start:start + RETURN_LINES] if start is not None else []
     verdict = verdict_of(block[0], name, task) if block else None
     record([run_event(spec, "run.finished", state, branch or spec.get("commit") or None, verdict, tokens)])
-    questions = bot_text(" / ".join(filter(substantive_question, block_items(block, "Questions"))), masks)
-    if questions:
+    if questions := bot_text(" / ".join(filter(substantive_question, block_items(block, "Questions"))), masks):
         ask(member, task, questions)
     result = {**read_json(stage / "result.json"), "state": state, "code": 124 if timed_out else code,
               "ended": now(), "branch": branch, "error": error, "skipped": skipped,

@@ -636,6 +636,15 @@ class RefusalTest(EgressCase):
         done = self.run_worker()
         self.assertIn("network = egress needs the egress proxy", done.stderr)
 
+    def test_a_proxy_named_as_a_link_is_refused_before_anything_starts(self) -> None:
+        tools = self.p.root / "tools"
+        (tools / "egress_proxy.py").rename(tools / "real_proxy.py")
+        (tools / "egress_proxy.py").symlink_to("real_proxy.py")
+        done = self.run_worker()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("[egress] proxy tools/egress_proxy.py is not a regular file", done.stderr)
+        self.assertFalse(any(c[:2] == ["network", "create"] for c in self.calls()))
+
 
 class DockerTest(EgressCase):
     engine = "docker"

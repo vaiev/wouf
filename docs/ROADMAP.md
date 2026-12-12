@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.2 contains, what is being built now, and what may come after. Version 0.2.2 is the latest release, dated 2026-12-10 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.3 contains, what is being built now, and what may come after. Version 0.2.3 is the latest release, dated 2026-12-12 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.2 contains
+## Now: what 0.2.3 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1 and 0.2.2 add ("New in 0.2.0", "New in 0.2.1" and "New in 0.2.2", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2 and 0.2.3 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2" and "New in 0.2.3", below).
 
 ### The team
 
@@ -88,11 +88,23 @@ Not in 0.2.1; `CHANGELOG.md` lists them under "[0.2.2] - 2026-12-10", with every
 - `team demo` verifies the attestation by tree in a copy with fresh history and refuses it there after one changed byte (`teamlib/demo.py::fresh_tree`, `teamlib/demo.py::by_tree`).
 - The README's scope and the site's new text are pinned byte for byte, and each README sentence there is approved wording or names the test that backs it (`tests/test_readme_claims.py::BLOCKS`, `tests/test_site.py::DEMO_FIGURE`).
 
+## New in 0.2.3
+
+Not in 0.2.2; `CHANGELOG.md` lists them under "[0.2.3] - 2026-12-12", with the known limits. There is no upgrade step; an existing team meets three things: an `[egress] proxy` outside the project or reached through a link or `..` is refused, `team bot login` in `bwrap` mode has network only through `[egress] proxy`, and git 2.31 is the minimum (`.agents/upgrade/0.2.3.md`).
+
+- The gate's built-in list of host-executed configuration also names plugin, hook, profile, MCP and rules paths of more agent harnesses, among them OpenCode, Kiro, Qwen Code and GitHub Copilot, and the rule files `AGENT.md` and `AGENTS.local.md` (`teamlib/core.py::CONFIG_ROOTS`, `teamlib/gate_paths.py::under_root`).
+- A worker or bugfixer step whose commits did not reach the flow's branch ends the flow blocked instead of counting as ready on the old head; the import is never forced and names its cause (`teamlib/run.py::import_result`, `teamlib/flow.py::flow_step`).
+- A worker or bugfixer step whose run reports any result error ends the flow blocked with that error (`teamlib/flow.py::flow_step`, `teamlib/run.py::collect`).
+- No import of a bot's bundle takes its tags: the task branch after a run, `team apply` and the bot's other branches (`teamlib/run.py::import_result`, `teamlib/staged.py::apply`, `teamlib/engine.py::keep_others`).
+- Git 2.31 is the minimum: the import of a bot's task branch after a run uses `git fetch --atomic` (`teamlib/run.py::import_result`).
+- `team bot login` in `bwrap` mode can reach the network through the egress proxy, whatever `network` is: the login box has only the proxy's socket, and the proxy is given the runner's own hosts, never `[egress] allow`; the catalog's `egress_proxy.py` lets only those through. If the proxy does not start, the login stops; without `[egress] proxy` it has no network and says so (`teamlib/bwrap.py::login_proxy`, `teamlib/bwrap.py::proxy_argv`, `teamlib/bwrap.py::login`).
+- `[egress] proxy` is read by one rule for a run with `network = egress` and, in `bwrap` mode, the prefix build, a login (whatever `network` is) and `team doctor`, which checks it only with `network = egress`: a regular file in this project, with no `..` and no link at any step below the project's folder (`teamlib/core.py::egress_proxy_file`, `teamlib/flow.py::prepare_egress`, `teamlib/bwrap.py::build_proxy`, `teamlib/status.py::bwrap_doctor`).
+
 ## In progress
 
 - `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps) and 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.2
+## After 0.2.3
 
 Plans, not promises. Nothing here has a date.
 
@@ -102,7 +114,6 @@ Plans, not promises. Nothing here has a date.
 - Connector wiring for Codex CLI (its MCP settings live in its own config file).
 - Moving the remaining useful parts of earlier skills and guardrails projects here, then archiving them.
 - One source for tiers: today a run takes the tier from the command, then the bot's declaration, then `[tiers]` in `config.ini` (`teamlib/run.py::prepare_model`).
-- The plugin and profile folders of the common agent harnesses on the gate's built-in list of host-executed configuration.
 - Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign can check an attestation (a spike first).
 - An attestation body whose `runs[]` holds every finished run of the task, so that `independence` speaks of all of them.
 - Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature.

@@ -51,8 +51,12 @@ HOME_HEAD = (
     '<meta name="twitter:title" content="WOUF: verifiable, contained agent work">\n'
     '<meta name="twitter:description" content="Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.">\n')
 ALT_LINE = HOME_HEAD.splitlines()[13]
-HERO_MARK = ('      <p class="hero-mark"><span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" '
-             'width="40" height="40"></span><span>Verifiable, contained agent work.</span></p>\n')
+# The hero's title, byte for byte: W4 is the h1, the line on what you do with WOUF follows as its subline.
+HERO_COPY = ('      <span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" width="40" height="40"></span>\n'
+             '      <hgroup class="hero-title">\n'
+             '        <h1 class="display-m" id="hero-h">Verifiable, contained agent work.</h1>\n'
+             '        <p class="hero-sub">Say what you need. An AI team does the work and asks when it needs you.</p>\n'
+             '      </hgroup>\n')
 # og-card.html lines 21 and 22, rendered to og.png: W4, then the rest of W1.
 OG_CARD_LINES = ('  <h1 class="display-l">Verifiable, contained <span class="muted">agent work.</span></h1>',
                  '  <p class="og-line">An agent team in a folder, set up with the AI tool you already use.</p>')
@@ -506,7 +510,9 @@ assert.strictEqual(root.dataset.siteState, 'down');
                          [('div', 'hero-copy'), ('figure', 'demo')])
         self.assertEqual([n for n in hero.all() if set((n.attrs.get('class') or '').split()) & {'lead', 'btn', 'status-pill'}], [])
         self.assertIn('Verifiable, contained agent work.', hero.text())
-        self.assertIn(HERO_MARK, (SITE / 'index.html').read_text(encoding='utf-8'))
+        self.assertIn(HERO_COPY, (SITE / 'index.html').read_text(encoding='utf-8'))
+        # the page's one h1 is the claim (CLAIMS.md W4), not the subline
+        self.assertEqual([h.text() for h in root.all('h1')], ['Verifiable, contained agent work.'])
         # final round: no setup link in the hero; a cue leads on to how it works
         self.assertNotIn('own folder', hero.text())
         self.assertEqual([a.attrs.get('href') for a in hero.all('a') if a.attrs.get('href', '').startswith('#')], ['#how'])
@@ -514,8 +520,11 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertIn('data-demo', demo.attrs)
         dialogs = {d.attrs.get('data-scenario'): [next(m.all('p')).text() for m in d.all('li', 'msg')] for d in demo.all('ol', 'demo-dialog')}
         self.assertEqual(dialogs, self.DIALOGS)
-        self.assertEqual([c.attrs.get('data-scenario') for c in demo.all('button', 'chip')], ['project', 'team', 'code'])
-        self.assertEqual([d.attrs.get('data-scenario') for d in demo.all('ol') if 'data-active' in d.attrs], ['project'])
+        # the code example comes first and plays first; chips and dialogs in the same order, so the rotation follows the chips
+        self.assertEqual([c.attrs.get('data-scenario') for c in demo.all('button', 'chip')], ['code', 'project', 'team'])
+        self.assertEqual([d.attrs.get('data-scenario') for d in demo.all('ol', 'demo-dialog')], ['code', 'project', 'team'])
+        self.assertEqual([c.attrs.get('data-scenario') for c in demo.all('button', 'chip') if c.attrs.get('aria-pressed') == 'true'], ['code'])
+        self.assertEqual([d.attrs.get('data-scenario') for d in demo.all('ol') if 'data-active' in d.attrs], ['code'])
         self.assertIn('not a transcript', demo.text())
         setup_nodes = [n for n in root.all() if n.attrs.get('id') == 'setup-line']
         self.assertEqual(len(setup_nodes), 1)

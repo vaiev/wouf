@@ -32,7 +32,12 @@ WHY = "host-executed configuration: "
 ROOTS = (".claude/", ".codex/", ".cursor/", ".gemini/", ".vscode/", ".idea/", ".devcontainer/", ".mcp.json",
          ".agents/", ".github/workflows/", ".github/actions/", ".github/copilot-instructions.md", ".gitlab-ci.yml",
          ".circleci/", ".gitattributes", ".gitmodules", ".githooks/", ".husky/", ".pre-commit-config.yaml",
-         "lefthook.yml", ".envrc", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules")
+         "lefthook.yml", ".envrc", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules",
+         ".opencode/", "opencode.json", "opencode.jsonc", ".windsurf/", ".devin/", ".continue/", ".continuerc.json",
+         ".aider.conf.yml", ".aider.model.settings.yml", ".roo/", ".roomodes", ".roorules", ".cline/", ".clinerules",
+         ".kiro/", ".zed/", ".rules", ".amazonq/", "AmazonQ.md", ".junie/", ".goose/", ".goosehints", ".qwen/",
+         "QWEN.md", ".lsp.json", ".github/hooks/", ".github/copilot/", ".github/agents/", ".github/mcp.json",
+         ".github/skills/", ".github/instructions/", ".github/prompts/", "AGENT.md", "AGENTS.local.md")
 CONFIG_INI = Path(__file__).resolve().parents[1] / ".agents" / "team" / "config.ini"
 BRIEF_SKILL = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "brief.md"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -63,13 +68,25 @@ class RootsTest(unittest.TestCase):
                      "vendor/.gitattributes", ".gitmodules", ".githooks/pre-commit", ".husky/pre-push",
                      ".pre-commit-config.yaml", "lefthook.yml", ".envrc", "CLAUDE.md", "GEMINI.md", ".cursorrules",
                      ".windsurfrules", ".codex/config.toml", ".cursor/rules/a.mdc", ".gemini/settings.json",
-                     ".vscode/tasks.json", ".idea/workspace.xml", ".devcontainer/devcontainer.json"):
+                     ".vscode/tasks.json", ".idea/workspace.xml", ".devcontainer/devcontainer.json",
+                     ".opencode/plugins/x.ts", "opencode.json", "sub/OpenCode.JSONC", ".windsurf/workflows/w.md",
+                     ".devin/hooks.v1.json", ".continue/config.yaml", ".continuerc.json", ".aider.conf.yml",
+                     ".aider.model.settings.yml", ".roo/mcp.json", ".roomodes", ".roorules", ".cline/hooks/h.sh",
+                     ".clinerules", ".clinerules/a.md", ".kiro/hooks/a.json", ".zed/tasks.json", ".rules", "pkg/.Rules",
+                     ".amazonq/mcp.json", "AmazonQ.md", ".junie/mcp/mcp.json", ".goose/recipes/r.yaml", ".goosehints",
+                     ".qwen/settings.json", "QWEN.md", ".lsp.json", ".github/hooks/h.json",
+                     ".github/copilot/settings.json", ".github/agents/a.agent.md", ".github/mcp.json",
+                     ".github/skills/s/SKILL.md", ".github/instructions/a.instructions.md",
+                     ".github/prompts/p.prompt.md", "AGENT.md", "docs/agent.md", "AGENTS.local.md"):
             with self.subTest(path=path):
                 self.assertTrue(leaf.under_root(path, ROOTS), path)
         for path in ("README.md", ".claudex/settings.json", "x.claude/settings.json", "docs/AGENTS.md.txt",
                      "MY-AGENTS.md", "my.mcp.json", ".github/CODEOWNERS", ".github/workflow/ci.yml",
                      "workflows/ci.yml", "github/workflows/ci.yml", "agents/bin/team", "src/envrc", "lefthook.yml.bak",
-                     ".github/dependabot.yml", "actions/x.yml"):
+                     ".github/dependabot.yml", "actions/x.yml", "opencode.json.bak", "my.rules", "rules", ".rules.md",
+                     ".github/hook/x.json", ".github/agent/x.md", ".github/prompt/p.md", "github/prompts/p.md",
+                     ".zedx/settings.json", ".kirox/hooks/a.json", ".rooignore", ".clineignore", "AGENT.mdx",
+                     "MY-AGENT.md", "QWEN.md.bak", "lsp.json"):
             with self.subTest(path=path):
                 self.assertFalse(leaf.under_root(path, ROOTS), path)
 

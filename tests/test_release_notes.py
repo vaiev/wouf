@@ -1,10 +1,10 @@
 """The release notes of 0.2.2 (REL022 T-S, DECISIONS.md 31): the body of the changelog section is pinned byte for byte,
 and so is every other new text of the package, so that no sentence changes without this file changing with it.
 What the text claims is the reviewer's judgement, as for the README (DECISIONS.md 29); what code can check is checked
-here: Unreleased is empty, nothing from 0.2.1 down changed, every package has its entry, the old name stands only
-beside the new one, "two-person" only in the changelog and negated, no long dash, every `file::symbol` of the
-roadmap's new section is defined, and every version line names the release and the date of the changelog heading.
-The heading may say `2026-12-DD` or a real date, so that the date is set without a change to this test."""
+here: Unreleased holds only entries, nothing from 0.2.1 down changed, every package has its entry, the old name stands
+only beside the new one, "two-person" only in the changelog and negated, no long dash, every `file::symbol` of the
+roadmap's new section is defined, and every version line names the release and the date of the changelog heading. The
+heading may say `2026-12-DD` or a real date, so that the date is set without a change to this test."""
 
 from __future__ import annotations
 
@@ -538,18 +538,9 @@ NEW_TEXT = {
          'there is approved wording or names the test that backs it '
          '(`tests/test_readme_claims.py::BLOCKS`, `tests/test_site.py::DEMO_FIGURE`).\n'
          '\n'),
-        ("- The plugin and profile folders of the common agent harnesses on the gate's built-in list of "
-         'host-executed configuration.\n'
-         '- Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign '
-         'can check an attestation (a spike first).\n'
-         '- An attestation body whose `runs[]` holds every finished run of the task, so that '
-         '`independence` speaks of all of them.\n'
-         "- Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature.\n"
-         '- Tool results kept outside the record and bound into the attestation by their digest.\n'),
         '- Change receipts, called landing attestations since 0.2.2 (`docs/RECEIPTS.md`): R1',
         '(`teamlib/demo.py::do_demo`); since 0.2.0 it ends with a landing attestation (below).',
         'and 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), so no upgrade step',
-        '## After 0.2.2\n',
     ),
     'docs/DESIGN.md': (
         ('- **The attestation store** (`team/receipts/<landed>.json`, in git) holds one signed landing '
@@ -595,77 +586,6 @@ NEW_TEXT = {
          'sandbox.\n'
          '\n'),
     ),
-    'SECURITY.md': (
-        ("- The known gaps of landing attestations and of the gate's config-path rule that "
-         '`docs/DESIGN.md` lists under "Known gaps (0.2.2)", and the known limits of 0.2.2 in '
-         '`CHANGELOG.md`.\n'),
-    ),
-    'docs/guide/limits.md': (
-        ('## Version 0.2.2\n'
-         '\n'
-         'Version 0.2.2, dated {date}, is the latest release; 0.2.1, dated 2026-11-15, 0.2.0, dated '
-         '2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the '
-         'changelog says what each contains, and lists every known limit of 0.2.2.\n'
-         '\n'
-         '### Landing attestations\n'
-         '\n'
-         'A landing attestation is the signed record of one landed change. Since 0.2.2 it is an in-toto '
-         "Statement in a DSSE envelope with the team's SSH signature, and files of the 0.2.1 form keep "
-         "their form and keep verifying. It verifies the team's signed record and its binding to a commit "
-         "or a tree, not correctness, honest review, or membership on a repository's main branch. Trust "
-         'the signer and compare its fingerprint with a second copy, for example the release note of the '
-         'tag; there is no witness or transparency log, and attestations can be withheld. Token, gate and '
-         'egress evidence depends on the team and sandbox, and private hosts can relay. Signature time '
-         "uses the signer's clock; CLI vendor is inferred from its name.\n"
-         '\n'
-         'Where the landed commit is not in the clone, as in a public clone whose history was rebuilt, '
-         '`team attest verify` compares trees. It ends `verified-tree`, exit 0, only for a commit named '
-         "by id with `--commit <full id>` and the signer's key pinned with `--key SHA256:...`; without "
-         'either it still compares HEAD and ends `partial`, exit 3, and a named commit with another tree '
-         'is refused (`refused: subject: tree binding`, exit 1). So in the public clone only a landing '
-         'whose tree equals a released tree verifies. A tree match shows equal content, not the history: '
-         'not that this commit landed, is on main or is current. Where the landed commit is in your own '
-         'clone, exit 0 without `--key` means that a key of the signers file verified: compare the '
-         'printed fingerprint, or pass `--key`.\n'),
-    ),
-    'docs/guide/SOURCES.md': (
-        ('### Version 0.2.2\n'
-         '\n'
-         '- Dated {date}, the latest release, guide describes `main`: see Overview, Status; '
-         '`CHANGELOG.md::[0.2.2] - {date}`. Test not found.\n'
-         '- Landing attestations, the DSSE form, files of 0.2.1 kept: `docs/RECEIPTS.md::DSSE form`, '
-         '`.agents/bin/teamlib/intoto.py::read`, `.agents/bin/teamlib/attest.py::store`. Tests: '
-         '`tests/test_receipt_store.py::MakeTest.test_make_stores_file_event_and_note_with_the_same_bytes`, '
-         '`tests/test_receipt_store.py::MakeTest.test_make_over_a_stored_v1_file_changes_nothing_and_never_wraps_it`, '
-         '`tests/test_dsse_sign.py::TeamKeyTest.test_a_v1_file_is_checked_under_the_v1_namespace_alone`. '
-         'The limits of what an attestation shows: `docs/RECEIPTS.md::Offline verification and limits`, '
-         '`docs/DESIGN.md::Known gaps (0.2.2)`. Test not found (limitation).\n'
-         '- Tree binding, `verified-tree` only with `--commit` and `--key`, `partial` without, another '
-         'tree refused, the pin where the landed commit is in the clone: '
-         '`.agents/bin/teamlib/verify.py::tree_binding`, '
-         '`.agents/bin/teamlib/verify.py::requested_commit`. Tests: '
-         '`tests/test_verify_tree.py::CaseB.test_a_named_commit_with_the_signed_tree`, '
-         '`tests/test_verify_tree.py::CaseB.test_head_with_the_signed_tree_is_compared_but_no_commit_was_named`, '
-         '`tests/test_verify_tree.py::CaseB.test_a_named_commit_with_another_tree_is_refused`, '
-         '`tests/test_verify_tree.py::Pin.test_the_key_option_pins`, '
-         '`tests/test_verify_tree.py::Pin.test_the_default_signers_file_does_not_pin`, '
-         '`tests/test_verify_tree.py::Pin.test_the_key_option_is_checked_where_the_landed_commit_is_here_too`. '
-         'A tree match shows equal content, not the history: another commit with the signed tree ends '
-         '`verified-tree` too, '
-         '`tests/test_verify_tree.py::CaseB.test_a_named_commit_with_the_signed_tree`.\n'
-         '\n'),
-    ),
-}
-
-# Where each file says that 0.2.2 is the latest release, with the date of the heading.
-VERSION_LINES = {
-    "SECURITY.md": "Version 0.2.2, dated {date}, is the latest release (`.agents/VERSION`, `CHANGELOG.md`).",
-    "docs/ROADMAP.md": "Version 0.2.2 is the latest release, dated {date} (`.agents/VERSION`, `CHANGELOG.md`); it "
-                       "follows 0.2.1, dated 2026-11-15,",
-    "docs/guide/overview.md": "Version 0.2.2, dated {date}, is the latest release.",
-    "docs/guide/limits.md": "Version 0.2.2, dated {date}, is the latest release; 0.2.1, dated 2026-11-15,",
-    "docs/guide/SOURCES.md": "- Version 0.2.2, dated {date}, is the latest release, guide describes `main`: "
-                             "`CHANGELOG.md::[0.2.2] - {date}`",
 }
 
 
@@ -721,9 +641,6 @@ class ChangelogTest(unittest.TestCase):
     def test_the_section_body_is_pinned_byte_for_byte(self) -> None:
         self.assertEqual(self.body(), "\n".join(BODY).replace("{date}", self.date) + "\n")
 
-    def test_unreleased_is_empty_and_the_section_follows_it(self) -> None:
-        self.assertIn("## [Unreleased]\n\n" + HEADING.search(self.text).group(0), self.text)
-
     def test_nothing_from_0_2_1_down_changed(self) -> None:
         old = self.text[self.text.index(OLD):]
         self.assertEqual(hashlib.sha256(old.encode("utf-8")).hexdigest(), OLD_SHA256)
@@ -754,14 +671,6 @@ class OtherTextTest(unittest.TestCase):
             for piece in pieces:
                 with self.subTest(file=name, start=piece[:40]):
                     self.assertEqual(text.count(piece.replace("{date}", when)), 1)
-
-    def test_every_version_line_names_0_2_2_and_the_date_of_the_heading(self) -> None:
-        when = date()
-        for name, line in VERSION_LINES.items():
-            with self.subTest(file=name):
-                self.assertIn(line.replace("{date}", when), read(name))
-        self.assertIn("## Now: what 0.2.2 contains\n", read("docs/ROADMAP.md"))
-        self.assertIn("\n## Version 0.2.2\n\nVersion 0.2.2, dated %s" % when, read("docs/guide/limits.md"))
 
     def test_the_old_name_stands_only_beside_the_new_one(self) -> None:
         for name in WRITTEN:

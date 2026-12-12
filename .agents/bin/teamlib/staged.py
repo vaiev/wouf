@@ -38,7 +38,8 @@ def staged_commits(spec: dict, bundle: Path) -> tuple[list[str], list[str]] | No
     with tempfile.TemporaryDirectory() as tmp:
         git("init", "-q", "--bare", tmp)
         put(Path(tmp) / "objects" / "info" / "alternates", f"{(common / 'objects').resolve()}\n")
-        if git("fetch", "-q", str(bundle), f"task/{spec['task']}:refs/heads/staged", check=False, at=tmp).returncode:
+        if git("fetch", "-q", "--no-tags", str(bundle), f"task/{spec['task']}:refs/heads/staged", check=False,
+               at=tmp).returncode:
             return None
         start = spec.get("commit") or ""
         subjects = git("log", "--reverse", "--format=%s", f"{start}..staged", at=tmp).stdout.splitlines()
@@ -93,7 +94,7 @@ def apply(member: str, task: str) -> int:
         die(f"branch {branch} exists already; apply never moves a branch: rename or delete it, then apply again")
     check_ref_conflict(branch, at)
     # As collect does for a run that is not staged: never forced, then the commits outside the task branch.
-    fetched = git("fetch", "-q", str(bundle), f"task/{task}:refs/heads/{branch}", check=False, at=at)
+    fetched = git("fetch", "-q", "--no-tags", str(bundle), f"task/{task}:refs/heads/{branch}", check=False, at=at)
     if fetched.returncode:
         die(f"the commits did not reach branch {branch}: {fetched.stderr.strip()[:200]}; they stay in {shown(bundle)}")
     others = keep_others(spec)

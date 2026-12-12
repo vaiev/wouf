@@ -65,10 +65,9 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
     check(network in ("none", "egress"), f"bwrap network: {visible(network)}",
           "set network = none or egress; other networks are refused")
     if network == "egress":
-        proxy = get(ini, "egress", "proxy")
-        source = (PROJECT / proxy).resolve() if proxy else None
-        check(source is not None and source.is_file(), "egress proxy",
-              "copy egress_proxy.py from the egress-proxy tool into this project and set [egress] proxy")
+        check(egress_proxy_file(ini) is not None, "egress proxy",
+              "copy egress_proxy.py from the egress-proxy tool into this project and set [egress] proxy "
+              "(a regular file in it: no link or .. is followed)")
     stamp = read_json(bwrap.prefix_dir() / "stamp.json")
     for line in stamp.get("skipped", []):
         check(False, f"prefix skipped {visible(line)!r}", bwrap.NEEDS_ROOT)

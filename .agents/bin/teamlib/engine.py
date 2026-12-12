@@ -546,7 +546,7 @@ def keep_others(spec: dict) -> dict:
         safe = "detached" if ref == "refs/wouf/detached" else re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:60]
         target = f"{base}--{safe or 'branch'}"
         target += f"-{len(names)}" if target in kept + failed else ""
-        fetched = git("fetch", "-q", str(bundle), f"{ref}:refs/heads/{target}", check=False, at=at)
+        fetched = git("fetch", "-q", "--no-tags", str(bundle), f"{ref}:refs/heads/{target}", check=False, at=at)
         (failed if fetched.returncode else kept).append(target)
         names.append(name)
     error = (f"the commits of {', '.join(names)} did not reach {', '.join(failed)}; they are in {bundle}"
@@ -1078,7 +1078,7 @@ def egress_up(spec: dict) -> None:
     tag = [*spec["run_labels"], "--label", f"wouf.egress={spec['container']}"]
     source = Path(egress["source"])
     if source.is_symlink() or not source.is_file():
-        die(f"the egress proxy {source} is not a regular file; name egress_proxy.py in [egress] proxy")
+        die(f"the egress proxy {visible(str(source))} is not a regular file; name egress_proxy.py in [egress] proxy")
     program = source.read_text(encoding="utf-8")
     sh(at, ["network", "create", "--internal", *tag, egress["in"]])
     sh(at, ["network", "create", *tag, egress["out"]])

@@ -10,8 +10,8 @@ from teamlib.core import *  # noqa: F401,F403
 from teamlib import engine
 from teamlib.engine import TIERS, egress_allows, egress_base, egress_hosts, egress_needs, login_check, mode, uses_login
 from teamlib.gate import GATE_LINES, evidence, flow_gate, gate_stop
-from teamlib.run import (LAUNCH, STAGED, STORE, TEAM, block_items, check_ref_conflict, check_task, commits,
-                         masked_lines, record, return_block, shown, split_repo, stage_of)
+from teamlib.run import (LAUNCH, STAGED, STORE, TEAM, block_items, bot_text, check_ref_conflict, check_task,
+                         commits, masked_lines, record, return_block, shown, split_repo, stage_of)
 
 
 # ---------------------------------------------------------------- briefs, classes, scope, verdicts
@@ -394,11 +394,11 @@ def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     if private:  # every run that uses the exception says so at start
         say(f"team: egress: private host:port of this run ({runner}): {' '.join(private)}; the proxy lets exactly "
             "these through ([egress] private) and refuses every other private address", err=True)
-    proxy = get(ini, "egress", "proxy")
-    source = (PROJECT / proxy).resolve() if proxy else None
-    if source is None or not source.is_file():
-        die("network = egress needs the egress proxy: copy egress_proxy.py of the egress-proxy tool in the catalog "
-            "into this project and name its path in [egress] proxy")
+    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
+    if source is None:
+        said = f" ([egress] proxy {visible(proxy)} is not a regular file in this project)" if proxy else ""
+        die(f"network = egress needs the egress proxy{said}: copy egress_proxy.py of the egress-proxy tool in the "
+            "catalog into this project and name its path in [egress] proxy")
     return {"allow": allow, "private": private, "source": str(source)}
 
 
@@ -909,21 +909,22 @@ def flow_step(ini, flow: dict, act: dict, folder: Path, opts: dict) -> dict:
             "runner": spec.get("runner") or runner, "tier": spec.get("tier") or tier, "until": result.get("until")}
     # What a receipt needs of the run (teamlib.evidence), read now: the next run of this bot and task deletes it.
     step.update(evidence("run_record", ini, stage, spec, result, step["runner"]))
-    for key in ("index", "after", "fallback", "parallel"):
-        if act.get(key):
-            step[key] = act[key]
+    step.update({key: act[key] for key in ("index", "after", "fallback", "parallel") if act.get(key)})
     if result.get("over_budget"):
         step["over_budget"] = result["over_budget"]
     if step["outcome"] == "skipped":
         step["why"] = result.get("error")
     lines = masked_lines(stage / "output.log")
-    if step["outcome"] == "done" and kind in ("worker", "bugfixer"):
+    work_done = step["outcome"] == "done" and kind in ("worker", "bugfixer")
+    if work_done and result.get("error"):
+        # Any result error (run.collect; D-2: fail closed): blocked unread, no gate or review judges the old head.
+        step.update(head_before=head, head=head_of(flow), status="blocked", why=bot_text(result["error"]))
+    elif work_done:
         step.update(head_before=head, head=head_of(flow))
         start = return_block(lines, name, run_task)
         block = lines[start:start + RETURN_LINES] if start is not None else []
-        sign = block[0] if block else ""
         questions = block_field(block, "Questions")
-        blocked = re.search(r"·\s*blocked\b", sign) is not None
+        blocked = re.search(r"·\s*blocked\b", block[0] if block else "") is not None
         step["status"] = ("questions" if blocked and questions and questions.lower() != "none" else
                           "blocked" if blocked else "ready")
         if step["status"] == "questions":

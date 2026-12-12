@@ -8,7 +8,7 @@
 | 0.1.x | No: no fixes; update to 0.2.x with `team update` |
 | Older `main` commits | No |
 
-Version 0.2.2, dated 2026-12-10, is the latest release (`.agents/VERSION`, `CHANGELOG.md`). Only the latest line gets fixes: a fix comes as a new 0.2.x release, which `team update` installs. 0.1.x gets none.
+Version 0.2.3, dated 2026-12-12, is the latest release (`.agents/VERSION`, `CHANGELOG.md`). Only the latest line gets fixes: a fix comes as a new 0.2.x release, which `team update` installs. 0.1.x gets none.
 
 ## Reporting a vulnerability
 
@@ -34,4 +34,4 @@ The limits the project documents in `README.md` under "Limits" (in more detail i
 - What an open network allows: the default `network = bridge` is not filtered, and with `egress` an allowed host can still carry data out.
 - The known gaps of secret masking, and a process running as your own user reading the secret store.
 - `mode = bwrap` being weaker than a container, as `docs/DESIGN.md` §2 describes.
-- The known gaps of landing attestations and of the gate's config-path rule that `docs/DESIGN.md` lists under "Known gaps (0.2.2)", and the known limits of 0.2.2 in `CHANGELOG.md`.
+- The known gaps of landing attestations and of the gate's config-path rule that `docs/DESIGN.md` lists under "Known gaps (0.2.2)", and the known limits of 0.2.3 and of 0.2.2 in `CHANGELOG.md`.
