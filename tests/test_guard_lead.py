@@ -1969,5 +1969,197 @@ class SigningKeyTest(LeadGuardCase):
                     self.assertEqual(self.run_guard("on", "check-command", cmd).returncode, 2)
 
 
+class ReadersAndGuardFilesTest(LeadGuardCase):
+    """Brief T-35 b) and c), in both modes (on, off and a config without the lead keys): a reading tool is refused
+    only on secret material, anywhere; a writing tool keeps its write rules; every .agents/bin/guard* is refused as a
+    write target. a): a dump the base rule does not excuse is refused as one in lead mode too. Checked by exit code
+    and by the refusal text; nothing here runs a command."""
+
+    MODES = ("on", "off", "base")
+
+    def write_config(self, mode: str) -> None:
+        super().write_config(mode)
+        text = (self.team / "config.ini").read_text(encoding="utf-8")
+        vault = self.project / "vault"
+        (self.team / "config.ini").write_text(text.replace(f"secret_dirs = {self.secrets}",
+                                                           f"secret_dirs = {self.secrets} {vault}"), encoding="utf-8")
+
+    def reads(self, path: str) -> list[tuple[str, str]]:
+        return [("Read", self.hook("Read", file_path=path)), ("Grep", self.hook("Grep", pattern="KEY", path=path)),
+                ("Glob", self.hook("Glob", pattern="*", path=path))]
+
+    def test_reading_tools_refuse_secret_material_in_both_modes(self) -> None:
+        (self.project / "docs" / "environ").symlink_to("/proc/self/environ")
+        inside = ["vault/api.key", ".ssh/id_ed25519", "docs/.ssh/config", ".env", "docs/notes/.env.local",
+                  "docs/environ", str(self.project / ".env.production")]
+        outside = [str(self.secrets / "api.key"), str(self.secrets), "~/.ssh/id_ed25519", str(self.home / ".ssh"),
+                   str(self.home / ".env"), str(self.home / "app" / ".env.prod"), "/proc/self/environ"]
+        for path in inside + outside:
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: reads secret material.", result.stderr)
+                        self.assertNotIn("write", result.stderr)
+
+    def test_reading_tools_read_a_plain_file_anywhere_in_both_modes(self) -> None:
+        outside = Path(self.tmp.name) / "outside.txt"
+        outside.write_text("x\n", encoding="utf-8")
+        for path in ("/usr/share/doc/x", str(outside), "../outside.txt", CODE, NOTE, "~/.ssh/id_ed25519.pub",
+                     ".env.example", ".env.sample", "team/config.ini", ".agents/bin/guard", str(GUARD)):
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        self.assert_allowed(self.run_guard(mode, "hook", stdin=stdin))
+
+    def test_writing_tools_outside_the_project_stay_refused_in_both_modes(self) -> None:
+        for path in ("/usr/share/doc/x", str(Path(self.tmp.name) / "outside.txt"), "../outside.txt"):
+            for tool, stdin in (("Write", self.hook("Write", file_path=path, content="x")),
+                                ("Edit", self.hook("Edit", file_path=path, old_string="a", new_string="b"))):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("brief a bot" if mode == "on" else "write outside the project", result.stderr)
+
+    def test_every_guard_file_is_refused_as_a_write_target_in_both_modes(self) -> None:
+        self.lead_write = "team/**, .agents/**"
+        for path in (".agents/bin/guardlib_lead.py", ".agents/bin/guard", ".agents/bin/guard-notes.md",
+                     str(GUARD.parent / "guardlib_lead.py"), str(GUARD)):
+            for kind, args, stdin in (
+                    ("check-path", ("check-path", path), ""),
+                    ("Write", ("hook",), self.hook("Write", file_path=path, content="x")),
+                    ("Edit", ("hook",), self.hook("Edit", file_path=path, old_string="a", new_string="b"))):
+                for mode in self.MODES:
+                    with self.subTest(path=path, kind=kind, mode=mode):
+                        result = self.run_guard(mode, *args, stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("switches the guard" if mode == "on" else "the guard and its rules",
+                                      result.stderr)
+        for mode in ("off", "base"):
+            for path in ("team/config.ini", ".claude/settings.json", ".agents/bin/team"):
+                with self.subTest(path=path, mode=mode):
+                    self.assert_allowed(self.run_guard(mode, "check-path", path))
+
+    def test_an_environment_dump_is_refused_as_one_in_lead_mode(self) -> None:
+        for cmd in ('env; echo "| cut -d= -f1"', "env | cut -d= -f1; env", "env | cut -d= -f1; env | grep KEY",
+                    "env | cut -d= -f1,2", "env | cut -d= -f1-", "env | cut -d= -f1; env > out",
+                    "env | cut -d= -f1 > out --complement"):
+            for args, stdin in ((("check-command", cmd), ""), (("hook",), self.hook("Bash", command=cmd))):
+                with self.subTest(cmd=cmd, args=args):
+                    result = self.run_guard("on", *args, stdin=stdin)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("guard: blocked: environment dump", result.stderr)
+
+    # ------------------------------------------------------------------- the review of T-35
+    def test_a_link_before_dotdot_is_followed_before_the_dotdot_in_both_modes(self) -> None:
+        """link/../config names .ssh/config when link points to .ssh/sub, whatever the text says."""
+        (self.home / ".ssh" / "sub").mkdir(parents=True)
+        (self.project / "docs" / "link").symlink_to(self.home / ".ssh" / "sub")
+        (self.home / "link").symlink_to(self.home / ".ssh" / "sub")
+        for path in ("docs/link/../config", str(self.project / "docs" / "link" / ".." / "config"),
+                     "~/link/../config"):
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: reads secret material.", result.stderr)
+
+    def test_a_thread_environment_is_secret_material_in_both_modes(self) -> None:
+        for path in ("/proc/self/task/1/environ", "/proc/1/task/1/environ"):
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: reads secret material.", result.stderr)
+
+    def test_a_relative_write_is_checked_from_the_hook_cwd_in_both_modes(self) -> None:
+        for cwd in (self.project / ".agents" / "bin", GUARD.parent):
+            for tool, tool_input in (("Write", {"file_path": "guardlib_lead.py", "content": "x"}),
+                                     ("Edit", {"file_path": "guardlib_lead.py", "old_string": "a", "new_string": "b"})):
+                stdin = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)})
+                for mode in self.MODES:
+                    with self.subTest(cwd=str(cwd), tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("switches the guard" if mode == "on" else "the guard and its rules",
+                                      result.stderr)
+
+    def test_a_patch_moving_a_file_onto_the_guard_is_refused_in_both_modes(self) -> None:
+        for target in (".agents/bin/guardlib_lead.py", str(GUARD.parent / "guardlib_lead.py")):
+            patch = (f"*** Begin Patch\n*** Update File: {NOTE}\n*** Move to: {target}\n@@\n-x\n+y\n"
+                     "*** End Patch\n")
+            for key in ("input", "patch"):
+                for mode in self.MODES:
+                    with self.subTest(target=target, key=key, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=self.hook("apply_patch", **{key: patch}))
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("switches the guard" if mode == "on" else "the guard and its rules",
+                                      result.stderr)
+
+    # ------------------------------------------------------------------- round 3 of the review of T-35
+    def test_round_three_dumps_are_refused_in_both_modes(self) -> None:
+        for cmd in ("env --;env | cut -d= -f1", "env | cut -d= -f1\n  env", "env | cut -d= -f12>out",
+                    "env | cut -d= -f1 > names.txt"):
+            for args, stdin in ((("check-command", cmd), ""), (("hook",), self.hook("Bash", command=cmd))):
+                for mode in self.MODES:
+                    with self.subTest(cmd=cmd, args=args, mode=mode):
+                        result = self.run_guard(mode, *args, stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: environment dump", result.stderr)
+
+    def linked_store(self) -> Path:
+        """secret_dirs names home/link-store, a symlink to home/real-store; its sub is a symlink to a folder outside
+        the store, so a path below the store as written resolves elsewhere."""
+        (self.home / "real-store").mkdir()
+        (self.home / "link-store").symlink_to(self.home / "real-store")
+        (self.home / "real-store" / "sub").symlink_to(self.project / "docs" / "notes")
+        return self.home / "link-store"
+
+    def test_a_secret_dir_through_two_links_is_refused_as_written_in_both_modes(self) -> None:
+        store = self.linked_store()
+        self.write_config = lambda mode: (LeadGuardCase.write_config(self, mode), (self.team / "config.ini").write_text(
+            (self.team / "config.ini").read_text(encoding="utf-8").replace(
+                f"secret_dirs = {self.secrets}", f"secret_dirs = ~/{store.name}"), encoding="utf-8"))
+        for path in (str(store / "sub" / "x.md"), f"~/{store.name}/sub/x.md"):
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: reads secret material.", result.stderr)
+            for kind, args, stdin in self.path_forms(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, kind=kind, mode=mode):
+                        result = self.run_guard(mode, *args, stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("secret store", result.stderr)
+
+    def test_an_env_name_with_a_newline_is_secret_material_in_both_modes(self) -> None:
+        for path in (".env.a\nb", str(self.home / ".env.a\nb"), ".env.\n"):
+            for tool, stdin in self.reads(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, tool=tool, mode=mode):
+                        result = self.run_guard(mode, "hook", stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("guard: blocked: reads secret material.", result.stderr)
+
+    def test_a_guard_named_link_to_an_ordinary_file_is_refused_in_both_modes(self) -> None:
+        self.lead_write = "team/**, .agents/**, docs/notes/**"
+        (self.project / ".agents" / "bin" / "guard-extra").symlink_to(self.project / NOTE)
+        for path in (".agents/bin/guard-extra", str(self.project / ".agents" / "bin" / "guard-extra")):
+            for kind, args, stdin in self.path_forms(path):
+                for mode in self.MODES:
+                    with self.subTest(path=path, kind=kind, mode=mode):
+                        result = self.run_guard(mode, *args, stdin=stdin)
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("switches the guard" if mode == "on" else "the guard and its rules",
+                                      result.stderr)
+        self.assert_allowed(self.run_guard("on", "check-path", NOTE))
+
+
 if __name__ == "__main__":
     unittest.main()

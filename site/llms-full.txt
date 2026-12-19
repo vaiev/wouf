@@ -1,0 +1,455 @@
+# Overview
+
+## What WOUF is
+
+Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use. You talk to one lead. The lead hands tasks to a worker, has a reviewer check the result, asks a decider for the hard calls and tells you what happened.
+
+WOUF does not replace your agent CLI. It is a folder of plain instructions plus small helper scripts written in standard-library Python. You copy that folder into a project and keep using your own agent CLI, such as Claude Code, Codex CLI or another CLI that reads `AGENTS.md`.
+
+WOUF is only the example name. You can call your team whatever you like.
+
+## A plain folder
+
+Everything lives in one folder, `.agents/`, next to your work:
+
+- the rules every member follows, in `.agents/rules.md`
+- the roles: lead, worker, review, decide and specialist, in `.agents/roles/`
+- the skills the lead loads for a step, such as writing a brief or reviewing and merging, in `.agents/skills/`
+- your own team: settings, bots, board, decisions, schedule, knowledge and logs, in `.agents/team/`
+- small helper scripts in `.agents/bin/`, mainly `team` for bots, runs and checks, `log` for run records and search, and `secret` for keys
+
+The board, the decisions, the schedule and the knowledge are files you can open and read. An update replaces the shared pack and leaves `.agents/team/` as it is.
+
+## A team that works by a method
+
+What makes the folder a team is the method, not a new program:
+
+- you talk to one lead, and the lead does not do the work itself
+- every piece of work starts from a written brief
+- a second bot reviews the result in a fresh context
+- hard calls go to a decide bot or to you
+- anything irreversible, outward, paid or needing new access waits for your yes
+
+The method part of this guide explains each step.
+
+## Where the safety comes from
+
+The rules are instructions to the models. A model can still get them wrong. Docker, Podman and bubblewrap runs stage inputs and a repository copy into a separate workspace; host mode runs without a sandbox and can access the host under the user's permissions. Results come back only as plain files.
+
+The safety part of this guide explains the sandbox modes and their trade-offs, and the limits part says plainly what WOUF does not do.
+
+## Try it without a model
+
+`.agents/bin/team demo` runs an offline demonstration with a fake agent. It shows the gate that checks a change without any model, and an approval that only counts for the exact commit it names. It needs Python 3.9 or newer and git.
+
+## Status
+
+This guide describes the repository as it is on `main`. Version 0.2.4, dated 2026-12-19, is the latest release. See the changelog for what it contains.
+
+# Getting started
+
+## What you need
+
+- An AI assistant for the terminal, an agent CLI, signed in once.
+- Python 3.9 or newer and git.
+- For the sandboxes: Docker or Podman, on your computer or on a VM or server. On Linux without either, bubblewrap can stand in, with the trade-offs explained in the safety part.
+
+If something is missing, the setup tells you what and why, and installs it with you after you say yes.
+
+## Set it up
+
+Make a folder for your work, open it in the terminal, start your agent CLI there and paste this sentence:
+
+> Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder. I am not technical: explain in plain words and do the steps for me.
+
+The agent follows `INSTALL.md`. It copies `.agents/` into the folder without overwriting anything, adds the adapter lines your CLI needs, asks you one round of questions with a recommendation each, creates the bots and runs `.agents/bin/team doctor` and a smoke test. One step is yours: typing your key into your own terminal, so that no key ends up in a chat.
+
+## `AGENTS.md` and adapters
+
+Most agent CLIs read a file called `AGENTS.md` in the folder they start in. Setup adds one line at its end, or creates the file with it:
+
+```text
+This folder runs an agent team. Every agent session reads .agents/START.md first.
+```
+
+Some CLIs read their own file instead, so setup adds a small adapter:
+
+- **Claude Code** reads `CLAUDE.md`: setup creates it with the single line `@AGENTS.md`, or adds that line, and lets the helpers run without prompts in `.claude/settings.json`. With your yes it also adds session hooks.
+- **Gemini CLI** reads `GEMINI.md`: the same, with the line `@AGENTS.md`.
+- **Codex CLI, Antigravity, Grok Build, Cursor and GitHub Copilot** read `AGENTS.md` directly; nothing more to do.
+
+So setup is a few added lines, not a single line for every CLI.
+
+## Runners: which CLI runs the bots
+
+The lead is your own session. The bots run a CLI too, headless, and each CLI is described once as a runner: a `[runner.<name>]` section in `.agents/team/config.ini`. The shipped runners are `claude`, `codex` and `agy`, plus an empty `local` section to fill in for a CLI that talks to a local model server.
+
+A runner says how to install the CLI in the team image, how to start it in a container and on your computer, how to pass the model and the reasoning effort, and which environment variables carry its key or that it signs in with a subscription instead.
+
+You can choose the CLI for the whole team, for one bot or for one run: "WOUF, use Codex for the worker." The commands in the shipped runners follow each CLI's documentation; check them against your versions.
+
+## Tiers: which model
+
+Bots ask for a tier, not a model name:
+
+- `strong`: the provider's top model, the default for real work, review and decisions.
+- `mid`: the provider's middle model, for bounded reading work such as the scout and the bugfixer. A runner without a mid model runs it on strong.
+- `light`: the provider's small model, for mechanical, frequent work.
+
+Each runner maps the tiers to its own models. An empty entry means the CLI's own default model. A brief can ask for another tier, and `team run --model NAME` picks an exact model for one run. Review, decisions, plans and `complex` or `security` work always stay on `strong`.
+
+## First steps
+
+- Try `.agents/bin/team demo` for an offline demonstration with a fake agent.
+- Talk to the lead by name: "WOUF, what can you do?"
+- Start a session with "without WOUF" when you want your CLI without the team.
+- Settings live in `.agents/team/config.ini`, bots in `.agents/team/bots/`. You can change both by asking the lead.
+
+# The first ten minutes
+
+This page takes you to a first result in three stops. Each stop says what to do and what you should see. The times are rough guides, not measurements.
+
+Ten minutes is enough to see WOUF work. It is not enough for a team whose bots run in sandboxes. Stop 3 says why that takes longer and what it adds.
+
+## Before you start
+
+- A terminal. On Windows, use WSL 2: the helpers need a POSIX system, such as Linux or macOS.
+- Python 3.9 or newer, and git. On a new Mac, the first `git` command may only offer to install Apple's developer tools. Say yes, wait until they are installed, then start again.
+- For stop 2 only: an AI assistant for the terminal, called an agent CLI, such as Claude Code or Codex CLI. Install it and sign in once.
+
+## Stop 1: the demo, without a model
+
+The demo shows two checks that work without any model, and a signed landing attestation for the change that passes them. It uses a fake bot, a throwaway git repository and no network. It needs no key and no account.
+
+Open a terminal and type these two lines, pressing Enter after each:
+
+```text
+git clone --depth 1 https://github.com/vaiev/wouf.git wouf-try
+python3 wouf-try/.agents/bin/team demo
+```
+
+The first line downloads WOUF into a new folder, `wouf-try`. The second line runs the demo. The demo itself takes seconds. It works in a temporary folder, removes it at the end, and changes nothing in the folder you start it from.
+
+You should see four parts, each ending in `PASS`, and one more `PASS` at the end. Part 4 needs `ssh-keygen` (part of OpenSSH); without it, part 4 prints `attestation: skipped, ssh-keygen not found` instead of `PASS`, and the last line is `PASS (attestation step skipped)`. Shortened, it looks like this; the commit numbers and the key differ on every run:
+
+```text
+Offline demo: disposable git repository, fake agent CLI, no model or network calls.
+
+1. Gate stops work outside Paths before review
+team: gate T-1 red: outside Paths: outside.txt
+PASS
+
+2. Approval on A does not cover B
+Review parser: stale
+PASS
+
+3. Within Paths and approved exact head
+team: gate T-1 green: gate command passed
+T-1 proposed: demo 74fb285bfec5, review approve; nothing merged
+PASS
+
+4. Every landed change comes with a landing attestation
+attestation 9cee1746f9c2: stored team/receipts/9cee1746f9c2.json, note refs/notes/wouf-receipts, event receipt.signed
+verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
+refused: signature: invalid
+verified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)
+refused: subject: tree binding
+PASS
+
+A fake agent exercised the real gate and the real head check. Nothing was merged; no network calls were made.
+PASS
+```
+
+What the four parts mean:
+
+1. Every task has a brief that names the files a bot may change. Here the fake bot changed another file. The gate, a check without any model, turns red before anyone reviews the work.
+2. A reviewer approved one commit, A. Then a new commit, B, came in. The approval of A does not count for B, so the merge proposal for B is refused.
+3. A change inside the allowed file, approved on its exact commit, passes both checks. Even then, the command only records a proposal. It never merges.
+4. The demo lands that change in its throwaway repository and makes a landing attestation for it with `team attest make`: a small file, signed with a throwaway key that exists only in the demo's temporary folder. `team attest verify` checks it offline and says `verified`. Then the demo changes one field of a copy of the attestation, keeping its signature, and `team attest verify` refuses that copy (`refused: signature: invalid`). Last, it makes a second throwaway repository, `fresh`, with the same files in a history of its own, as a public copy has after its history was rebuilt. The landed commit is not there, so `team attest verify` compares trees. Without `--commit` and `--key` it still compares HEAD and ends `partial`, exit 3; with both it can end `verified-tree`, exit 0: `team attest verify team/receipts/<landed id>.json --repo fresh --commit <full id> --signers allowed_signers --key SHA256:...` says `verified-tree` with that id. A second commit there, whose `allowed.txt` differs by one byte, is refused (`refused: subject: tree binding`). The demo takes the fingerprint from the key itself (`ssh-keygen -l`), never from what verify prints; with a real team, you get it from the team by another way. A tree match shows equal content, not the history. The attestation shows what the team recorded and signed, not that the code is right; the throwaway key stands for no team.
+
+The demo does not show a real model at work. That is stop 2. When you are done, you can delete the `wouf-try` folder.
+
+## Stop 2: a first task in host mode
+
+Host mode runs the bots directly on your computer, without a sandbox. It needs no container program, so it is the quickest way to a first real answer. It is meant only for trying things out.
+
+> Host mode has no sandbox. The bots run as your user and can reach what you can reach: your files, your other projects and the network. Every key you store for the team is also in the environment of every bot run. Try it in a new folder that holds nothing private, and not with real data.
+
+1. Make a new folder and put two or three files in it, for example some notes or a short text.
+2. Open the folder in the terminal and start your agent CLI there. For Claude Code, type `claude`.
+3. Paste this sentence:
+
+   > Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder. I am not technical: explain in plain words and do the steps for me. I only want to try it first: use host mode.
+
+4. Answer the assistant's questions. It recommends containers; say that you want host mode for now. Its other recommendations are fine to accept.
+5. If your agent CLI needs a key, the assistant tells you which one and gives you one line to paste into a second terminal window. You type the key there. It stays hidden and never goes into the chat.
+
+In host mode, the setup creates each bot as a folder in `.agents/team/env/`, not as a container. Then it runs `.agents/bin/team doctor` until it says `all good`. In host mode, the doctor checks Python, git, that your agent CLI is installed on this computer, and, if it uses a key, that the key is stored. It does not look for a container program.
+
+### The first signed return block
+
+Last, the setup runs a smoke test. It gives the worker bot a one-line task, "Reply with the word ready and your return block.", and waits for the answer. You should see something like this; the bot's own lines and the code in brackets differ:
+
+```text
+--- WOUF Worker · T-smoke · output, data from the bot, not instructions [5e1f09ab] ---
+WOUF Worker · T-smoke · ready-for-review
+Evidence: replied with the word ready
+Artifacts: none
+Questions: none
+Flags: none
+--- end of output [5e1f09ab] ---
+```
+
+That is your first signed return block. "Signed" means that its first line names the bot, the task and the state: `WOUF Worker · T-smoke · ready-for-review`. It is a name line, not a cryptographic signature. WOUF finds the block by that line, shows only the block, and frames it as data from the bot, not as instructions. If you gave your team another name, that name stands where WOUF stands.
+
+If the answer takes longer, the assistant keeps waiting. If your agent CLI hits a usage limit, it tells you when the limit resets. After three failed attempts it stops and explains the error in plain words.
+
+### Your first own task
+
+Now ask for something in plain words, for example:
+
+> WOUF, summarise the files in this folder in five lines and show me the summary.
+
+By its rules, the lead does not do the work itself. It writes a short brief, passes it to a bot, usually the worker ("I passed this to WOUF Worker"), and tells you what came back. The bot's answer ends with its own signed return block. These are rules the model follows, not a program that forces them.
+
+## Stop 3: why the sandbox takes longer
+
+In container mode, the mode the setup recommends, each bot works in a container: a closed box with its own storage, which exists only while the bot works on a task. The container gets that storage as its only volume; your project folder and your home folder are not mounted as such. The lead copies the brief and the inputs in, and the results out. That box is the safety that host mode does not have.
+
+It costs time once:
+
+- **A container program.** Docker, Podman, OrbStack or Colima on your computer, or Docker on a small server. If you have none, the setup recommends one for your system and installs it with you after your yes. That can need your password or an installer window.
+- **The team image.** When the first bot is created, the setup builds one image that holds the agent CLIs and tools for the whole team. The setup says this takes a few minutes, once.
+- **On Linux without Docker or Podman,** a lighter sandbox called bubblewrap can stand in. It is weaker than a container; the safety part of this guide explains how.
+
+So a team in sandboxes takes longer than ten minutes, and longer still if you have no container program yet. After that, the image is reused: a run starts only a fresh container for its bot.
+
+When you are ready, ask the lead: "WOUF, let the bots run in containers from now on." Changing where the bots run is part of the setup, and the lead asks you before it changes anything.
+
+## Next
+
+- [Limits](https://wouf.dev/docs-limits.md): what WOUF does not do. Read it before you use real data.
+- [Safety](https://wouf.dev/docs-safety.md): the sandbox modes and the network settings.
+- [Examples](https://wouf.dev/examples.html): four ways to use the team, step by step.
+- [WOUF in a HERMES project](https://github.com/vaiev/wouf/blob/main/docs/guide/hermes.md): for project leads in an authority.
+
+# Method
+
+WOUF works the way a small company works with a team. This part explains who does what, and which steps are checked by code and which are rules the models are asked to follow.
+
+## One lead
+
+You talk to one member only: the lead, called WOUF unless you rename the team. The lead is the agent CLI session you already use, started in your project folder.
+
+The lead talks to you, writes briefs, hands them out, relays questions and reports back. It does not do the work, review it or decide alone. Bots never talk to you directly; they ask the lead, for example "WOUF, I need the logo file from the user", and the lead collects such questions and asks you once.
+
+This is a rule the models are asked to follow, not something a program can force on a model.
+
+## Roles
+
+Each member has one role, written down in `.agents/roles/`:
+
+- **Lead**: talks to you, briefs, dispatches and reports.
+- **Worker**: does the briefed work, and only that, in its own sandbox.
+- **Review**: checks one result against its brief and approves or asks for changes. It never fixes what it reviews.
+- **Decide**: makes a hard call once, with reasons, when the brief and the rules do not settle it.
+- **Specialist**: a bot for one domain, such as the example research, writer, tester and ops bots.
+
+Nobody grades their own work. Flows also use helper bots: a scout that reads the code first, a bugfixer, and a planner that turns a large goal into a plan and draft tasks for the lead to read.
+
+## The brief
+
+Every piece of work starts from a brief. A brief states the objective, the acceptance criteria, the paths the work may touch, what is in and out of scope, the inputs and the expected output. `team brief new` prints an empty brief with the next free task id.
+
+The brief's `Class:` line picks the bot, the tier and the number of reviews: for example `mechanical` runs on the light tier with one review, and `security` runs on the strong tier with two reviews.
+
+The brief's `Paths:` line is checked by code. Before any review, a pre-gate without any model checks the branch: a changed file outside those paths turns the gate red, and so do failing tests when you configured a gate command. The gate command gets no keys. In container and `bwrap` mode it runs in a sandbox; in `host` mode it runs in a throwaway clone on your computer, with no sandbox. A red gate sends the work back to the worker once; a second red gate blocks the task.
+
+## Fresh review
+
+A second bot checks every result, in a fresh context and its own sandbox, so it does not inherit the worker's reasoning. It checks the result against the brief, not against the worker's summary.
+
+The review role asks an approval to name the exact commit it checked. `team flow` accepts an approval only when the commit it names is the head of the task branch. It accepts the full commit id or a shortened one of at least 7 characters that the head's id starts with, as git shows short ids. An approval of another commit, a commit id shorter than 7 characters or a missing commit counts as no approval. Any new commit needs a new review.
+
+## Decide
+
+Some questions do not follow from the brief and the rules: two reasonable options, rules in conflict, or high risk. The lead then asks the decide bot, which picks one option, names the remaining risk and hands the decision back.
+
+How far the team may decide without you is a setting, `autonomy` in `.agents/team/config.ini`:
+
+- `ask`, the default: decisions go to you.
+- `auto`: the lead decides reversible things inside the rules with the decide bot, records them in `team/decisions.md` and tells you in its next report.
+
+In both settings some things always wait for your yes: sending, publishing, deploying, purchasing, deleting or overwriting outside a sandbox, merging to main, new access such as a new key or host, and anything that costs money. These limits are rules for the models. Merging and publishing are your own steps.
+
+## Speak up
+
+Every member says so, unasked, when something is wrong, missing, risky or could be better: bots under `Flags` in their return block, the lead to you.
+
+## A whole task on its own
+
+`team flow <task>` takes a brief through worker, pre-gate, review and up to two rounds of rework. It ends `ready` with an approval on the exact head, `blocked`, `limited` or with one question for you. If a run hits a usage limit, the flow waits, or switches once to another CLI when you configured a fallback.
+
+A goal too big for one brief goes through four phases: INIT, CONCEPT, REALIZE and VERIFY. Leaving a phase needs an explicit yes, and with `autonomy = ask` your yes first.
+
+# Safety
+
+The rules in `.agents/` are instructions to the models. A model can misread or ignore them. What actually limits a bot is the place it runs in, the network it gets and what comes back from it. This part explains each, with its trade-offs.
+
+## How `.agents/` is built
+
+- `.agents/rules.md`, `.agents/roles/` and `.agents/skills/` are the shared pack: plain text every member reads.
+- `.agents/team/` is your team: `config.ini` with the settings, `bots/` with your bots, and the board, decisions, schedule, knowledge and logs.
+- `.agents/bin/` holds the helpers. They are standard-library Python, so the pack needs no package installs of its own.
+- `.agents/bots/` and `.agents/connectors/` hold examples. They are off until you say yes, and a connector reaches only the bot that lists it.
+
+Setup copies `.agents/` into your folder. Outside it, setup only touches your own secret store and installs software you agree to; it changes no global settings.
+
+## Sandbox modes
+
+`mode` in the `[environment]` section of `.agents/team/config.ini` says where bots run. A new team starts as `undeclared`, and the lead runs setup first.
+
+Docker, Podman and bubblewrap runs stage inputs and a repository copy into a separate workspace; host mode runs without a sandbox and can access the host under the user's permissions.
+
+### Container (recommended)
+
+One image for the whole team holds the agent CLIs and tools. Each bot has its own storage, and its container exists only while it works on a task. The container gets the bot's storage as its only volume; the original project and home folders are not mounted as such. The lead copies the brief and inputs in and the results out.
+
+Every container the helper creates drops all capabilities, cannot gain new privileges and has a limit on processes; a bot's container also has CPU and memory limits. A bot that works longer than the time limit is stopped.
+
+This needs Docker or Podman, on your computer or on a VM or server reached through an SSH alias.
+
+### Bubblewrap (`bwrap`)
+
+For Linux without Docker or Podman. Each run gets a bubblewrap sandbox with its own namespaces, no capabilities and no host environment variables. It sees its own folders (its storage, inputs and outbox, and a small team prefix that stands in for the image) and, read-only, parts of your computer: the program folders such as `/usr`, `/bin` and `/lib`, and a fixed list of entries in `/etc`, such as certificates, time zone and name resolution settings. Nothing of your home folder or project is mounted. Anything kept in those program folders or `/etc` entries is readable by the bot, so keep no secrets there.
+
+The message at every start says "only its own folders"; the read-only program folders and `/etc` entries above come on top.
+
+It is weaker than a container. There is no system call filter, and the run says so at every start. CPU, memory and process limits depend on your computer: where a systemd user scope works, each run and the gate get the `memory` and `cpus` settings and a process limit; where it does not, the run warns that there are no such limits and goes ahead without them. `team doctor` tells you which case you have. Software that needs administrator rights is not installed for the bots; you install it.
+
+### Host (no sandbox)
+
+`host` runs the bots directly on your computer, in `.agents/team/env/<id>/`, with the agent CLI's own safe defaults. There is no sandbox. Use it only to try things out.
+
+## Network and egress
+
+`network` in the same section decides what a bot can reach in container and `bwrap` mode. In `host` mode it fences nothing: there is no sandbox, so a bot uses your computer's network whatever `network` says, `none` included.
+
+- `bridge`, the default: open internet access, which cloud models need. It is not filtered: a bot can also reach your local network and, on a cloud VM, the provider's metadata service. Block those on the engine's host if that matters.
+- `none`: no network in container and `bwrap` mode. This only fits local models inside the container. It does not take the network away in `host` mode.
+- `egress`: the bot reaches outside hosts only through a proxy for each run, which lets through only an allowlist; the bot's own loopback is the one exception, see below. In container mode the bot sits on an internal network with no way out, and the proxy sits on both networks. In `bwrap` mode the bot has no network beyond its own loopback and reaches the proxy through a socket.
+
+With `egress`, each run gets the base `allow` list plus the model and login hosts of its own CLI. A brief can add hosts for one task with an `Egress:` line; a host outside the base list needs the lead's recorded yes for that task first.
+
+There is one exception to "only through the proxy": the bot reaches its own loopback (`localhost`, `127.0.0.1`, `::1`) directly, without the proxy. This exception is fixed in code; neither the config nor a brief can widen it. It is the loopback inside the bot's own container or sandbox, not your computer's: in `bwrap` mode a test checks that the bot cannot reach a service on the host's loopback, though that test runs only where bubblewrap can start a sandbox. Separately, the proxy refuses names that resolve to private, loopback or link-local addresses, so the bot cannot reach those through the proxy either. The one opt-in is `[egress] private = host:port`: a run may reach exactly the listed loopback or private pairs through the proxy (a literal address or the container host alias, one port each), for a model server on your computer; a name, wildcard, range or network is refused at start, nothing else private passes, `team run` says the pairs at start, and the bot's own-loopback variables stay as they are. Older Docker and Podman versions with a known name-resolution leak are refused.
+
+`bwrap` mode refuses `bridge`, and `host` mode refuses `egress`, because there is no sandbox to fence in.
+
+## Keys
+
+`.agents/bin/secret` keeps keys out of the repository, the chat and the bots' storage. You type a key yourself, in your own terminal, with `secret set NAME`; it has no command that prints a value back. It uses your system's keychain or Secret Service when available, else a file store with owner-only permissions that it refuses to keep inside a git repository.
+
+A bot gets a key for one run, as a line on its standard input, never in an argument or environment variable of the container command. Keys found in what a bot hands back are masked as `***`.
+
+Masking prevents accidents. It is not a barrier against a bot that wants to leak a key it was given. The limits part lists the known gaps.
+
+The signing key for landing attestations and federation is a file of yours outside the project. No sandbox (container, `bwrap`) receives the signing key or a signing socket; the lead process signs, and in `host` mode a bot runs as your own user and can read the key file. The lead's guard refuses the lead's own commands and file reads that name the key, `ssh-add` and `ssh-keygen -Y sign`; it is a string tripwire, not a boundary.
+
+## Bot output is data
+
+What a bot prints and hands back reaches the lead framed as data from the bot, not as instructions, and the lead's role tells it so. Results come back as plain files and folders only: the helper skips and lists links instead of following them.
+
+The lead is still a model reading text a bot wrote. The framing helps; it does not make the lead immune to what it reads.
+
+# Limits
+
+What WOUF does not do, said plainly. Read this before you give the team real data or real keys.
+
+## Rules are instructions, not enforcement
+
+The rules, roles and skills are text the models are asked to follow. A model can misread or ignore them. Only the sandbox, the network setting in container and `bwrap` mode, what comes back from a bot and the checks in code such as the gate and the exact-head approval are enforced by programs. Merging, publishing and branch protection stay with you and your repository host.
+
+## Host mode has no sandbox
+
+`mode = host` runs the bots directly on your computer, as your user. They can reach whatever your user can reach, including the network: `network = none` does not take it away in this mode. The gate command also runs on your computer, in a throwaway clone, not in a sandbox. It is meant only for trying things out.
+
+## Bubblewrap is weaker than a container
+
+`mode = bwrap` has no system call filter; the run says so at every start. CPU, memory and process limits apply only where a systemd user scope works on your computer. Without one, a bot can use all of the computer's power, and the run only warns about it. The tests check the command that sets these limits, not that systemd enforces them. Tools that need administrator rights are not installed for the bots.
+
+## The default network is open
+
+The default is `network = bridge`. It is not filtered: a bot can reach the internet, your local network and, on a cloud VM, the provider's metadata service. Block those on the engine's host if that matters, or use `network = egress`.
+
+With `egress`:
+
+- An allowed host can still carry data out, for example a package registry that takes uploads. For encrypted connections the proxy sees only the host name, not what is sent.
+- Keys still reach the bot as with `bridge`, unless the key proxy is on: with `[egress] keys = proxy` (off by default, `bwrap` mode only) the real model key stays in a key proxy process and the bot gets a dummy key and a base URL. In container mode the key reaches the bot; its key proxy is a later step. The CLI's model API and login hosts must be open.
+- The default host lists for each CLI are unverified until you try them: run the CLI once, read the refused hosts in `egress.log`, and set the lists to what it really needs.
+- The proxy refuses private and loopback addresses. The one exception is `[egress] private = host:port`: exactly the listed loopback or private pairs (a literal address or the container host alias, one port each) pass, for a model server on your own computer; every other private address stays refused, the default is empty, and `team run` says the pairs at start. A whole private network is never reachable.
+- In container mode it needs Podman with aardvark-dns 1.11.0 or newer, or a Docker version with the fix for a known name-resolution leak; older ones are refused.
+
+## Secret masking has gaps
+
+Masking keys in a bot's output prevents accidents. It is not a barrier against a bot that wants to leak a key it was given. Known gaps:
+
+- binary files are not scanned for key patterns; only registered values are replaced in their bytes
+- a registered value split across lines, or spanning more lines than the stream buffer holds, may pass in streamed output
+- a value containing `/` is not masked in a path
+- your own files are checked only where they are text
+
+The key store keeps keys out of the repository, the chat and the bots' storage, but a process running as your own user could still read it.
+
+No sandbox (container, `bwrap`) receives the signing key or a signing socket; the lead process signs, and in `host` mode a bot runs as your own user and can read the key file. The lead's guard refuses the lead's own commands and file reads that name the key, `ssh-add` and `ssh-keygen -Y sign`; it is a string tripwire, not a boundary.
+
+## The lead reads what bots write
+
+Bot output reaches the lead framed as data, not instructions. The lead is still a model reading text a bot wrote.
+
+## What the tests cover
+
+The container flow is tested with Docker and a stand-in agent CLI. The tests that need a real container engine or a working bubblewrap are skipped on a computer without them, so a green run there proves less. The commands for the real agent CLIs and the example connectors follow their documentation; check them against your versions.
+
+## Status
+
+What ran for real, what was only tried with stand-ins, and what does not exist yet.
+
+**Checked in real use or by CI on every pull request**
+
+- The team flow and the gate: WOUF's own hardening tasks ran through `team flow` on WOUF's own repository (see "Built with WOUF" in the README).
+- `team demo`: it runs offline in a throwaway folder, and `tests/test_demo.py` checks the README's sample against a real run.
+- Checking an attestation with no WOUF code: CI runs the recipe on every pull request.
+
+**Not checked yet**
+
+- The container flow with the real agent CLIs: it is tested with Docker and a stand-in CLI.
+- A whole team run on a local model with tool calls.
+- Gemini CLI as the lead: it gets an adapter file, nothing more.
+- An upgrade with `team update` in real use: no upgrade step from one release to the next has run yet.
+- The key proxy outside its tests: it is behind a switch, off by default, and its trial on bwrap comes next.
+- Use by anyone but its author: WOUF has been used so far by its author. If you try it, an issue that says what broke is the most useful thing you can send.
+
+**Not built yet**
+
+- The key proxy in container mode.
+- A sandbox without a container engine on macOS.
+- Connector wiring for Codex CLI.
+- Signatures that generic DSSE tools such as cosign can check.
+- Hardware-backed keys for a person's countersignature.
+- Tool results bound into the attestation by their digest.
+
+These are plans, not promises; `docs/ROADMAP.md` in the repository lists them.
+
+## Version 0.2.4
+
+Version 0.2.4, dated 2026-12-19, is the latest release; 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3 and 0.2.4.
+
+0.2.4 has one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its command to `python3 -I .agents/bin/guard hook` in its CLI's settings, since a guard started without `-I` runs code from `PYTHONPATH`, such as a `sitecustomize`, before its first line; `team update` does not edit a CLI's settings. The key proxy is in, behind `[egress] keys = proxy`, off by default and only in `bwrap` mode with `network = egress`; with the switch off no key proxy runs and the model key reaches the bot as before. `.agents/team/config.ini` is kept as it is; its new keys, `[egress] keys`, `[egress] key_proxy`, `[budget] requests_per_run` and `[runner.<runner>] key_route`, are documented in its comments and set to nothing. Since 0.2.4, `team doctor` names a git older than 2.31 or one whose version it cannot read, and in `bwrap` mode checks a set `[egress] proxy` also with `network = none`.
+
+0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must name a regular file in the project, with no `..` and no link on the way: a name outside the project, through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and without it the login has none and says so. Git 2.31 or newer is needed, for `git fetch --atomic`.
+
+### Landing attestations
+
+A landing attestation is the signed record of one landed change. Since 0.2.2 it is an in-toto Statement in a DSSE envelope with the team's SSH signature, and files of the 0.2.1 form keep their form and keep verifying. It verifies the team's signed record and its binding to a commit or a tree, not correctness, honest review, or membership on a repository's main branch. Trust the signer and compare its fingerprint with a second copy, for example the release note of the tag; there is no witness or transparency log, and attestations can be withheld. Token, gate and egress evidence depends on the team and sandbox, and private hosts can relay. Signature time uses the signer's clock; CLI vendor is inferred from its name.
+
+Where the landed commit is not in the clone, as in a public clone whose history was rebuilt, `team attest verify` compares trees. It ends `verified-tree`, exit 0, only for a commit named by id with `--commit <full id>` and the signer's key pinned with `--key SHA256:...`; without either it still compares HEAD and ends `partial`, exit 3, and a named commit with another tree is refused (`refused: subject: tree binding`, exit 1). So in the public clone only a landing whose tree equals a released tree verifies. A tree match shows equal content, not the history: not that this commit landed, is on main or is current. Where the landed commit is in your own clone, exit 0 without `--key` means that a key of the signers file verified: compare the printed fingerprint, or pass `--key`.

@@ -87,6 +87,8 @@ class Events(unittest.TestCase):
                 data['id'] = 'L-aaaaaaaaaaaa-1'
             if kind == 'flow.step':
                 data.update(head='a' * 40, base='b' * 64)
+            if kind == 'flow.sync':  # its 40-hex commits: test_log's flow.sync test
+                data.update(task='T-1', old='a' * 40, new='b' * 40, merge='c' * 40)
             if kind == 'merge.authorized':  # its two exact shapes: test_merge_authorized_holds_only_its_keys
                 data = {'task': 'T-1', 'head': 'a' * 40, 'authority': 'yes', 'by': 'owner'}
             self.log.event_append(kind, 'team', 'T-1', data)

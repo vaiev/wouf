@@ -34,6 +34,7 @@ from teamlib import run
 USAGE = """
   team task new TITLE --class C [--owner ID] [--id T]    a task with the next free id (T-<n>, preserving existing zero padding), status todo
   team task class T CLASS                       gives a task with no class its class, once; never fewer reviews than standard
+  team task title T TITLE                       gives a task a new title (task.created with only the title)
   team task start|working|block|review|done|todo T [--reason TEXT] [--gate TEXT] [--artifacts A...]
                                                 its status (start or working: working, block: blocked, review,
                                                 done, todo); --reason on every status change, in the board's reason
@@ -615,6 +616,8 @@ def do_task(rest: list[str]) -> int:
         return transact(prepare)
     if action == "class":
         return importlib.import_module("teamlib.taskclass").do_class(args, usage)
+    if action == "title":
+        return importlib.import_module("teamlib.taskclass").do_title(args, usage)
     if action not in STATES:
         die(usage)
     positional, opts = parse(args, usage, single=("--reason", "--gate"), many=("--artifacts",))

@@ -2,12 +2,16 @@
 
 A small forward proxy for bot containers: a bot reaches only the host names on an allowlist, and only at public
 addresses. It is stage 1 of the egress design (`docs/specs/EGRESS-AND-KEY-PROXY.md`): the allowlist on `:3128`.
-The key proxy (`:8080`) is not part of it, because the bots run on subscription logins (see the last section).
+The key proxy (`:8080`) is not part of it: it is a separate file, `key_proxy.py`, and `team` runs it in `bwrap` mode
+when a team sets `[egress] keys = proxy`, which is off by default (see "Key proxy").
 
 One narrow exception, `--private HOST:PORT`, lets a bot reach a model server on the host: exactly that address and
 port, nothing else private (see "Private pairs").
 
-One file, `egress_proxy.py`, standard library only, Python 3.9+. It opens no TLS: the bot's TLS goes end to end.
+Two files, each standard library only, Python 3.9+: `egress_proxy.py`, the allowlist proxy, which opens no TLS (the
+bot's TLS goes end to end), and `key_proxy.py`, the key proxy. The setup copies `egress_proxy.py` into the project
+and names it in `[egress] proxy`; with `[egress] keys = proxy` it copies `key_proxy.py` too and names it in
+`[egress] key_proxy`. Both copies are read by one rule: a regular file in the project, no link and no `..`.
 
 ## Run
 
@@ -142,6 +146,121 @@ while the test records which checked address it was asked for.
 - Over `CONNECT` it sees only the host and port, not the method or path; there is no TLS inspection.
 - It does not make the networks or the container (`team run`), and it holds no keys.
 
+## Key proxy
+
+`key_proxy.py` is step 1 of `docs/plans/KEY-PROXY.md`: a bot holds only a dummy key, its model calls go to this
+proxy, and the proxy forwards each one over TLS with the real key in place of the dummy. It is a file of its own,
+self-contained (it imports nothing of `egress_proxy.py` and carries its own copy of the address checks, run with
+`python3 -I -c` from its text), standard library only, Python 3.9+. `team` uses it in `bwrap` mode with
+`[egress] keys = proxy` (off by default): the copy named in `[egress] key_proxy` runs in a sandbox of its own with the
+run's routed real key on its standard input, and the bot gets a dummy key and a base URL (`docs/DESIGN.md`, sections
+2 and 6). Container mode is a later step of the plan.
+
+```sh
+printf 'ANTHROPIC_API_KEY=%s\n\n' "$KEY" | python3 key_proxy.py --key-port 8080 \
+  --route /anthropic=api.anthropic.com,x-api-key,ANTHROPIC_API_KEY,/v1/messages --max-requests 500
+```
+
+The bot then gets a base URL such as `http://127.0.0.1:8080/anthropic` and a dummy key. In this example the end of
+`printf` closes standard input at once and so ends the proxy; a supervisor keeps the pipe open.
+
+| Option | What it does |
+| --- | --- |
+| `--key-port N`, `--bind ADDR` | listen on TCP port `N` at `ADDR` (default `127.0.0.1`) |
+| `--key-unix PATH` | listen on a new Unix socket at `PATH` instead, mode `0600`; an existing path stops the start |
+| `--route PREFIX=HOST,HEADER,KEYNAME[,PATH]...` | one route, may repeat; see below |
+| `--max-requests N` | after `N` routed requests every further one gets `429` |
+| `--private HOST:PORT` | test seam only: a private address and port a route may name, as `egress_proxy.py --private` |
+| `--ca-file PATH` | test seam only: one more CA (the file holds exactly one certificate) beside the system's |
+
+**Keys come on standard input only**, as `NAME=value` lines up to an empty line, never from the command line or the
+environment. A route whose `KEYNAME` has no line, a line that is not `NAME=value` (printable ASCII, no space) or an
+input that ends before the empty line stops the start with exit code 2; the message names the line number or the key
+name, never a value. Standard input stays open after the keys: its end stops the proxy (exit code 0), as the
+lifeline does for the egress proxy. Before it reads a key the proxy sets `RLIMIT_CORE` to 0 and, on Linux, clears
+its dumpable flag (`prctl`), since a `core_pattern` pipe ignores the limit; so no core dump holds a key, and other
+processes of the same user cannot read its memory or environment. On start it prints
+`key-proxy: listening on <bind>:<port>, <n> routes` (or `unix:<path>`) to standard error, with the request cap, the
+private pairs and an added CA named when they are set.
+
+A route: `PREFIX` is a path such as `/anthropic`; `HOST` a host name with an optional `:port` (443 by default);
+`HEADER` the header the key goes in (`x-api-key` as it is, `authorization` as `Authorization: Bearer <key>`);
+`KEYNAME` the key's name on standard input; each `PATH` after it an allowed path prefix once `PREFIX` is cut (for
+example `/v1/messages` allows `/v1/messages` and `/v1/messages/count_tokens`, not `/v1/messagesx`). A route without
+`PATH` allows every path under its prefix.
+
+A request is forwarded only when every check holds:
+
+| Request | Refused when | Status, log reason |
+| --- | --- | --- |
+| any | the method is not `GET` or `POST` (`PUT`, `DELETE`, `CONNECT`, ...) | `405 method` |
+| | not a plain path: an absolute URL, `*`, a fragment, `.` or `..`, `%`, `\` or `//` | `400 bad-target`, `bad-path` |
+| | no route's prefix matches exactly (`/anthropicx` does not match `/anthropic`) | `404 no-route` |
+| | the rest of the path is under none of the route's allowed paths | `403 path` |
+| | a malformed request or header, a chunked body, a bad `Content-Length` | `400`, `411`, `413`, `414`, `431`, `505` |
+| | the request cap is reached | `429 cap` |
+| | the route's host is an address (not a `--private` pair), or its port is not 443 | `403 ip-literal`, `403 port` |
+| | any address the name resolves to is not public, as on `:3128` | `403 address-...` |
+| | no answer for the name, no address connects, or the certificate check fails | `502 resolve`, `upstream`, `tls` |
+| answer | the upstream answers a redirect (`3xx`) | `502 redirect` |
+| | the upstream answers with a `Content-Encoding` (the key mask could not read it) | `502 encoding` |
+| | a `Transfer-Encoding` other than `chunked` alone | `502 transfer-coding` |
+| | `101 Switching Protocols` (no `Upgrade` here; a WebSocket client falls back to HTTPS) | `502 upgrade` |
+
+The proxy resolves the name once, checks every answer and connects to exactly the checked address, with TLS,
+certificate checks and SNI; the TLS context never writes a key log, even with `SSLKEYLOGFILE` set. Upstream it sends
+one request with `Connection: close`: the client's headers without hop-by-hop and `Proxy-*` headers, its `Host`, its
+`Authorization` and its `x-api-key`, then the route's host and the real key, and `Accept-Encoding: identity`. Only
+`Content-Length` bytes of body go on, so a second request on the same connection never does. `100` and `103` heads
+are read and dropped; the checks above run on the final head. Its status line gets the standard phrase, not the
+upstream's, and it goes on with `Connection: close`.
+
+**Trust boundary.** The upstream is the route's public API host, reached over TLS with a verified certificate, and it
+already holds the key: it is trusted for its own answers. The key mask below is defence in depth against an upstream
+that echoes the key back (in an error, a header or a stream), not a guard against a hostile upstream. An encoding of
+the key that only a misbehaving upstream would produce (base64, a key cut across two JSON strings, a key spread over
+a non-JSON body in `\u` escapes) is a documented limit, not a hole the proxy must close.
+
+The mask turns any key, as it is, percent-encoded or with JSON's escaped `/`, into as many `*`, in the head and the
+body, so lengths stay right:
+
+- **A `2xx` answer streams** as it comes, not buffered, so a streamed answer reaches the bot event by event. It has
+  no `Content-Length` or `Transfer-Encoding` and ends when the proxy closes the connection: a chunked body is decoded
+  in the proxy (extensions and trailers dropped), a `Content-Length` body is cut at its length, and a bad chunk line
+  ends the body there, logged `bad-chunked`. After each read the proxy holds back a fixed tail, exactly the longest
+  form of a key less one byte, whatever those bytes are, and releases it at the end; so a key cut across chunks or
+  reads is still masked, and when bytes reach the bot says nothing about what they hold. The cost is that the last
+  bytes of each read (about one key's length) wait for the next read or the end. A tail that is only the beginning
+  of a key is released as it is.
+- **Any other answer (`4xx`, `5xx`) is buffered whole**, up to 64 KiB of decoded body (a chunked body is decoded
+  first). A body that parses as JSON (strict UTF-8) is decoded, the key is masked in every string, member names
+  included, and it is written again, compact and ASCII-only; so every JSON escape of a key (`\"`, `\\`, `\/`,
+  `\uXXXX`) is caught, and the vendor's error (rate limit, overload, context length) reaches the bot unchanged in
+  meaning, since the CLIs act on it. A body that is not JSON is masked as raw bytes. A body over 64 KiB, a body that
+  does not decode (bad framing, cut, timed out, or JSON by its type or first byte with bad UTF-8 or bad syntax) is
+  replaced by the proxy's own JSON, `{"type":"error","error":{"type":"upstream_error","status":<status>,...}}`, with
+  the upstream's status and of its head only `retry-after` and `x-should-retry`; logged `error-replaced`. Either way
+  the answer has a `Content-Length` for the body as sent, and `Connection: close`.
+
+Other encodings of a key (base64, hex) are not caught; an encoded body (`gzip` and the like) is refused, as above.
+An error reply of the proxy itself is a status with no body, and an internal error is answered `502 internal` without
+a traceback. Every answer the proxy makes itself carries `x-should-retry: false`, so a client such as Claude Code
+stops instead of retrying and the cap holds; `502` and `503` do not.
+
+One log line per request, on standard error:
+
+```text
+2026-12-14T10:15:04Z route=/anthropic path=/v1/messages method=POST status=200 reason=ok bytes_out=22 bytes_in=812 ms=51
+```
+
+`path` is the allowed path prefix that matched, `bytes_out` the body sent, `bytes_in` what the bot got (head and body,
+the tail released at the end included). No query, header, body or key is logged. When the cap is first reached it
+logs `key-proxy: request cap N reached` once.
+
+`--private` and `--ca-file` exist for the tests (a local TLS upstream with a CA made in the test); `team` never
+passes them, since a local model server takes no real key. The tests are `test_key_proxy.py`, run with the
+command under "Tests"; without the `openssl` command the TLS tests are skipped with that reason.
+
 ## What a subscription-login CLI still needs
 
 A CLI logged in with a subscription keeps its token in the bot's home, so the token stays in the container; the
@@ -154,5 +273,7 @@ proxy limits where it can go, not who holds it. For such a CLI to work behind th
   list and read the refused host names in the log, then add only what a run needs.
 - **Refused extras:** update checks, telemetry and error reporting hosts may be refused; the CLI should run without
   them, which is the same trial.
-- **Keys:** the token is not moved out of the container until the key proxy (stage 2) can hold it, which needs a
-  test per CLI.
+- **Keys:** the token stays in the bot. With `[egress] keys = proxy` such a CLI is refused rather than run with its
+  token in the bot, since the key proxy holds API keys only: a runner with `auth = login` and a Claude Code with only
+  `CLAUDE_CODE_OAUTH_TOKEN` stored are refused, and `team doctor` names them. Whether a subscription login can work
+  behind the key proxy is a separate spike of `docs/plans/KEY-PROXY.md`, with no promise.

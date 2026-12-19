@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.3 contains, what is being built now, and what may come after. Version 0.2.3 is the latest release, dated 2026-12-12 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.4 contains, what is being built now, and what may come after. Version 0.2.4 is the latest release, dated 2026-12-19 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.3 contains
+## Now: what 0.2.4 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2 and 0.2.3 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2" and "New in 0.2.3", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3 and 0.2.4 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3" and "New in 0.2.4", below).
 
 ### The team
 
@@ -18,7 +18,7 @@ Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2 and 0.2.3 
 - Flows: `team flow` from a brief to `ready`, `blocked`, `limited` or a question: task classes, a pre-gate without a model, review on the exact head, bugfixer for `[bug]` findings (`teamlib/flow.py::do_flow`, `teamlib/flow.py::review_verdict`). `bin/team` is a launcher of command modules (`bin/team::registry`).
 - A review delivered by hand, outside a flow, can be proposed for merge too, but only with an approval of the exact head of the branch (`teamlib/state.py::do_merge`).
 - Logs with status, timeline and search (`bin/log`). Export and import of a team (`teamlib/porting.py::cmd_export`, `teamlib/porting.py::cmd_import`): import applies only data; settings, `provision.sh` and connectors are quarantined in `team/import/`; with `--with-data` a snapshot of the event log, flows, goals, the lead's briefs and the practice files comes along, which import applies only to a team without events. A guard hook for the lead's own session (`bin/guard::check_hook`); `--repo` on another repository and at any commit (`teamlib/run.py::split_repo`).
-- An optional egress allowlist for bot containers: a proxy limits outbound hosts and model API paths, and each run gets only its own CLI's model hosts (`teamlib/engine.py::egress_prepare`). Keys still reach the bot; there is no key proxy yet.
+- An optional egress allowlist for bot containers: a proxy limits outbound hosts and model API paths, and each run gets only its own CLI's model hosts (`teamlib/engine.py::egress_prepare`). Keys still reach the bot unless `[egress] keys = proxy` is set ("New in 0.2.4", below).
 - `mode = bwrap` on Linux without a container engine: a bubblewrap sandbox per run (`teamlib/bwrap.py::box_argv`), a team prefix for the image (`teamlib/bwrap.py::ensure_prefix`), the gate in the sandbox (`teamlib/bwrap.py::gate_run`). CPU, memory and process limits come from a systemd user scope where one works (`teamlib/bwrap.py::limit_argv`, `teamlib/bwrap.py::scope_usable`); without it a run warns and goes on without them. `team doctor` refuses a bwrap setup that cannot run a bot (`teamlib/status.py::bwrap_doctor`). It is weaker than a container (`docs/DESIGN.md` §2).
 - `team update`: a preflight that lists the changes, an upgrade path from the installed version to the target, a backup before every apply, rollback, and `team --version` (`teamlib/update.py::do_update`, `teamlib/update.py::upgrade_path`, `teamlib/update.py::make_backup`, `teamlib/update.py::restore_backup`). The rules for release entries are in `.agents/upgrade/README.md`.
 - `team update --bots` in container mode: a preview of a team image rebuild when its recipe changed; with `--yes` it builds under a temporary tag, puts the image in use only after a successful build while no bot task runs, and checks each active bot's login read-only; storages, logins and keys stay (`teamlib/update.py::refresh_bots`, `teamlib/update.py::refresh_image`) (T-0108).
@@ -100,15 +100,38 @@ Not in 0.2.2; `CHANGELOG.md` lists them under "[0.2.3] - 2026-12-12", with the k
 - `team bot login` in `bwrap` mode can reach the network through the egress proxy, whatever `network` is: the login box has only the proxy's socket, and the proxy is given the runner's own hosts, never `[egress] allow`; the catalog's `egress_proxy.py` lets only those through. If the proxy does not start, the login stops; without `[egress] proxy` it has no network and says so (`teamlib/bwrap.py::login_proxy`, `teamlib/bwrap.py::proxy_argv`, `teamlib/bwrap.py::login`).
 - `[egress] proxy` is read by one rule for a run with `network = egress` and, in `bwrap` mode, the prefix build, a login (whatever `network` is) and `team doctor`, which checks it only with `network = egress`: a regular file in this project, with no `..` and no link at any step below the project's folder (`teamlib/core.py::egress_proxy_file`, `teamlib/flow.py::prepare_egress`, `teamlib/bwrap.py::build_proxy`, `teamlib/status.py::bwrap_doctor`).
 
+## New in 0.2.4
+
+Not in 0.2.3; `CHANGELOG.md` lists them under "[0.2.4] - 2026-12-19", with the known limits. There is one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its command to `python3 -I .agents/bin/guard hook` in its CLI's settings, which `team update` does not edit. The key proxy is off until a team sets `[egress] keys = proxy` (`.agents/upgrade/0.2.4.md`).
+
+- The key proxy for egress runs in `bwrap` mode, behind the switch `[egress] keys = proxy`, off by default: steps 1 to 9 of `docs/plans/KEY-PROXY.md` (the setup in `INSTALL.md`, the design in `docs/DESIGN.md`, sections 2 and 6). A run's model key stays in the key proxy process and the bot gets a dummy key and, where its route names one, a base URL; a runner without a key route, with `auth = login` or in `mode = container` is refused before anything starts, and `team doctor` names it; a run on a box last used with the key in the bot is refused before anything is staged, and the refusal names `team bot reset`, but `team doctor` does not check the box; run.json records where the key was (`teamlib/keyroute.py::key_plan`, `teamlib/keyroute.py::where_served`, `teamlib/bwrap.py::box_kept`, `teamlib/bwrap.py::key_start`, `teamlib/keyroute.py::end_check`, `teamlib/status.py::key_doctor`, `teamlib/keyroute.py::key_spec`).
+- With the switch on, the end check opens a staged file without following a link or waiting on a FIFO and looks for the stored value of every name kept from the bot, and a `key_route` whose `base_url` is its dummy, its key or a connector's secret is refused (`teamlib/keyroute.py::held_bytes`, `teamlib/keyroute.py::withheld`, `teamlib/keyroute.py::stored_checks`).
+- A Codex run with an API key and the switch off gets its stored `OPENAI_API_KEY` as `CODEX_API_KEY` too, the name `codex exec` reads, unless the run already passes a stored `CODEX_API_KEY` (`teamlib/keyroute.py::codex_steps`).
+- `team bot login` and a login check in `bwrap` mode hold the member's lock from their box check until their sandbox ends, so `team bot reset` waits for them (`teamlib/bwrap.py::in_box`, `teamlib/bwrap.py::box_lock`).
+- The guard: the environment-dump check matches the whole line as plain text, a reading tool is refused only on secret material, and with `lead_mode` off every `.agents/bin/guard*` is refused as a write target (`bin/guard::env_dump`, `bin/guard::read_reason`, `bin/guard::guard_file`).
+- The guard and the helpers `team`, `log`, `secret`, `federate` and `project` re-execute themselves with `-I` when started as a script without it (`team` not under a caller that already loaded this pack's `teamlib`), and `team` loads `teamlib` by its path; `team update` runs the new pack's doctor bootstrap with `python3 -I` (`bin/guard::_isolate`, `bin/team::_isolate`, `bin/team::pack_module`, `teamlib/update.py::DOCTOR`).
+- `[egress] proxy` is checked step by step with `lstat`, a name the file system refuses is a refusal, and where `os.open` takes `dir_fd` it is read through the very path that was checked, from the project's folder down without following a link (`teamlib/core.py::egress_proxy_path`, `teamlib/core.py::egress_proxy_text`, `teamlib/core.py::egress_proxy_entry`).
+- The login's proxy log is written, and the member logs merged in container and `bwrap` mode are read and written, without following a link at any step from the team folder down, where `os.open` and `os.mkdir` take `dir_fd` (`teamlib/core.py::open_below`, `teamlib/core.py::put_below`, `teamlib/core.py::merge_below`).
+- `log` opens its own files without following a link at the file itself, and its two SQLite caches without following one already there when a command starts; it rebuilds its search cache under a lock, and `log state wait` refreshes the state cache only when a file changed (`bin/log::own_open`, `bin/log::own_connect`, `bin/log::folder_lock`, `bin/log::state_wait`).
+- `team doctor` names a git older than 2.31 or one with no version it can read, and in `bwrap` mode checks a set `[egress] proxy` also with `network = none` (`teamlib/status.py::git_doctor`, `teamlib/status.py::bwrap_doctor`).
+- `team flow <T> --answer` grants the extra fix round also after two reviews at once, and an `--answer` that grants nothing exits 1 with the reason (`teamlib/flowend.py::answer_grant`).
+- Of a bot's other.bundle, only its branches and its detached HEAD that point to a commit are kept, as branches; a tag, any other ref and a branch to no commit are named, not kept (`teamlib/others.py::keep_others`, `teamlib/others.py::fetch_commit`).
+- `team task title T TITLE` gives a task a new title through the records (`teamlib/taskclass.py::do_title`).
+- `team flow <T> --sync` takes main into a flow's branch by a merge and moves its base, which `team attest make` takes only from the lead's `flow.sync` event (`teamlib/flowend.py::sync`, `teamlib/flowend.py::record_sync`, `teamlib/attest.py::flow_base`).
+- The gate's list of host-executed configuration also names the project files of Amp, ratchet, Grok Build, Factory Droid, Kilo Code and Warp, and Antigravity's older `.agent/` (`teamlib/core.py::CONFIG_ROOTS`).
+- Two `federate pack` runs to one peer take one lock, so they no longer send the same seq; `team import` of a migration file loads `bin/log` without `load_module`, which Python 3.15 removed (`bin/federate::pack_lock`, `teamlib/porting.py::cmd_import`).
+
 ## In progress
 
 - `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps) and 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.3
+## After 0.2.4
 
 Plans, not promises. Nothing here has a date.
 
-- A key proxy for egress runs, so that keys no longer reach the bot itself (`docs/specs/EGRESS-AND-KEY-PROXY.md`).
+- Waves 4 to 6 of the key proxy in `docs/plans/KEY-PROXY.md`, waiting for the owner's decision: step 10, the trial
+  on bwrap, which comes next; step 11, the key proxy in container mode; step 12, the trial on Podman and Docker.
+  Whether the key proxy becomes the default under `egress` is decided after step 12.
 - Verified runner commands for each agent CLI version, and a local-model runner that works out of the box. Today the catalog has a helper that checks a local OpenAI-compatible server and prints a runner section (`catalog/tools/local-runner/`).
 - A sandbox without a container engine on macOS (Seatbelt), as `mode = bwrap` is on Linux.
 - Connector wiring for Codex CLI (its MCP settings live in its own config file).

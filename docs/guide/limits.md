@@ -21,7 +21,7 @@ The default is `network = bridge`. It is not filtered: a bot can reach the inter
 With `egress`:
 
 - An allowed host can still carry data out, for example a package registry that takes uploads. For encrypted connections the proxy sees only the host name, not what is sent.
-- Keys still reach the bot as with `bridge`; there is no key proxy yet. The CLI's model API and login hosts must be open.
+- Keys still reach the bot as with `bridge`, unless the key proxy is on: with `[egress] keys = proxy` (off by default, `bwrap` mode only) the real model key stays in a key proxy process and the bot gets a dummy key and a base URL. In container mode the key reaches the bot; its key proxy is a later step. The CLI's model API and login hosts must be open.
 - The default host lists for each CLI are unverified until you try them: run the CLI once, read the refused hosts in `egress.log`, and set the lists to what it really needs.
 - The proxy refuses private and loopback addresses. The one exception is `[egress] private = host:port`: exactly the listed loopback or private pairs (a literal address or the container host alias, one port each) pass, for a model server on your own computer; every other private address stays refused, the default is empty, and `team run` says the pairs at start. A whole private network is never reachable.
 - In container mode it needs Podman with aardvark-dns 1.11.0 or newer, or a Docker version with the fix for a known name-resolution leak; older ones are refused.
@@ -47,11 +47,43 @@ Bot output reaches the lead framed as data, not instructions. The lead is still 
 
 The container flow is tested with Docker and a stand-in agent CLI. The tests that need a real container engine or a working bubblewrap are skipped on a computer without them, so a green run there proves less. The commands for the real agent CLIs and the example connectors follow their documentation; check them against your versions.
 
-## Version 0.2.3
+## Status
 
-Version 0.2.3, dated 2026-12-12, is the latest release; 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2 and 0.2.3.
+What ran for real, what was only tried with stand-ins, and what does not exist yet.
 
-0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must name a regular file in the project, with no `..` and no link on the way: a name outside the project, through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and without it the login has none and says so. `team doctor` checks `[egress] proxy` only with `network = egress`. Git 2.31 or newer is needed, for `git fetch --atomic`; `team doctor` does not check the version.
+**Checked in real use or by CI on every pull request**
+
+- The team flow and the gate: WOUF's own hardening tasks ran through `team flow` on WOUF's own repository (see "Built with WOUF" in the README).
+- `team demo`: it runs offline in a throwaway folder, and `tests/test_demo.py` checks the README's sample against a real run.
+- Checking an attestation with no WOUF code: CI runs the recipe on every pull request.
+
+**Not checked yet**
+
+- The container flow with the real agent CLIs: it is tested with Docker and a stand-in CLI.
+- A whole team run on a local model with tool calls.
+- Gemini CLI as the lead: it gets an adapter file, nothing more.
+- An upgrade with `team update` in real use: no upgrade step from one release to the next has run yet.
+- The key proxy outside its tests: it is behind a switch, off by default, and its trial on bwrap comes next.
+- Use by anyone but its author: WOUF has been used so far by its author. If you try it, an issue that says what broke is the most useful thing you can send.
+
+**Not built yet**
+
+- The key proxy in container mode.
+- A sandbox without a container engine on macOS.
+- Connector wiring for Codex CLI.
+- Signatures that generic DSSE tools such as cosign can check.
+- Hardware-backed keys for a person's countersignature.
+- Tool results bound into the attestation by their digest.
+
+These are plans, not promises; `docs/ROADMAP.md` in the repository lists them.
+
+## Version 0.2.4
+
+Version 0.2.4, dated 2026-12-19, is the latest release; 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3 and 0.2.4.
+
+0.2.4 has one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its command to `python3 -I .agents/bin/guard hook` in its CLI's settings, since a guard started without `-I` runs code from `PYTHONPATH`, such as a `sitecustomize`, before its first line; `team update` does not edit a CLI's settings. The key proxy is in, behind `[egress] keys = proxy`, off by default and only in `bwrap` mode with `network = egress`; with the switch off no key proxy runs and the model key reaches the bot as before. `.agents/team/config.ini` is kept as it is; its new keys, `[egress] keys`, `[egress] key_proxy`, `[budget] requests_per_run` and `[runner.<runner>] key_route`, are documented in its comments and set to nothing. Since 0.2.4, `team doctor` names a git older than 2.31 or one whose version it cannot read, and in `bwrap` mode checks a set `[egress] proxy` also with `network = none`.
+
+0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must name a regular file in the project, with no `..` and no link on the way: a name outside the project, through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and without it the login has none and says so. Git 2.31 or newer is needed, for `git fetch --atomic`.
 
 ### Landing attestations
 

@@ -217,6 +217,7 @@ def review_run(root, ini, head):
               'runner': spec['runner'], 'tier': spec['tier'],
               **gate.evidence('run_record', ini, stage, spec, result, spec['runner']),
               **flow.review_verdict(approval['output'].splitlines(), spec['name'], REVIEW_RUN, head), 'head': head}]
+    run.record([('flow.step', 'lead', 'T-1', {'kind': 'start', 'status': 'running', 'base': state.get('base')})])
     put(flow.flow_dir('T-1') / 'state.json', json.dumps({
         'task': 'T-1', 'repo': str(root / 'repo'), 'base': state.get('base'), 'branch': 'demo', 'class': 'standard',
         'status': 'ready', 'head': head, 'steps': steps}))

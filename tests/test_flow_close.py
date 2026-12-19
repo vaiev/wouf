@@ -206,6 +206,43 @@ class FlowCloseTest(unittest.TestCase):
         self.assertEqual((self.folder / "brief.md").read_text(), brief.read_text())
         run.assert_called_once()
         self.assertNotEqual(self.t.snapshot()["tasks"][0]["status"], "closed")
+        self.assertEqual(self.starts()[-1], {"kind": "start", "status": "running", "base": "b" * 40},
+                         "the start event holds the base the restarted flow starts from (attest reads it)")
+
+    def restart_on_a_missing_branch(self, *events) -> int:
+        """A closed flow whose state.json base was edited by hand and whose branch no longer resolves, restarted
+        from a new brief without --repo (Codex T-32r7 (2))."""
+        self.t.events((("task.created", "lead", "T-1", {"title": "Original"}),) + events)
+        self.close_flow("--reason", "done elsewhere")
+        old = self.state()
+        old.update(repo=str(self.t.home), base="e" * 40)  # edited: not the base the lead's events hold
+        self.path.write_text(json.dumps(old))
+        brief = self.t.home / "new.md"
+        brief.write_text("Class: analysis\nObjective: new work\n")
+        sys.path.insert(0, str(SOURCE / "bin"))
+        from teamlib import flow, flowend, state  # noqa: F401  (registers the store hook, as the CLI registry does)
+        with patch.dict(os.environ, self.t.env), patch.object(flow, "flow_dir", return_value=self.folder), \
+                patch.object(flow, "bot", return_value={}), patch.object(flow, "run_flow", return_value=0), \
+                patch.object(flowend, "git", return_value=SimpleNamespace(stdout="")):  # the branch is gone
+            return flow.cmd_flow(flow.config(), ["T-1", "--brief", str(brief)])
+
+    def test_a_restart_without_repo_takes_its_fallback_base_from_the_leads_events(self) -> None:
+        held = ("flow.step", "lead", "T-1", {"kind": "start", "status": "running", "base": "c" * 40})
+        self.assertEqual(self.restart_on_a_missing_branch(held), 0)
+        self.assertEqual(self.state()["base"], "c" * 40, "never state.json's base")
+        self.assertEqual(self.starts()[-1], {"kind": "start", "status": "running", "base": "c" * 40})
+
+    def test_a_restart_without_repo_and_without_a_held_base_refuses(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.restart_on_a_missing_branch()
+        self.assertEqual(self.state()["status"], "closed", "nothing restarted")
+        self.assertNotIn({"kind": "start", "status": "running", "base": "e" * 40}, self.starts())
+
+    def starts(self) -> list:
+        """The data of the flow.step start events in the team's event files, oldest first."""
+        files = sorted((self.t.dir / "events").glob("*.jsonl"))
+        lines = [line for path in files for line in path.read_text().splitlines()]
+        return [json.loads(line)["data"] for line in lines if '"flow.step"' in line and '"start"' in line]
 
     def test_retry_cannot_overwrite_a_close_between_read_and_write(self) -> None:
         sys.path.insert(0, str(SOURCE / "bin"))

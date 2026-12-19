@@ -16,7 +16,10 @@ HOSTS = {'github.com', 'wouf.dev'}
 OTHER_BRANDS = re.compile(rb'r[o]enu|w[u]lew|f[o]ug|v[a]ikor', re.I)
 ABSOLUTE = re.compile(r'\b(?:https?:)?//([a-z0-9.-]+)', re.I)
 FOOTER_HOST = 'vaiev.com'  # only as the href of an <a> in the site-foot footer ("Made by VAIEV", "Privacy")
-SITE_PAGES = ('index.html', 'docs.html', '404.html', 'examples.html', 'changelog.html', 'contribute.html')  # the pages people read; og-card.html is only rendered to og.png
+# the guide: one page for each part (scripts/build_site_docs.py::PAGES), docs.html is its first
+GUIDE_PAGES = ('docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
+               'docs-limits.html', 'docs-sources.html')
+SITE_PAGES = ('index.html', '404.html', 'examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES  # the pages people read; og-card.html is only rendered to og.png
 VENDOR = {'css/' + n + '.css' for n in ('materials', 'components', 'patterns')} | {'js/vt.js', 'js/vaiev.js'}
 GITHUB = 'https://github.com/vaiev/wouf'
 GITHUB_LABEL = 'WOUF on GitHub'
@@ -25,11 +28,14 @@ OG_IMAGE = 'https://wouf.dev/og.png'
 RENDERED = {'apple-touch-icon.png'}
 LEGAL = '\u00a9 2026 VAIEV \u00b7 WOUF is open source under the Apache 2.0 license'
 OTHER_PAGE = {'index.html': {'Docs': 'docs.html'}, 'docs.html': {'Home': 'index.html'},
-              '404.html': {'Home': '/', 'Docs': '/docs.html'}, **{n: {'Home': 'index.html', 'Docs': 'docs.html'} for n in ('examples.html', 'changelog.html', 'contribute.html')}}
+              '404.html': {'Home': '/', 'Docs': '/docs.html'}, **{n: {'Home': 'index.html', 'Docs': 'docs.html'} for n in ('examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES[1:]}}
 # CLAIMS.md W3 and W3a (owner-approved, 2026-12-04): the title, og:title and twitter:title of every page.
 TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': 'WOUF: Guide',
           'changelog.html': 'WOUF: Changelog', 'contribute.html': 'WOUF: Contribute', 'examples.html': 'WOUF: Examples',
-          '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card'}
+          '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card',
+          'docs-getting-started.html': 'WOUF: Getting started', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
+          'docs-method.html': 'WOUF: Method', 'docs-safety.html': 'WOUF: Safety', 'docs-limits.html': 'WOUF: Limits',
+          'docs-sources.html': 'WOUF: Sources'}
 LONG_DASHES = ('—', '–')
 # The head of index.html, lines 7 to 23, byte for byte: W3 three times, W1 as the one description, W4 in the alt text.
 HOME_HEAD = (
@@ -51,16 +57,22 @@ HOME_HEAD = (
     '<meta name="twitter:title" content="WOUF: verifiable, contained agent work">\n'
     '<meta name="twitter:description" content="Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.">\n')
 ALT_LINE = HOME_HEAD.splitlines()[13]
-# The hero's title, byte for byte: W4 is the h1, the line on what you do with WOUF follows as its subline.
-HERO_COPY = ('      <span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" width="40" height="40"></span>\n'
-             '      <hgroup class="hero-title">\n'
-             '        <h1 class="display-m" id="hero-h">Verifiable, contained agent work.</h1>\n'
-             '        <p class="hero-sub">Say what you need. An AI team does the work and asks when it needs you.</p>\n'
-             '      </hgroup>\n')
+# The hero's copy, byte for byte: W4 is the h1, the line on what you do with WOUF follows; above it the rest of W1.
+HERO_COPY = ('      <p class="lp-eyebrow"><img src="brand/wouf-icon.svg" alt="" width="28" height="28">An agent team in a folder</p>\n'
+             '      <h1 id="hero-h">Verifiable, contained agent work.</h1>\n'
+             '      <p class="lp-sub">Say what you need. An AI team does the work and asks when it needs you.</p>\n')
+# The run beside the title (owner-approved 2026-12-18): what you say, what the lead answers, the five steps, the hand-back.
+RUN = ['Add a check for missing titles.', "I'll brief the worker and ask review to check the change.",
+       ('brief', 'what to change, and which files'), ('worker', 'in its own workspace'),
+       ('gate', 'files match the brief, tests pass'), ('review', 'approves this exact commit'),
+       ('attest', 'signed once the change lands'),
+       'Reviewed and ready on the task branch. What happens with it is your call.']
+FACTS = [('Workspace', 'one per bot'), ('Signing key in a sandbox', 'never'), ('Model calls for the gate', '0'),
+         ('Checking an attestation', 'offline')]
 # og-card.html lines 21 and 22, rendered to og.png: W4, then the rest of W1.
 OG_CARD_LINES = ('  <h1 class="display-l">Verifiable, contained <span class="muted">agent work.</span></h1>',
                  '  <p class="og-line">An agent team in a folder, set up with the AI tool you already use.</p>')
-# The demo figure in the strengths band, byte for byte: the command and four result lines of `team demo`, each a
+# The demo figure in the first strength's tile, byte for byte: the command and four result lines of `team demo`, each a
 # whole line of the README's sample, which tests/test_demo.py checks against a real run.
 DEMO_LINES = (
     "verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)",
@@ -491,48 +503,44 @@ assert.strictEqual(root.dataset.siteState, 'down');
                     self.assertTrue(((SITE / trimmed).parent / urlsplit(ref).path).is_file(), f'{trimmed}: {ref}')
 
     # F7: the three hero dialogs exactly as approved in CLAIMS.md (illustrative scenarios, not transcripts)
-    DIALOGS = {
-        'project': ['Help me plan our community event.', "I'll ask the worker to draft a plan and the review bot to check it.",
-                    'What date should the plan use?', 'June 12.',
-                    'The reviewed draft is ready for you: a plan and decision notes in the task files.'],
-        'team': ['Organize our volunteer tasks.', "I'll have the worker prepare a task list and review check it.",
-                 'Who should own the welcome desk?', 'Sam.', 'The reviewed task list is ready in the task files, with Sam as owner.'],
-        'code': ['Add a check for missing titles.', "I'll brief worker and ask review to check the change.",
-                 'Should an empty title be rejected?', 'Yes.',
-                 'The reviewed change and its test are ready on the task branch for your decision.'],
-    }
-
     def test_home_hero_and_setup(self):
         root = tree('index.html')
-        hero = next(root.all('section', 'hero'))
-        # F10: the title and the demo only; no lead, buttons or status pill in the hero
+        hero = next(root.all('section', 'lp-hero'))
+        # the dot field (decoration), the copy, and the stage with the run and its facts
         self.assertEqual([(n.tag, n.attrs.get('class')) for n in hero.children if isinstance(n, Node)],
-                         [('div', 'hero-copy'), ('figure', 'demo')])
-        self.assertEqual([n for n in hero.all() if set((n.attrs.get('class') or '').split()) & {'lead', 'btn', 'status-pill'}], [])
-        self.assertIn('Verifiable, contained agent work.', hero.text())
+                         [('div', 'lp-grid'), ('div', 'lp-copy'), ('div', 'lp-stage')])
+        self.assertEqual(next(hero.all('div', 'lp-grid')).attrs.get('aria-hidden'), 'true')
         self.assertIn(HERO_COPY, (SITE / 'index.html').read_text(encoding='utf-8'))
         # the page's one h1 is the claim (CLAIMS.md W4), not the subline
         self.assertEqual([h.text() for h in root.all('h1')], ['Verifiable, contained agent work.'])
-        # final round: no setup link in the hero; a cue leads on to how it works
-        self.assertNotIn('own folder', hero.text())
-        self.assertEqual([a.attrs.get('href') for a in hero.all('a') if a.attrs.get('href', '').startswith('#')], ['#how'])
-        demo = next(hero.all('figure', 'demo'))
-        self.assertIn('data-demo', demo.attrs)
-        dialogs = {d.attrs.get('data-scenario'): [next(m.all('p')).text() for m in d.all('li', 'msg')] for d in demo.all('ol', 'demo-dialog')}
-        self.assertEqual(dialogs, self.DIALOGS)
-        # the code example comes first and plays first; chips and dialogs in the same order, so the rotation follows the chips
-        self.assertEqual([c.attrs.get('data-scenario') for c in demo.all('button', 'chip')], ['code', 'project', 'team'])
-        self.assertEqual([d.attrs.get('data-scenario') for d in demo.all('ol', 'demo-dialog')], ['code', 'project', 'team'])
-        self.assertEqual([c.attrs.get('data-scenario') for c in demo.all('button', 'chip') if c.attrs.get('aria-pressed') == 'true'], ['code'])
-        self.assertEqual([d.attrs.get('data-scenario') for d in demo.all('ol') if 'data-active' in d.attrs], ['code'])
-        self.assertIn('not a transcript', demo.text())
+        copy = next(hero.all('div', 'lp-copy'))
+        self.assertEqual([(a.attrs.get('href'), a.text()) for a in copy.all('a')], [('#start', 'Get started'), ('#how', 'See how it works')])
+        clis = [li.text() for li in next(copy.all('ul', 'lp-clis')).all('li')]
+        start = next(n for n in root.all('section') if n.attrs.get('id') == 'start')
+        self.assertEqual(clis, [li.text() for li in next(start.all('ul', 'clis')).all('li')])
+        # the run: every line is in the page from the start; the script only plays it
+        run = next(hero.all('figure', 'lp-run'))
+        steps = [n for n in run.all() if 'data-step' in n.attrs]
+        said = []
+        for n in steps:
+            if n.tag == 'li':
+                said.append((next(n.all('b')).text(), [s for s in n.all('span') if s.attrs.get('class') != 'lp-dot'][0].text()))
+            else:
+                said.append(n.text().replace(next(n.all('small')).text(), '', 1).strip())
+        self.assertEqual(said, RUN)
+        self.assertEqual([n.attrs.get('class') for n in steps if n.tag == 'li'][-1], 'later')  # the attestation is still to come
+        again = next(run.all('button'))
+        self.assertIn('hidden', again.attrs)  # shown by js/home.js, which is what can play it again
+        self.assertEqual([(next(f.all('dt')).text(), next(f.all('dd')).text()) for f in hero.all('div', 'lp-fact')], FACTS)
+        note = next(n for n in hero.all('p') if n.attrs.get('id') == run.attrs.get('aria-labelledby'))
+        self.assertIn('not a transcript', note.text())
+        self.assertEqual([a.attrs.get('href') for a in note.all('a')], ['examples.html'])
         setup_nodes = [n for n in root.all() if n.attrs.get('id') == 'setup-line']
         self.assertEqual(len(setup_nodes), 1)
         expected_sentence = ('Set up the agent team from https://github.com/vaiev/wouf/blob/main/INSTALL.md in this folder. '
                              'I am not technical: explain in plain words and do the steps for me.')
         self.assertEqual(setup_nodes[0].text(), expected_sentence)
         self.assertEqual(len([n for n in root.all('button') if n.attrs.get('data-copy') == '#setup-line']), 2)
-        start = next(n for n in root.all('section') if n.attrs.get('id') == 'start')
         self.assertEqual(len([li for li in next(start.all('ol', 'path')).children if isinstance(li, Node)]), 3)
         # F20: a calm way into the terminal for Mac and Windows, with no untested time promise
         help_text = next(start.all('details', 'terminal-help')).text()
@@ -540,7 +548,7 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertIn('On Windows', help_text)
         self.assertNotRegex(start.text(), r'\b\d+\s*(?:min|minute|second)')
         # F20 also applies to the docs quickstart: the same Mac and Windows way in, no time promise
-        docs = tree('docs.html')
+        docs = tree('docs-getting-started.html')
         article = next(docs.all('article'))
         quick_nodes = []
         for node in article.children:
@@ -549,7 +557,7 @@ assert.strictEqual(root.dataset.siteState, 'down');
             if node.attrs.get('id') == 'getting-started-set-it-up':
                 quick_nodes.append(node)
             elif quick_nodes:
-                if re.fullmatch(r'h[1-3]', node.tag):
+                if re.fullmatch(r'h[1-2]', node.tag):
                     break
                 quick_nodes.append(node)
         self.assertTrue(quick_nodes, 'generated setup section must exist')
@@ -588,14 +596,14 @@ assert.strictEqual(root.dataset.siteState, 'down');
         home = (SITE / 'index.html').read_text(encoding='utf-8')
         self.assertEqual(''.join(line + '\n' for line in home.splitlines()[6:23]), HOME_HEAD)
         self.assertEqual((SITE / 'examples.html').read_text(encoding='utf-8').splitlines()[19], ALT_LINE)
-        for name in ('docs.html', 'changelog.html', 'contribute.html'):
+        for name in GUIDE_PAGES + ('changelog.html', 'contribute.html'):
             self.assertEqual(metas(name)['og:image:alt'], metas('index.html')['og:image:alt'], name)
         self.assertEqual(tuple((SITE / 'og-card.html').read_text(encoding='utf-8').splitlines()[20:22]), OG_CARD_LINES)
 
     def test_the_home_page_shows_the_demo_result_lines(self):
         home = (SITE / 'index.html').read_text(encoding='utf-8')
         self.assertEqual(home.count(DEMO_FIGURE), 1)
-        band = home[home.index('<section class="band" id="strengths"'):]
+        band = home[home.index('<section class="lp-sec" id="strengths"'):]
         band = band[:band.index('</section>')]
         self.assertIn(DEMO_FIGURE, band)
         self.assertEqual(home.count('<figure class="log plane">'), 2)

@@ -29,22 +29,41 @@ The optional mailbox ([federation] mailbox: an ssh:// or https:// git URL both l
 envelopes: git runs with no system or global config, no hooks and no templates, and nothing from it is run or checked
 out.
 An envelope is data: receive never runs anything, a task handoff only adds a brief and a todo row for the lead.
+It runs isolated: started without -I, it re-executes itself with python3 -I before it imports anything, and
+its own folder is not on sys.path: it loads its companions by their path.
 """
 
-from __future__ import annotations
-
-import importlib.util
-import json
 import os
-import re
-import secrets as random
-import shutil
-import subprocess
 import sys
-import tempfile
-from datetime import datetime, timedelta, timezone
-from importlib.machinery import SourceFileLoader
-from pathlib import Path
+
+
+def _isolate() -> None:
+    """Run as a script without -I, re-execute this file with the same interpreter, -I (-B too without bytecode writes)
+    and the same arguments: stdin, output and exit code are the new process's. Only sys and os are used before."""
+    if __name__ != "__main__" or sys.flags.isolated:
+        return
+    flags = ["-I", "-B"] if sys.flags.dont_write_bytecode else ["-I"]
+    try:
+        os.execv(sys.executable, [sys.executable, *flags, os.path.realpath(__file__), *sys.argv[1:]])
+    except Exception as error:  # noqa: BLE001 - whatever stops the re-exec stops the helper, never run unisolated
+        sys.exit(f"federate: cannot run isolated ({type(error).__name__})")
+
+
+_isolate()
+
+import contextlib  # noqa: E402 - only after the helper runs isolated
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import secrets as random  # noqa: E402
+import shutil  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+from importlib.machinery import SourceFileLoader  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 BIN = Path(__file__).resolve().parent
 
@@ -215,7 +234,7 @@ def sign(env: dict, key_path: str) -> str:
     return signature
 
 
-def signed_by(env: dict, peer: str, lines: list[str] | None = None) -> bool:
+def signed_by(env: dict, peer: str, lines: "list[str] | None" = None) -> bool:
     """Whether the envelope's signature is valid for the key allowed_signers trusts for this peer (or for lines)."""
     with tempfile.TemporaryDirectory() as folder:
         sig, signers = Path(folder) / "envelope.sig", Path(folder) / "allowed_signers"
@@ -237,7 +256,7 @@ def strings(value) -> list[str]:
     return []
 
 
-def secret_kind(text: str) -> str | None:
+def secret_kind(text: str) -> "str | None":
     """The same rule as log add: a key shape main's patterns know, or a random-looking token."""
     return team.secret_in(text) or ("a token" if log.token_like(text) else None)
 
@@ -343,7 +362,7 @@ def decision_record(body: dict, peer: str) -> tuple[str, dict]:
     }
 
 
-def check_body(kind: str, body, peer: str | None = None) -> None:
+def check_body(kind: str, body, peer: "str | None" = None) -> None:
     """The fields of one body type and their rules; raises Refused with a printable reason."""
     if not isinstance(body, dict):
         raise Refused("body is not an object")
@@ -507,43 +526,6 @@ def markdown(text: str) -> str:
     return MARKDOWN.sub(r"\\\1", " ".join(text.split()))
 
 
-def cell(text: str) -> str:
-    return markdown(" ".join(text.split())[:80])
-
-
-def board_with_row(board: str, row: str) -> str:
-    lines = board.split("\n")
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("| ID |")), None)
-    if start is None:
-        raise Refused("board.md has no task table")
-    end = start + 2
-    while end < len(lines) and lines[end].startswith("|"):
-        end += 1
-    blank = [i for i in range(start + 2, end) if not lines[i].strip("| ")]
-    if blank:
-        lines[blank[0]] = row
-    else:
-        lines.insert(end, row)
-    return "\n".join(lines)
-
-
-def board_with_question(board: str, line: str) -> str:
-    """The board with one more line in the list under Questions for the human, in place of its empty "-"."""
-    head = "## Questions for the human"
-    if head not in board:
-        return board.rstrip("\n") + f"\n\n{head}\n\n{line}\n"
-    before, after = board.split(head, 1)
-    rows = after.split("\n")
-    end = next((i for i, r in enumerate(rows) if r.startswith("#")), len(rows))
-    items = [i for i in range(end) if rows[i].startswith("- ") or rows[i].strip() == "-"]
-    if items and rows[items[-1]].strip() == "-":
-        rows[items[-1]] = line
-    else:
-        at = items[-1] + 1 if items else max((i + 1 for i in range(end) if rows[i].strip()), default=1)
-        rows.insert(at, line)
-    return before + head + "\n".join(rows)
-
-
 def targets(env: dict) -> list[str]:
     """Every team path that applying the envelope writes, plus its ledger: all checked before anything is written."""
     body, peer = env["body"], env["from"]
@@ -681,6 +663,66 @@ def cmd_pack(args: list[str]) -> None:
         check_body(kind, body, to)
     except Refused as why:
         die(str(why))
+    with pack_lock():
+        env, line, target = next_envelope(kind, me, to, body)
+    if opts.get("-o"):
+        if Path(opts["-o"]).resolve() != target.resolve():  # -o naming the outbox itself would write the line twice
+            team.put(Path(opts["-o"]), line, "a")
+        team.say(f"federate: {kind} {env['id']} for {to} appended to {opts['-o']}", err=True)
+    else:
+        team.say(line.rstrip("\n"))
+
+
+# One lock for every pack of this team, team/env/federation/pack.lock (untracked, like the outbox): held exclusive
+# from the read of a peer's sent-seq through the signature and the counter to the outbox line, so two packs at once
+# never send one seq twice (the peer would refuse the second). fcntl's flock, so a crash frees it; opened from the
+# team folder down, never through a link (O_NOFOLLOW), and not inherited by the signer (O_CLOEXEC).
+PACK_LOCK = ("env", "federation", "pack.lock")
+LOCK_WAIT = 60  # s a pack waits for another one before it refuses
+
+
+@contextlib.contextmanager
+def pack_lock():
+    name = "team/" + "/".join(PACK_LOCK)
+    try:
+        import fcntl
+    except ImportError:
+        die("pack needs POSIX fcntl.flock (Linux, macOS or WSL)")
+    try:
+        team.mkdir_below(team.team_dir(), PACK_LOCK[:-1])
+        folder = team.folder_below(team.team_dir(), PACK_LOCK[:-1], False)
+        try:
+            fd = os.open(PACK_LOCK[-1], os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+                         | os.O_NOCTTY, 0o600, dir_fd=folder)
+        finally:
+            os.close(folder)
+    except OSError as error:
+        die(f"{name}: not opened: {team.visible(error.strerror or str(error))} (links are not followed)")
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            die(f"{name} is not a regular file")
+        deadline = time.monotonic() + LOCK_WAIT
+        while not lock_now(fcntl, fd):
+            if time.monotonic() > deadline:
+                die(f"another pack holds {name}; pack again when it is done")
+            time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)  # closing the only descriptor lets the lock go
+
+
+def lock_now(fcntl, fd: int) -> bool:
+    """Whether the exclusive lock on fd was got now."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def next_envelope(kind: str, me: str, to: str, body: dict) -> tuple[dict, str, Path]:
+    """The next envelope to a peer, signed, its seq counted in team/federation/<peer>/sent-seq and its line appended
+    to the outbox; the caller holds the pack lock."""
     counter = f"federation/{to}/sent-seq"
     outbox = f"{team.env_dir().relative_to(team.team_dir()).as_posix()}/federation/outbox/{to}.jsonl"
     try:
@@ -698,21 +740,13 @@ def cmd_pack(args: list[str]) -> None:
     env["sig"] = sign(env, signing_key())
     try:
         store(counter, f"{seq}\n")
-    except Refused as why:
-        die(str(why))
-    line = json.dumps(env, ensure_ascii=False) + "\n"
-    try:
         target = safe_target(outbox)
     except Refused as why:
         die(str(why))
+    line = json.dumps(env, ensure_ascii=False) + "\n"
     target.parent.mkdir(parents=True, exist_ok=True)
     team.put(target, line, "a")
-    if opts.get("-o"):
-        if Path(opts["-o"]).resolve() != target.resolve():  # -o naming the outbox itself would write the line twice
-            team.put(Path(opts["-o"]), line, "a")
-        team.say(f"federate: {kind} {env['id']} for {to} appended to {opts['-o']}", err=True)
-    else:
-        team.say(line.rstrip("\n"))
+    return env, line, target
 
 
 def checked(file: str) -> tuple[list[tuple[int, dict]], int]:
@@ -828,8 +862,8 @@ def mirror() -> Path:
     return path
 
 
-def git(*args: str, data: bytes | None = None, bare: bool = True,
-        stamp: dict | None = None) -> subprocess.CompletedProcess:
+def git(*args: str, data: "bytes | None" = None, bare: bool = True,
+        stamp: "dict | None" = None) -> subprocess.CompletedProcess:
     """git with argv only: no system or global config, an empty read-only hooks folder, no fsmonitor, no ext::."""
     folder = fed_dir()
     empty, hooks = folder / "git-empty-config", folder / "git-no-hooks"

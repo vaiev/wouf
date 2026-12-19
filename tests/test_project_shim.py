@@ -181,7 +181,7 @@ class ShimTest(unittest.TestCase):
         source = PROJECT.read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"def (classify|configured_words|brief_problems|fields|sections)\b", source))
         self.assertIn('importlib.import_module(f"teamlib.{name}")', source)
-        self.assertLess(len(source.splitlines()), 200)
+        self.assertLess(len(source.splitlines()), 220)  # 200, and the isolated start (T-43)
 
 
 class ReviewFloorTest(unittest.TestCase):

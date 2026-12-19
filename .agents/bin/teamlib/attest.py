@@ -220,6 +220,42 @@ def flow_gate(head: str, base: str, events: dict) -> bool:
     return any(data.get("head") == head and data.get("base", base) == base for data in events["gates"])
 
 
+def sync_events(task: str) -> list:
+    """The data of the lead's flow.sync events of the task (team flow TASK --sync), oldest first, each of exactly its
+    shape: the task's own id and 40-hex old base, new base and merge. Another actor's is never read."""
+    return [e["data"] for e in lead_events() if e.get("kind") == "flow.sync" and e.get("task") == task
+            and synced(task, e["data"])]
+
+
+def synced(task: str, data: dict) -> bool:
+    """Whether data is a flow.sync event's of the task: exactly task, old, new and merge, the ids 40-hex."""
+    keys = {"task", "old", "new", "merge"}
+    return set(data) == keys and data["task"] == task and \
+        all(isinstance(data[k], str) and HEX40.fullmatch(data[k]) for k in keys - {"task"})
+
+
+def flow_base(repo: str, base: str, reviewed: str, life: list) -> None:
+    """The open flow's base as change.base, anchored in the lead's events and in git (open_flow has compared
+    state.json with what the events hold): after a sync since the newest start, its merge must have that base as
+    its second parent and be in the reviewed head; with a start event that holds a base, that base is the flow's;
+    a flow started before start events held one keeps the git anchor of before: no sync, and change.base on the
+    reviewed head's first-parent line."""
+    since = life_since_start(life)
+    syncs = [data for kind, data in since if kind == "sync"]
+    if syncs:
+        merge = syncs[-1]["merge"]
+        if git_out(repo, "rev-parse", "-q", "--verify", f"{merge}^2") != base or \
+                git_out(repo, "merge-base", "--is-ancestor", merge, reviewed) is None:
+            refuse("change.base: the merge of the newest lead flow.sync event is no merge of it into the reviewed "
+                   "head")
+        return
+    if held_base(life):
+        return
+    if base not in (git_out(repo, "rev-list", "--first-parent", reviewed) or "").split():
+        refuse("change.base is not on the reviewed head's first-parent line and no lead flow.sync event moved the "
+               "flow's base to it (main merged by hand: take it in with team flow TASK --sync)")
+
+
 # ---------------------------------------------------------------- the records
 
 def lead_events() -> list:
@@ -526,12 +562,93 @@ def repo_of(task: str, given) -> str:
     return str(given or read_json(flow_dir(task) / "state.json").get("repo") or PROJECT)
 
 
-def open_flow(flow: dict) -> dict:
-    """The flow as evidence of a landing: a closed flow (state.json holds a `closed` object) is history, not evidence,
-    so it is none, and build reads as without a flow: base and gate from gate.json, runs and rounds from the run
-    events. The lead may drive a task by hand after its flow closed; the closed flow's base and steps are not that
-    landing's."""
-    return {} if isinstance(flow.get("closed"), dict) else flow
+CLOSE_EVENT = {"kind": "end", "status": "closed"}  # the data of the flow.step event team flow TASK --close writes
+
+
+# The trust boundary of a flow as evidence (Claude, 2026-12-18): state.json is never evidence of a flow's lifecycle or
+# base; the lead's own event stream is. team flow writes the base a flow starts from into its start event, --sync
+# its new base into a flow.sync event, --close its close event; attest takes the newest of them and only compares
+# state.json's base and status with it, and a mismatch refuses. A stated limit, not a bug: attest trusts the lead's
+# event stream, so whoever can write the lead's log can forge a flow's history.
+
+
+def open_flow(task: str, flow: dict) -> tuple:
+    """(the flow as evidence of a landing, the lead's events that make its life). The newest of the lead's start,
+    sync and close events of the task decides: a close makes the flow history, not evidence, and build reads as
+    without a flow (base and gate from gate.json, runs and rounds from the run events: the lead may drive a task by
+    hand after its flow closed); otherwise state.json must hold the flow open, on the base those events hold
+    (held_base). A task whose events hold no flow has none: a state.json of its own is refused."""
+    life = flow_life(task)
+    return flow_shown(task, flow, life), life
+
+
+def flow_shown(task: str, flow: dict, life: list) -> dict:
+    """state.json compared with the lead's events (life): the open flow it holds, or {} where the events hold none."""
+    shown = flow if flow and not shown_closed(flow) else {}
+    if not open_in(task, life):
+        if flow and flow.get("status") != "closed":  # held closed: any status but closed disagrees
+            refuse(NOT_OPEN[bool(life)])
+        return {}
+    held = held_base(life)
+    if not shown or (held and shown.get("base") != held):
+        refuse(NOT_SHOWN if not shown else NOT_HELD)
+    return shown
+
+
+def shown_closed(flow: dict) -> bool:
+    """Whether state.json shows the flow closed: its status, or a closed record."""
+    return flow.get("status") == "closed" or isinstance(flow.get("closed"), dict)
+
+
+NOT_OPEN = {True: "the lead's events closed the flow of the task, but state.json holds it open (edited by hand)",
+            False: "state.json holds a flow of the task that the lead's events do not hold"}
+NOT_SHOWN = ("state.json holds no flow (missing, empty, unreadable or closed), but the lead's events hold an open "
+             "flow of the task")
+NOT_HELD = ("state.json's base is not the base the lead's events hold for the flow (its start event, or the newest "
+            "lead flow.sync since it)")
+
+
+def open_in(task: str, life: list) -> bool:
+    """Whether the lead's events hold an open flow of the task: its newest start, sync or close is no close; a flow of
+    before start events, by its flow.step events alone."""
+    return life[-1][0] != "close" if life else stepped(task)
+
+
+def flow_life(task: str) -> list:
+    """The lead's events of the task that make a flow's life, oldest first, as (kind, data): "start" (team flow and
+    a restart write the base it starts from), "sync" (of sync_events' shape) and "close" (team flow TASK --close)."""
+    life = []
+    for event in lead_events():
+        data = event["data"]
+        if event.get("task") != task:
+            continue
+        if event.get("kind") == "flow.step" and (data == CLOSE_EVENT or data.get("kind") == "start"):
+            life.append(("close" if data == CLOSE_EVENT else "start", data))
+        elif event.get("kind") == "flow.sync" and synced(task, data):
+            life.append(("sync", data))
+    return life
+
+
+def life_since_start(life: list) -> list:
+    """The flow's life from its newest start on (all of it without one)."""
+    starts = [at for at, (kind, _) in enumerate(life) if kind == "start"]
+    return life[starts[-1]:] if starts else life
+
+
+def held_base(life: list) -> str | None:
+    """The base the lead's events hold for an open flow: the new base of the newest flow.sync since its newest start,
+    else that start's base; None where no event holds one (a flow started before start events held its base)."""
+    since = life_since_start(life)
+    syncs = [data["new"] for kind, data in since if kind == "sync"]
+    if syncs:
+        return syncs[-1]
+    base = since[0][1].get("base") if since and since[0][0] == "start" else None
+    return base if isinstance(base, str) and HEX40.fullmatch(base) else None
+
+
+def stepped(task: str) -> bool:
+    """Whether the lead's events hold any flow.step of the task (a flow of before start events wrote its steps)."""
+    return any(e.get("kind") == "flow.step" and e.get("task") == task for e in lead_events())
 
 
 def authority_of(task: str, reviewed: str) -> dict:
@@ -574,12 +691,14 @@ def build(ini, task: str, o: dict, schema: str | None = None) -> dict:
     schema = receipt.schema_of(None, schema)  # v1 without one; any other name is refused
     v2 = schema == receipt.SCHEMA_V2
     flow = read_json(flow_dir(task) / "state.json")
-    evident = open_flow(flow)
+    evident, life = open_flow(task, flow)
     reviewed, landed = sha1(o["--reviewed"], "--reviewed"), sha1(o["--landed"], "--landed")
     base = evident.get("base") if evident else read_json(env_dir() / "gate" / task / "gate.json").get("base")
     base = sha1(base, "change.base")
     repo = repo_of(task, o["--repo"])
     change = change_of(str(repo), base, reviewed, landed, o["--pr"])
+    if evident:
+        flow_base(str(repo), base, reviewed, life)
     events = run_events(task)
     gate = gate_of(evident, task, reviewed, base, events)
     runs, rounds = flow_records(ini, task, evident, reviewed, events, v2)

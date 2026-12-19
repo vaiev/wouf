@@ -30,7 +30,9 @@ PACKAGES = "ABCDEFGHIJKLMNOPQRS"
 WRITTEN = {"CHANGELOG.md": "above 0.2.1", "SECURITY.md": None, "docs/RECEIPTS.md": "## Checking without WOUF",
            "docs/guide/first-ten-minutes.md": None, "docs/FEDERATION.md": None, "docs/ROADMAP.md": None,
            "docs/DESIGN.md": None, "docs/guide/overview.md": None, "docs/guide/limits.md": None,
-           "docs/guide/SOURCES.md": None, "site/docs.html": None, "site/changelog.html": "above 0.2.1"}
+           "docs/guide/SOURCES.md": None, "site/docs.html": None, "site/changelog.html": "above 0.2.1",
+           # site/docs.html was the whole guide when this package wrote it; it is one page for each part now
+           "site/docs-first-ten-minutes.html": None, "site/docs-limits.html": None, "site/docs-sources.html": None}
 
 # The body of the section `## [0.2.2] - DATE`, after its heading line and up to `## [0.2.1]`, line by line. A long
 # line is a string split at blanks; "{date}" stands for the date of the heading.
@@ -705,6 +707,47 @@ class OtherTextTest(unittest.TestCase):
         self.assertGreaterEqual(len(items), 10)
         for item in items:
             self.assertRegex(item, r"`[\w./-]+::\w+`", item[:60])
+
+
+# The key proxy's line of T-34 (step 9 of docs/plans/KEY-PROXY.md) under `## [0.2.4]`, `### Added`, byte for byte,
+# and its rendering in site/changelog.html (scripts/build_site_docs.py). It stood in Unreleased until the 0.2.4
+# release notes (T-44) moved it, unchanged, into the 0.2.4 section, whose heading may say `2026-12-DD` or a real date.
+KEY_PROXY_LINE = (
+    '- The key proxy in `bwrap` mode, behind the switch `[egress] keys = proxy`, which is off by default: '
+    '`docs/DESIGN.md` says where the real key lives (the key proxy process only), what the bot gets (a dummy key and '
+    'a base URL), what `team doctor` says and what a run records (`egress.keys` in run.json, '
+    '`[budget] requests_per_run` as over budget, the model calls in `team result`); the shipped `config.ini` '
+    'documents `[egress] keys`, `[egress] key_proxy`, `[budget] requests_per_run` and `[runner.X] key_route` in '
+    'comments and sets none of them; INSTALL.md copies `key_proxy.py` beside `egress_proxy.py` with the switch on; '
+    'and `.agents/upgrade/0.2.4.md` says that nothing changes until a team sets the switch, how to set it and what '
+    'it refuses then (T-34).')
+
+
+class KeyProxyEntryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        text = read("CHANGELOG.md")
+        self.release = section(text, re.search(r"^## \[0\.2\.4\] - (2026-12-DD|\d{4}-\d{2}-\d{2})$", text, re.M)[0])
+
+    def test_the_line_stands_once_under_0_2_4_added(self) -> None:
+        added = section(self.release, "### Added")
+        self.assertEqual(added.splitlines().count(KEY_PROXY_LINE), 1)
+        self.assertEqual(read("CHANGELOG.md").count("(T-34)"), 1)
+        self.assertTrue(KEY_PROXY_LINE.endswith("(T-34)."))
+
+    def test_the_line_says_the_switch_is_off_and_names_no_value(self) -> None:
+        lowered = KEY_PROXY_LINE.lower()
+        self.assertIn("which is off by default", lowered)
+        for word in BANNED + NEVER + ("on by default",):
+            self.assertNotIn(word, lowered)
+        for dash in DASHES:
+            self.assertNotIn(dash, KEY_PROXY_LINE)
+
+    def test_the_site_changelog_shows_the_line(self) -> None:
+        html = read("site/changelog.html")
+        for piece in ("<code>[egress] keys = proxy</code>, which is off by default", "<code>key_proxy.py</code>",
+                      "(T-34)."):
+            with self.subTest(piece=piece):
+                self.assertEqual(html.count(piece), 1)
 
 
 if __name__ == "__main__":

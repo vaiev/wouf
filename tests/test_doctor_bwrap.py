@@ -42,6 +42,8 @@ class FirstBotDoctorTest(unittest.TestCase):
 
     def trial(self, argv, **kwargs):
         code = 0
+        if argv[0] == 'git':
+            return subprocess.CompletedProcess(argv, 0, stdout=b'git version 2.47.3', stderr=b'')
         if argv[0] == 'bwrap':
             code = 0 if self.usable else 1
             if 'command -v' in ' '.join(argv):
@@ -89,6 +91,89 @@ class FirstBotDoctorTest(unittest.TestCase):
             (project / 'proxy.py').write_text('# synthetic proxy stand-in\n')
             self.ini['egress']['proxy'] = 'proxy.py'
             self.assertEqual(self.doctor()[0], 0)
+
+    EGRESS_OK = 'ok   egress proxy\n'
+    EGRESS_FIX = ('fix  egress proxy\n     → copy egress_proxy.py from the egress-proxy tool into this project and set '
+                  '[egress] proxy (a regular file in it: no link or .. is followed)\n')
+
+    def proxy_project(self):
+        project, outside = self.root / 'project', self.root / 'proxy.py'
+        project.mkdir()
+        outside.write_text('# synthetic proxy stand-in\n')
+        (project / 'proxy.py').write_text('# synthetic proxy stand-in\n')
+        (project / 'linked.py').symlink_to(outside)
+        mock = patch.object(core, 'PROJECT', project)
+        mock.start()
+        self.addCleanup(mock.stop)
+        return outside
+
+    def test_offline_checks_a_set_proxy_file_in_the_project_for_the_login(self):
+        self.proxy_project()
+        self.ini['egress'] = {'proxy': 'proxy.py'}
+        code, text = self.doctor()
+        self.assertEqual(code, 0, text)
+        self.assertIn('ok   egress proxy for the login: proxy.py\n', text)
+        self.assertNotIn('fix  egress proxy', text)
+
+    def test_offline_refused_proxy_is_one_item_naming_the_login(self):
+        outside = self.proxy_project()
+        for name in ('linked.py', 'missing.py', '../proxy.py', str(outside), '..'):
+            with self.subTest(name=name):
+                self.ini['egress'] = {'proxy': name}
+                code, text = self.doctor()
+                self.assertEqual(code, 1, text)
+                self.assertEqual(text.count('fix  egress proxy'), 1, text)
+                self.assertIn(f'fix  egress proxy for the login: {name}\n', text)
+                fix = text.split(f'for the login: {name}\n', 1)[1].splitlines()[0]
+                for words in ('team bot login', "runner's hosts only through it", 'egress_proxy.py',
+                              "catalog's egress-proxy tool", 'a regular file', 'no link or ..'):
+                    self.assertIn(words, fix)
+                self.assertIn('1 item(s) to fix', text)
+
+    def test_offline_refused_proxy_is_counted_and_doctor_goes_on(self):
+        self.proxy_project()
+        self.ini['egress'] = {'proxy': 'linked.py'}
+        with patch.object(status, 'read_json', return_value={'skipped': ['synthetic-install']}):
+            code, text = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn("prefix skipped 'synthetic-install'", text)
+        self.assertIn('2 item(s) to fix', text)
+
+    def test_offline_proxy_name_is_shown_escaped(self):
+        self.proxy_project()
+        self.ini['egress'] = {'proxy': 'proxy\x1b[2J.py'}
+        code, text = self.doctor()
+        self.assertEqual(code, 1, text)
+        self.assertNotIn('\x1b', text)
+        self.assertIn('fix  egress proxy for the login: proxy\\x1b[2J.py\n', text)
+
+    def test_offline_empty_proxy_says_nothing(self):
+        self.proxy_project()
+        for proxy in (None, ''):
+            with self.subTest(proxy=proxy):
+                if proxy is None:
+                    self.ini.remove_section('egress')
+                else:
+                    self.ini['egress'] = {'proxy': proxy}
+                code, text = self.doctor()
+                self.assertEqual(code, 0, text)
+                self.assertNotIn('egress proxy', text)
+
+    def test_egress_proxy_check_is_unchanged(self):
+        outside = self.proxy_project()
+        self.ini['environment']['network'] = 'egress'
+        self.ini['egress'] = {'proxy': 'proxy.py'}
+        code, text = self.doctor()
+        self.assertEqual(code, 0, text)
+        self.assertIn(self.EGRESS_OK, text)
+        self.assertNotIn('for the login', text)
+        for name in ('', 'linked.py', 'missing.py', '../proxy.py', str(outside), '..'):
+            with self.subTest(name=name):
+                self.ini['egress']['proxy'] = name
+                code, text = self.doctor()
+                self.assertEqual(code, 1, text)
+                self.assertIn(self.EGRESS_FIX, text)
+                self.assertEqual(text.count('egress proxy'), 1, text)
 
     def test_bwrap_checks_each_bots_login(self):
         self.ini['runner.fake'].update({'auth': 'login', 'login_check': 'test -s "$HOME/.fake/login"'})

@@ -57,35 +57,7 @@ html { scroll-padding-top: 104px; }
   .site-links a { flex: 1; justify-content: center; min-height: var(--size-target); }
 }
 
-/* ── hero (home only): the whole first screen, its own sky that fades into the page's field as it scrolls
-   away; the title, a cue on and the demo ── */
-.sky { position: absolute; top: 0; left: 0; right: 0; height: 130svh; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(60% 45% at 72% 38%, color-mix(in oklch, var(--primary) 30%, transparent), transparent 72%),
-    radial-gradient(50% 40% at 12% 18%, color-mix(in oklch, var(--field-2) 70%, transparent), transparent 70%),
-    linear-gradient(180deg, color-mix(in oklch, var(--primary) 16%, var(--surface)) 0%, color-mix(in oklch, var(--primary) 8%, var(--surface)) 55%, transparent 100%); }
 .hero { min-height: 0; grid-template-columns: minmax(0, 1fr); }
-.home-hero { min-height: calc(100svh - 100px); align-content: center; gap: var(--space-12); padding-block: var(--space-12) var(--space-16); }
-@media (max-width: 859px) { .home-hero { min-height: calc(100svh - 60px - 2 * var(--size-float-gap) - var(--space-6)); gap: var(--space-10); padding-block: var(--space-10) var(--space-12); } }
-/* from 860px the title column is wide enough for the title to read in three or four lines; from 1100px, beside
-   the demo, it takes the larger share and the title a step smaller */
-@media (min-width: 1100px) { .home-hero { grid-template-columns: 6fr 5fr; gap: var(--space-16); } }
-.home-hero .hero-copy { gap: var(--space-8); max-width: 34ch; }
-@media (min-width: 860px) { .home-hero .hero-copy { max-width: 36rem; } }
-.home-hero h1 { font-size: var(--fs-display-m); line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; }
-@media (min-width: 1100px) { .home-hero h1 { font-size: clamp(44px, 2.5vw + 18px, 56px); } }
-/* the claim is the title; what you do with WOUF follows as a calmer line, close to it */
-.home-hero .hero-title { display: grid; gap: var(--space-5); }
-.hero-sub { max-width: 32ch; color: var(--on-surface-variant); font: 400 var(--fs-title-l) / 1.4 var(--font-ui); text-wrap: pretty; }
-/* the cue on to how it works, beside the demo; on one column the demo itself follows the title */
-.hero-cue { display: none; align-items: center; gap: var(--space-2); min-height: var(--size-target); color: var(--on-surface-variant); font: 500 var(--fs-body-l) / 1.3 var(--font-ui); text-decoration: none; }
-.hero-cue:hover { color: var(--on-surface); }
-.hero-cue .icon { color: var(--primary); }
-@media (min-width: 1100px) { .hero-cue { display: inline-flex; } }
-@media (prefers-reduced-motion: no-preference) {
-  .hero-cue .icon { animation: cue-nudge 2.4s var(--spring-effects) infinite; }
-}
-@keyframes cue-nudge { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(4px); } }
 /* the emblem: a glass squircle that slowly breathes between two shapes, part of the title's lockup */
 .emblem { display: grid; place-items: center; width: 64px; height: 64px; flex: none; border-radius: var(--shape-xl); }
 .emblem img { width: 40px; height: 40px; }
@@ -119,6 +91,8 @@ html { scroll-padding-top: 104px; }
 .msg-ask p { box-shadow: inset 3px 0 0 var(--primary); }
 .msg-done p { background: color-mix(in oklch, var(--ok) 16%, var(--surface-container)); }
 .msg-done .who { color: var(--ok); }
+/* v8's patterns.css paints .msg itself as a bubble; here the bubble is the <p>, so the line stays bare */
+.demo .msg { padding: 0; border-radius: 0; background: none; }
 .demo-compose { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5); border-radius: var(--shape-full); background: var(--surface-container-low); border: 1px solid var(--outline-variant); font: 500 var(--fs-body-m) / 1.4 var(--font-plex-mono); }
 .demo-prompt { color: var(--primary); }
 .demo-typed { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -132,10 +106,18 @@ html { scroll-padding-top: 104px; }
   .demo[data-ready] .msg { transition: opacity var(--dur-spatial) var(--spring-spatial), translate var(--dur-spatial) var(--spring-spatial); }
   .demo[data-ready]:not([data-still]) .msg:not([data-shown]) { translate: 0 12px; }
 }
+/* phones: the composer follows the choices, so what you say is typed where you look, and the lines sit closer */
+@media (max-width: 859px) {
+  .demo { padding: var(--space-4); gap: var(--space-4); }
+  .demo-bar { order: -2; }
+  .demo-compose { order: -1; min-height: 52px; }
+  .demo-dialog { gap: var(--space-3); }
+  .msg p { padding: var(--space-2) var(--space-3); font-size: var(--fs-body-m); }
+}
 
 /* ── bands: flat glass in one defined colour (no gradient, no light edge, no shadow), generous, with wide
-   air between them so each one locks in clearly. Inside, structure comes from space, type and hairlines, never cards. ── */
-.deck { display: grid; gap: var(--space-16); }
+   air between them so each one stands clearly. Inside, structure comes from space, type and hairlines, never cards. ── */
+.deck { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-16); }
 @media (min-width: 860px) { .deck { gap: var(--space-24); } }
 .band { --band-tone: color-mix(in oklch, var(--primary) 5%, var(--surface-container-low));
   position: relative; padding-block: var(--space-12); padding-inline: var(--space-5); border-radius: var(--shape-xl-inc);
@@ -149,31 +131,11 @@ html { scroll-padding-top: 104px; }
 .band-head:last-child { margin-bottom: 0; }
 .band-kicker { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); color: var(--on-surface-variant); font: 500 var(--fs-label-l) / 1.3 var(--font-ui); }
 .band p { max-width: 60ch; }
+/* a long token (a key fingerprint, a command) breaks where it must instead of widening the page on a phone */
+.band code, .prose code { overflow-wrap: anywhere; }
 .band > p + p, .band > figure + p { margin-top: var(--space-4); }
 .band-more { margin-top: var(--space-8); }
 .band-more a, .finale .cluster a:not(.btn) { display: inline-flex; align-items: center; min-height: var(--size-target); }
-
-/* ── the lock (js/site.js marks .deck[data-lock] where scroll timelines exist and motion is welcome): each
-   band but the last sticks once it is fully in view, at --lock-top (100px under the bar, or, for a band taller
-   than the window, where its own end meets the bottom), so nothing of it is ever out of reach. The next band,
-   higher in the stack, slides over it, and the one beneath recedes: smaller, dimmer, softly blurred, driven by
-   the next band's entry. While keyboard focus is in the deck, nothing sticks. Without scroll timelines, without
-   the script and with reduced motion the bands are a calm, still column. ── */
-.deck > .band:nth-child(1) { z-index: 1; } .deck > .band:nth-child(2) { z-index: 2; view-timeline-name: --band-2; }
-.deck > .band:nth-child(3) { z-index: 3; view-timeline-name: --band-3; } .deck > .band:nth-child(4) { z-index: 4; view-timeline-name: --band-4; }
-.deck > .band:nth-child(5) { z-index: 5; view-timeline-name: --band-5; }
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) and (timeline-scope: --band-2) {
-    .deck[data-lock] { timeline-scope: --band-2, --band-3, --band-4, --band-5; }
-    .deck[data-lock] > .band:not(:last-child) { position: sticky; top: var(--lock-top, 100px); transform-origin: 50% 0%; animation: band-recede linear both; animation-range: entry 0% entry 100%; }
-    .deck[data-lock] > .band:nth-child(1) { animation-timeline: --band-2; }
-    .deck[data-lock] > .band:nth-child(2) { animation-timeline: --band-3; }
-    .deck[data-lock] > .band:nth-child(3) { animation-timeline: --band-4; }
-    .deck[data-lock] > .band:nth-child(4) { animation-timeline: --band-5; }
-    .deck[data-lock]:has(:focus-visible) > .band { position: relative; top: auto; animation: none; }
-  }
-}
-@keyframes band-recede { from { transform: none; filter: none; } to { transform: scale(0.95); filter: blur(3px) brightness(0.62); } }
 
 /* how it works and get started: a path without numbers, one hairline between the steps */
 .path { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
@@ -199,14 +161,12 @@ kbd { padding: 1px 6px; border-radius: var(--shape-xs); background: var(--surfac
 .setup .copyline { padding: var(--space-4) var(--space-3) var(--space-4) var(--space-5); }
 .setup .copyline p { font-size: var(--fs-body-l); }
 
-/* five strengths and limits: rows with a hairline, two-up from 960px */
-.strengths, .limits { display: grid; margin: 0; padding: 0; list-style: none; column-gap: var(--space-10); }
-.strengths > li, .limits > li { display: grid; gap: var(--space-2); align-content: start; padding-block: var(--space-6); border-top: 1px solid var(--outline-variant); }
-.strengths > li p, .limits > li p { color: var(--on-surface-variant); max-width: 52ch; }
+/* limits: rows with a hairline, two-up from 960px */
+.limits { display: grid; margin: 0; padding: 0; list-style: none; column-gap: var(--space-10); }
+.limits > li { display: grid; gap: var(--space-2); align-content: start; padding-block: var(--space-6); border-top: 1px solid var(--outline-variant); }
+.limits > li p { color: var(--on-surface-variant); max-width: 52ch; }
 @media (min-width: 960px) {
-  .strengths, .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .strengths > li:first-child { grid-column: 1 / -1; }
-  .strengths > li:first-child h3 { font-size: var(--fs-headline-m); }
+  .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* it builds itself: three real log lines, then the sentence once more */

@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import io
 import importlib.machinery
+import importlib.util
 
 from teamlib.core import *  # noqa: F401,F403
 
@@ -198,7 +199,9 @@ def cmd_import(args: list[str]) -> None:
             die(f"refusing {shown_file}: unsupported migration format")
         allowed = ("events/", "practice/", "flows/", "env/goals/", "env/lead/")
         payload = {rel: data for rel, data in files.items() if rel.startswith(prefix)}
-        log = importlib.machinery.SourceFileLoader("wouf_migration_events", str(PACK / "bin" / "log")).load_module()
+        loader = importlib.machinery.SourceFileLoader("wouf_migration_events", str(PACK / "bin" / "log"))
+        log = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(log)
         for rel, data in payload.items():
             target = rel[len(prefix):]
             if not target.startswith(allowed) or target in files or masked_parts(Path(target).parts) != Path(target).parts:

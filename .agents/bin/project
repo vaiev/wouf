@@ -13,17 +13,34 @@ Usage:
                                                  each (brief, dependencies, gate on the head, approvals)
 
 The guesses are keyword rules, not judgement: the lead reads the brief and fixes it before dispatch.
+It runs isolated: started without -I, it re-executes itself with python3 -I before it imports anything, and
+its own folder is not on sys.path: it loads its companions by their path.
 """
 
-from __future__ import annotations
-
-import importlib.util
-import json
-import re
-import subprocess
+import os
 import sys
-from importlib.machinery import SourceFileLoader
-from pathlib import Path
+
+
+def _isolate() -> None:
+    """Run as a script without -I, re-execute this file with the same interpreter, -I (-B too without bytecode writes)
+    and the same arguments: stdin, output and exit code are the new process's. Only sys and os are used before."""
+    if __name__ != "__main__" or sys.flags.isolated:
+        return
+    flags = ["-I", "-B"] if sys.flags.dont_write_bytecode else ["-I"]
+    try:
+        os.execv(sys.executable, [sys.executable, *flags, os.path.realpath(__file__), *sys.argv[1:]])
+    except Exception as error:  # noqa: BLE001 - whatever stops the re-exec stops the helper, never run unisolated
+        sys.exit(f"project: cannot run isolated ({type(error).__name__})")
+
+
+_isolate()
+
+import importlib.util  # noqa: E402 - only after the helper runs isolated
+import json  # noqa: E402
+import re  # noqa: E402
+import subprocess  # noqa: E402
+from importlib.machinery import SourceFileLoader  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 
 def helper(name: str):

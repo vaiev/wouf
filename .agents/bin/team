@@ -34,21 +34,46 @@ How bots run (mode = container): one image for the whole team holds the agent CL
 its own storage volume; a container exists only while a bot works on a task. Nothing of this folder or this
 computer is mounted: briefs, inputs and a git bundle are copied in, results, logs and commits copied out.
 Keys reach the bot through the container's standard input for one run and are masked in the output.
+It runs isolated: started without -I, it re-executes itself with python3 -I before it imports anything (not
+inside a caller that already loaded this pack's teamlib), and its folder is not on sys.path: teamlib loads by path.
 """
 
-from __future__ import annotations
-
-import importlib
 import os
-import re
 import sys
-import traceback
-from pathlib import Path
+
+
+def _packs_teamlib_loaded() -> bool:
+    """A caller loaded our teamlib (an older pack's update doctor): it ran our code, a re-exec would lose its patch."""
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "teamlib")
+    paths = getattr(sys.modules.get("teamlib"), "__path__", None) or []
+    return [os.path.realpath(p) for p in paths] == [lib]
+
+
+def _isolate() -> None:
+    """Run as a script without -I, re-execute this file with the same interpreter, -I (-B too without bytecode writes)
+    and the same arguments: stdin, output and exit code are the new process's. Only sys and os are used before."""
+    if __name__ != "__main__" or sys.flags.isolated or _packs_teamlib_loaded():
+        return
+    flags = ["-I", "-B"] if sys.flags.dont_write_bytecode else ["-I"]
+    try:
+        os.execv(sys.executable, [sys.executable, *flags, os.path.realpath(__file__), *sys.argv[1:]])
+    except Exception as error:  # noqa: BLE001 - whatever stops the re-exec stops the helper, never run unisolated
+        sys.exit(f"team: cannot run isolated ({type(error).__name__})")
+
+
+_isolate()
+
+import importlib  # noqa: E402 - only after the helper runs isolated
+import importlib.util  # noqa: E402
+import re  # noqa: E402
+import traceback  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 sys.dont_write_bytecode |= sys.argv[1:2] in (["update"], ["--version"])  # Preview imports must be read only.
-# Load only the adjacent teamlib; check preloaded modules before importing core, which executes code.
+# Load only the adjacent teamlib, by its path; check preloaded modules before importing core, which executes code.
+# This folder is never put on sys.path: no module here can take a standard-library name, not even an optional one
+# (msvcrt) that the standard library looks for only where it exists.
 TEAMLIB = Path(__file__).resolve().parent / "teamlib"
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def pack_module(name: str, module) -> bool:
@@ -64,6 +89,11 @@ REFUSED = "team: refused: teamlib is not the copy next to this team"
 for _name, _module in list(sys.modules.items()):
     if (_name == "teamlib" or _name.startswith("teamlib.")) and not pack_module(_name, _module):
         sys.exit(REFUSED)
+if "teamlib" not in sys.modules:  # the package by its path: a teamlib earlier on sys.path is never imported
+    _spec = importlib.util.spec_from_file_location("teamlib", TEAMLIB / "__init__.py",
+                                                   submodule_search_locations=[str(TEAMLIB)])
+    sys.modules["teamlib"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["teamlib"])
 from teamlib import core  # noqa: E402
 from teamlib.core import *  # noqa: E402,F401,F403
 

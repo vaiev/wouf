@@ -5,12 +5,14 @@ waits for the lead. Without [budget] nothing changes. Runs go through a fake eng
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,9 +39,67 @@ def receipt(when: datetime, signal: str, cost: str, task: str = "T-9") -> str:
                        "signal": signal, "ref": "", "cost": cost}) + "\n"
 
 
+def clock() -> datetime:
+    """The test's "now" (UTC): today(), every midnight and day the tests compute, and the guard read this one."""
+    return datetime.now(timezone.utc)
+
+
 def today(**delta) -> datetime:
-    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = clock().replace(hour=0, minute=0, second=0, microsecond=0)
     return start + timedelta(minutes=1, **delta)
+
+
+def next_midnight() -> datetime:
+    return clock().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+
+class DayTestCase(unittest.TestCase):
+    """For a one_utc_day test, unittest's setUp is a no-op: the guard calls the real one inside its retry."""
+
+    def run(self, result=None):
+        if not getattr(getattr(self, self._testMethodName, None), "one_utc_day", False):
+            return super().run(result)
+        own = self.__dict__.get("setUp")
+        self.day_set_up, self.setUp = self.setUp, lambda: None
+        try:
+            return super().run(result)
+        finally:
+            if own is None:
+                del self.setUp
+            else:
+                self.setUp = own
+
+
+def one_utc_day(body):
+    """A test that reads "today" on both sides: in the test, by clock(), and in the run, by its own (real) clock,
+    in a subprocess too. The UTC day is noted before setUp and after the body; when it changed, the attempt counts
+    for nothing whatever its outcome, a failing setUp included: cleanups run, setUp runs again and the body runs
+    again, once, its outcome as is. A failure within one UTC day is raised as is."""
+
+    @functools.wraps(body)
+    def guarded(self: DayTestCase) -> None:
+        set_up = getattr(self, "day_set_up", None)
+        if set_up is None:
+            raise TypeError(f"{type(self).__name__} is not a DayTestCase: setUp is outside the guard")
+        before, set_up_done = clock().date(), False
+        try:
+            set_up()
+            set_up_done = True
+            body(self)
+        except Exception:
+            if clock().date() == before:
+                raise
+        else:
+            if clock().date() == before:
+                return
+        if set_up_done:
+            self.tearDown()
+        self.doCleanups()
+        set_up()
+        body(self)
+
+    guarded.one_utc_day = True
+    return guarded
 
 
 def setUpModule() -> None:
@@ -47,7 +107,7 @@ def setUpModule() -> None:
     isolate_wouf_env()
 
 
-class TokensTodayTest(unittest.TestCase):
+class TokensTodayTest(DayTestCase):
     """The day's sum from the lead's receipts: today's (UTC) only, per bot by the signal's first word."""
 
     def setUp(self) -> None:
@@ -59,6 +119,7 @@ class TokensTodayTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    @one_utc_day
     def test_today_per_bot_and_all(self) -> None:
         (self.team / "logs" / "lead.jsonl").write_text(
             receipt(today(), "worker returned, branch wouf/T-9", "tokens=10/20/30/40")
@@ -99,7 +160,7 @@ class TokensTodayTest(unittest.TestCase):
             self.assertIn("a number of tokens", err.getvalue())
 
 
-class BudgetRunTest(unittest.TestCase):
+class BudgetRunTest(DayTestCase):
     """team run through a fake engine, with today's receipts written first."""
 
     def setUp(self) -> None:
@@ -159,8 +220,7 @@ class BudgetRunTest(unittest.TestCase):
         self.assertFalse(self.started(), "the bot was not started")
         result = self.result()
         self.assertEqual((result["state"], result["error"]), ("skipped", why))
-        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        self.assertEqual(result["until"], midnight.isoformat(timespec="seconds"))
+        self.assertEqual(result["until"], next_midnight().isoformat(timespec="seconds"))
         self.assertIn(why, done.stderr)
         shown = self.p.team("result", "worker", "T-1")
         self.assertEqual(shown.returncode, 4, shown.stdout + shown.stderr)
@@ -180,6 +240,7 @@ class BudgetRunTest(unittest.TestCase):
         self.assertEqual(self.wait_receipt(signal="worker returned")["signal"], "worker returned")
         self.assertNotIn("budget", done.stdout + done.stderr)
 
+    @one_utc_day
     def test_under_per_day_the_run_starts(self) -> None:
         self.budget("per_day = 1000")
         self.spent(("review returned", "tokens=100/200/300/399"))
@@ -188,16 +249,19 @@ class BudgetRunTest(unittest.TestCase):
         self.assertTrue(self.started())
         self.assertEqual(self.result()["state"], "done")
 
+    @one_utc_day
     def test_at_per_day_the_run_is_skipped(self) -> None:
         self.budget("per_day = 1000")
         self.spent(("review returned", "tokens=100/200/300/400"))
         self.assert_skipped(self.run_worker(), "over budget: 1000/1000 tokens today")
 
+    @one_utc_day
     def test_over_per_day_the_run_is_skipped(self) -> None:
         self.budget("per_day = 1000")
         self.spent(("review returned", "tokens=100/200/300/400"), ("worker returned", "tokens=1/0/0/0"))
         self.assert_skipped(self.run_worker(), "over budget: 1001/1000 tokens today")
 
+    @one_utc_day
     def test_yesterday_does_not_count(self) -> None:
         self.budget("per_day = 1000")
         with (self.team / "logs" / "lead.jsonl").open("a") as log:
@@ -205,6 +269,7 @@ class BudgetRunTest(unittest.TestCase):
         self.assertEqual(self.run_worker().returncode, 0)
         self.assertEqual(self.result()["state"], "done")
 
+    @one_utc_day
     def test_a_bots_own_cap(self) -> None:
         self.budget("per_day = 100000\nper_day.worker = 500")
         self.spent(("review returned", "tokens=9000/0/0/0"))
@@ -317,9 +382,10 @@ class BudgetFlowTest(unittest.TestCase):
                 self.assertEqual(step["outcome"], result["state"])
 
 
-class BudgetFlowEndToEndTest(unittest.TestCase):
+class BudgetFlowEndToEndTest(DayTestCase):
     """team flow in host mode: over the day's budget the worker is not started and the flow ends limited."""
 
+    @one_utc_day
     def test_the_flow_ends_limited_until_midnight(self) -> None:
         p = Project(mode="host", runner="fake")
         self.addCleanup(p.close)
@@ -334,14 +400,13 @@ class BudgetFlowEndToEndTest(unittest.TestCase):
         done = p.team("flow", "T-3", "--brief", str(p.brief), "--repo", str(p.root))
         self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
         state = json.loads((team / "flows" / "T-3" / "state.json").read_text())
-        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        self.assertEqual((state["status"], state["until"]), ("limited", midnight.isoformat(timespec="seconds")))
+        self.assertEqual((state["status"], state["until"]), ("limited", next_midnight().isoformat(timespec="seconds")))
         self.assertEqual(state["why"], "over budget: 10/10 tokens today")
         self.assertEqual([st["outcome"] for st in state["steps"]], ["skipped"], "one step, no fallback, no loop")
         self.assertFalse((team / "env" / "worker" / "tasks" / "T-3" / "out" / "ran.txt").exists())
 
 
-class BudgetStatsTest(unittest.TestCase):
+class BudgetStatsTest(DayTestCase):
     """team stats: today's tokens against the caps, only when a cap is set."""
 
     def setUp(self) -> None:
@@ -365,10 +430,11 @@ class BudgetStatsTest(unittest.TestCase):
             self.assertEqual(stats.cmd_stats(["--transcripts", str(self.transcripts), *args]), 0)
         return out.getvalue()
 
+    @one_utc_day
     def test_today_against_the_caps(self) -> None:
         (self.team / "config.ini").write_text("[budget]\nper_run = 50\nper_day = 1000\nper_day.worker = 300\n")
         budget = json.loads(self.stats("--json"))["budget"]
-        day = datetime.now(timezone.utc).date().isoformat()
+        day = clock().date().isoformat()
         self.assertEqual(budget, {"day": day, "per_day": {"used": 120, "cap": 1000},
                                   "per_day.worker": {"used": 100, "cap": 300}, "per_run": 50})
         text = self.stats()
@@ -381,6 +447,193 @@ class BudgetStatsTest(unittest.TestCase):
         (self.team / "config.ini").write_text("[budget]\nper_run =\nper_day =\n")
         self.assertNotIn("budget", json.loads(self.stats("--json")))
         self.assertNotIn("Budget", self.stats())
+
+
+class BeforeMidnight:
+    """A clock for the test side: 23:59:59 UTC of the day before until `moved`, then the real time."""
+
+    def __init__(self) -> None:
+        self.moved = False
+        self.then = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=23, minute=59, second=59,
+                                                                             microsecond=0)
+
+    def __call__(self) -> datetime:
+        return datetime.now(timezone.utc) if self.moved else self.then
+
+
+class Rollover:
+    """A clock that reads no real time: 23:59:59 UTC of the day before `day` until `moved`, then 00:00:01 of `day`."""
+
+    def __init__(self, day: datetime) -> None:
+        self.moved = False
+        self.after = day.astimezone(timezone.utc).replace(hour=0, minute=0, second=1, microsecond=0)
+        self.then = self.after - timedelta(seconds=2)
+
+    def __call__(self) -> datetime:
+        return self.after if self.moved else self.then
+
+
+def counting_clock(now) -> type:
+    """A stand-in for engine's datetime whose now() is `now()`; fromisoformat and the rest are datetime's."""
+
+    class Counting(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return now().astimezone(tz) if tz else now().replace(tzinfo=None)
+
+    return Counting
+
+
+class MidnightGuardTest(DayTestCase):
+    """The tests that read "today" on both sides: written before 00:00 UTC and counted after, the receipts are
+    yesterday's for the run. An attempt that crosses midnight counts for nothing and runs again from a fresh setUp;
+    a failure within one UTC day is raised as is. The run uses the real clock, the test side BeforeMidnight."""
+
+    NAME = "test_over_per_day_the_run_is_skipped"
+
+    def across_midnight(self, case: BudgetRunTest) -> contextlib.AbstractContextManager:
+        """Count the case's setUps and runs; its receipts are written at 23:59:59 of the day before, and the test
+        side's clock is the real one from its first run on (the 2026-12-14 flake)."""
+        fake = BeforeMidnight()
+        set_up, run_worker = case.setUp, case.run_worker
+        case.projects, case.runs = [], 0
+
+        def counted_set_up() -> None:
+            if case.projects:
+                case.first_gone = not Path(case.projects[0].tmp.name).exists()
+            set_up()
+            case.projects.append(case.p)
+
+        def moved_run_worker():
+            fake.moved = True
+            case.runs += 1
+            return run_worker()
+
+        case.setUp, case.run_worker = counted_set_up, moved_run_worker
+        return mock.patch.object(sys.modules[__name__], "clock", fake)
+
+    def test_across_midnight_the_unguarded_body_fails(self) -> None:
+        case = BudgetRunTest(self.NAME)
+        body = getattr(BudgetRunTest, self.NAME)
+        body = getattr(body, "__wrapped__", body)
+        with self.across_midnight(case):
+            case.setUp()
+            try:
+                with self.assertRaises(AssertionError, msg="yesterday's receipts do not count: the run starts"):
+                    body(case)
+            finally:
+                case.doCleanups()
+        self.assertEqual(case.runs, 1)
+
+    @one_utc_day
+    def test_across_midnight_the_guarded_test_runs_again_from_a_fresh_set_up(self) -> None:
+        case = BudgetRunTest(self.NAME)
+        result = unittest.TestResult()
+        with self.across_midnight(case):
+            case.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual((len(case.projects), case.runs), (2, 2), "setUp and the body ran twice")
+        self.assertIsNot(case.projects[0], case.projects[1])
+        self.assertTrue(case.first_gone, "the first attempt's cleanups ran before the second setUp")
+
+    @staticmethod
+    def passing_case(fake: Rollover, move: bool) -> tuple[DayTestCase, list[str]]:
+        """A guarded body that passes; it logs each setUp, body run and cleanup, and moves `fake` one day if told."""
+        log: list[str] = []
+
+        class Passing(DayTestCase):
+            def setUp(self) -> None:
+                log.append("setUp")
+                self.addCleanup(log.append, "cleanup")
+
+            @one_utc_day
+            def test_passes(self) -> None:
+                log.append("body")
+                fake.moved = fake.moved or move
+
+        return Passing("test_passes"), log
+
+    def test_a_pass_across_midnight_runs_again_from_a_fresh_set_up(self) -> None:
+        fake = Rollover(datetime.fromisoformat(NOW))
+        case, log = self.passing_case(fake, move=True)
+        result = unittest.TestResult()
+        with mock.patch.object(sys.modules[__name__], "clock", fake):
+            case.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual((log.count("setUp"), log.count("body")), (2, 2), "setUp and the body ran twice")
+        self.assertEqual(log, ["setUp", "body", "cleanup", "setUp", "body", "cleanup"])
+
+    def test_a_pass_within_one_day_runs_once(self) -> None:
+        fake = Rollover(datetime.fromisoformat(NOW))
+        case, log = self.passing_case(fake, move=False)
+        result = unittest.TestResult()
+        with mock.patch.object(sys.modules[__name__], "clock", fake):
+            case.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual((log.count("setUp"), log.count("body")), (1, 1), "no second attempt")
+        self.assertEqual(log, ["setUp", "body", "cleanup"])
+
+    def test_a_failure_within_one_day_is_raised_as_is(self) -> None:
+        case = TokensTodayTest("test_today_per_bot_and_all")
+        set_up, case.set_ups = case.setUp, 0
+
+        def counted_set_up() -> None:
+            case.set_ups += 1
+            set_up()
+
+        case.setUp = counted_set_up
+        result = unittest.TestResult()
+        now = datetime.now(timezone.utc)
+        with mock.patch.object(sys.modules[__name__], "clock", lambda: now), \
+                mock.patch.object(engine, "tokens_today", return_value=0) as counted:
+            case.run(result)
+        self.assertEqual((len(result.failures), result.errors), (1, []), result.failures + result.errors)
+        self.assertIn("0 != 104", result.failures[0][1])
+        self.assertEqual((case.set_ups, counted.call_count), (1, 1), "no second attempt")
+
+    def test_a_set_up_that_fails_across_midnight_runs_again(self) -> None:
+        """setUp is inside the retry: an attempt whose setUp fails while the UTC date moves counts for nothing."""
+        case = TokensTodayTest("test_today_per_bot_and_all")
+        # Both sides read the same controlled clock, on a day that is not the real one: the retry runs wholly on
+        # that day, whatever the real time does meanwhile (a side reading the real clock would count 0 != 104).
+        fake, set_up, case.set_ups, case.teams = Rollover(datetime.fromisoformat(NOW)), case.setUp, 0, []
+
+        def failing_once_set_up() -> None:
+            case.set_ups += 1
+            if case.teams:
+                case.first_gone = not case.teams[0].exists()
+            set_up()
+            case.teams.append(case.team)
+            if not fake.moved:
+                fake.moved = True
+                raise OSError("the first setUp fails across midnight")
+
+        case.setUp = failing_once_set_up
+        result = unittest.TestResult()
+        with mock.patch.object(sys.modules[__name__], "clock", fake), \
+                mock.patch.object(engine, "datetime", counting_clock(fake)):
+            case.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual(case.set_ups, 2, "setUp ran again")
+        self.assertTrue(case.first_gone, "the first attempt's cleanups ran before the second setUp")
+
+    def test_a_set_up_that_fails_within_one_day_is_raised_as_is(self) -> None:
+        case = TokensTodayTest("test_today_per_bot_and_all")
+        set_up, case.set_ups = case.setUp, 0
+
+        def failing_set_up() -> None:
+            case.set_ups += 1
+            set_up()
+            raise OSError("setUp fails")
+
+        case.setUp = failing_set_up
+        result = unittest.TestResult()
+        now = datetime.now(timezone.utc)
+        with mock.patch.object(sys.modules[__name__], "clock", lambda: now):
+            case.run(result)
+        self.assertEqual((result.failures, len(result.errors)), ([], 1), result.failures + result.errors)
+        self.assertIn("OSError: setUp fails", result.errors[0][1])
+        self.assertEqual(case.set_ups, 1, "no second attempt")
 
 
 if __name__ == "__main__":

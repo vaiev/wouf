@@ -1,0 +1,453 @@
+# Sources
+
+Every factual claim in this guide and in the changelog, grouped by document and heading. Each entry names the repository source and the test that asserts it, as a file and a stable symbol in it, `file::symbol`, not a line number. The symbol is a function, class, method or constant in Python (`Class.method` for a test), the heading in Markdown (`README.md::Limits`), the section and key in `config.ini` (`[environment] network`; for a key documented only in a comment, the section and key the comment names, such as `[egress] allow`), a function in a shell script and a job in a workflow file. A key of `[runner.claude]` stands for the key every `[runner.<name>]` section has, as the comment above `[runner.claude]` describes; `[class.standard]` is the example in the task-class comment of `[flow]`. Every cited symbol was checked to exist, and to back its claim, in the tree of the commit that adds this file. "Test not found" means the claim is a rule or an instruction to the models: it is described, not enforced by code. "Skipped without an engine" or "skipped without bubblewrap" means the test runs only where Docker, Podman or a working bubblewrap is available, and proves nothing on a computer without them.
+
+## How to read the evidence
+
+- Implemented behaviour: source and test.
+- Rules and roles: the rule or role file, and "test not found" unless a test pins its text; a pinned text is still an instruction, not a guarantee.
+- Plans: labelled as plans, with the source that says so.
+
+## Overview
+
+### What WOUF is
+
+- Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use: `README.md::WOUF`. Tests: `tests/test_demo.py::DemoTest.test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy` (the demo signs and verifies a landing attestation and refuses a changed copy), `tests/test_engine_calls.py::EngineArgvTest.test_every_container_uses_only_allow_listed_flags_and_volume_name_mounts` (a bot container mounts only named volumes). Lead, worker, reviewer, decider: `README.md::WOUF`. Test not found (description).
+- Plain instructions plus helper scripts; used with the agent CLI you already have: `README.md::WOUF`, `README.md::Set it up (technical)`; helpers are standard-library Python: `INSTALL.md::3. Check the requirements`, `AGENTS.md::Layout`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_helpers_are_executable` (helpers are executable Python scripts).
+- WOUF is only the example name: `README.md::WOUF`, `.agents/team/config.ini::[team] name`. Test: `tests/test_team_cli.py::RunPlanTest.test_renamed_team` (a renamed team, "Atlas Worker").
+
+### A plain folder
+
+- Rules, roles, skills, team layer and helpers and their places: `README.md::Make it yours`, `AGENTS.md::Layout`. Tests: `tests/test_pack.py::PackStructureTest.test_every_skill_has_the_required_sections`, `tests/test_pack.py::PackStructureTest.test_the_lead_role_names_every_skill`, `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+- Board, decisions, schedule and knowledge are files: `README.md::How it works`, `.agents/rules.md::7. State lives in the event log; the store is its cache, board and decisions are its readable export`. Test: `tests/test_pack.py::LeanPackTest.test_rules_section_7_is_the_owners_sentence` (rule text only).
+- An update replaces the pack and keeps `.agents/team/`: `README.md::Make it yours`, `INSTALL.md::Update`. Test: `tests/test_install_smoke.py::InstallSmokeHostTest.test_d10_update_removes_retired_files_and_preserves_nested_content` (the Update block of `INSTALL.md` run on a folder: retired pack files removed and the team's `config.ini` unchanged); needs git and bash, `tests/test_install_smoke.py::InstallSmokeHostTest.setUpClass`.
+
+### A team that works by a method
+
+- One lead that does not do the work; brief; fresh review; decide; human yes for irreversible steps: `.agents/rules.md::1. Roles stay separate`, `.agents/rules.md::3. Reversible is free, irreversible asks`, `.agents/roles/lead.md::Role: Lead (WOUF)`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the text of rules 3 and 8; enforcement test not found (instructions).
+
+### Where the safety comes from
+
+- Rules are instructions; Docker, Podman and bubblewrap stage inputs and a repository copy into a separate workspace; host mode has no sandbox and can access the host with the user's permissions: `README.md::Limits`, `.agents/bin/teamlib/engine.py::inbound`, `.agents/bin/teamlib/bwrap.py::stage`, `.agents/bin/teamlib/run.py::stage_run`, `.agents/bin/teamlib/run.py::attach`. Tests: `tests/test_engine_calls.py::EngineCallsTest.test_one_tar_brings_the_inputs_and_the_pack_and_the_bundle_travels_once`, `tests/test_bwrap_isolation.py::BoxArgvTest.test_exactly_the_mount_table_is_bound_and_nothing_else`, `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`. Plain files back: `.agents/bin/teamlib/core.py::copy_regular`; tests: see Safety, Bot output is data.
+
+### Try it without a model
+
+- `team demo` is offline with a fake agent and shows the gate and the exact-head approval: `README.md::WOUF`, `.agents/bin/teamlib/demo.py::exercise`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (zero model calls, gate refuses outside Paths, stale approval refused, folder unchanged, under ten seconds). The "no network calls" wording is asserted as output text, not measured. Part 4, the signed attestation verified, refused as a changed copy, verified by tree in a repository with a history of its own and refused there against a tree one byte apart: `.agents/bin/teamlib/demo.py::signed_and_verified`, `.agents/bin/teamlib/demo.py::by_tree`. Tests: `tests/test_demo.py::DemoTest.test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy`, `tests/test_demo.py::DemoTest.test_a_tree_helper_that_gives_the_landed_tree_for_other_tree_fails_the_demo`.
+
+### Status
+
+- Version 0.2.4, dated 2026-12-19, is the latest release, guide describes `main`: `CHANGELOG.md::[0.2.4] - 2026-12-19`, `.agents/VERSION`. Publishing a release needs owner approval: `AGENTS.md::Guardrails`. Test not found.
+
+## Method
+
+### One lead
+
+- The lead talks to the human, briefs, dispatches, relays and reports, never does the work: `.agents/roles/lead.md::Role: Lead (WOUF)`, `.agents/rules.md::1. Roles stay separate`, `README.md::How it works`. Test not found (role).
+- Bots talk to the lead only; questions collected and asked once: `.agents/rules.md::1. Roles stay separate`, `README.md::How it works`. Test: `tests/test_live_state.py::RunEventsTest.test_a_bot_question_is_asked_by_the_bot_and_reaches_the_board_and_context` (a worker's question reaches the lead's context framed as data from the bot); that bots never address the human is test not found (rule).
+
+### Roles
+
+- Five roles in `.agents/roles/`: `README.md::Make it yours`; `.agents/roles/worker.md::Role: Worker`, `.agents/roles/review.md::Role: Review`, `.agents/roles/decide.md::Role: Decide`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist` (files named in the pack exist).
+- Nobody grades their own work: `.agents/rules.md::1. Roles stay separate`, `.agents/roles/review.md::You ask WOUF (and stop)`. Test not found (rule).
+- Scout, bugfixer and planner serve flows; planner drafts a plan for the lead: `.agents/skills/dispatch.md::Sequence of work`, `README.md::Use it`. Test: `tests/test_flow_parts.py::FlowNextTest.test_start_with_or_without_scout`, `tests/test_flow_parts.py::FlowNextTest.test_changes_go_to_the_worker_and_bugs_to_the_bugfixer`.
+- Example bots research, writer, tester, ops: `README.md::Use it`, `.agents/bots/writer.md::id: writer`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+
+### The brief
+
+- Brief fields and `team brief new` with the next free id: `.agents/skills/brief.md::Sequence of work`. Test: `tests/test_help.py::BriefNewTest.test_the_skeleton_takes_the_next_free_id_from_the_store`.
+- `Class:` picks bot, tier and reviews; `mechanical` light with one review, `security` strong with two: `.agents/bin/teamlib/flow.py::CLASS_DEFAULTS`, `.agents/team/config.ini::[class.standard]`. Test: `tests/test_flow_parts.py::ClassTest.test_class_defaults_keep_their_tiers`.
+- Pre-gate without a model: a file outside Paths turns it red; a failing gate command turns it red; a red gate goes back once, a second blocks: `.agents/bin/teamlib/gate.py::cmd_gate`, `README.md::How it works`. Tests: `tests/test_flow_parts.py::ScopeTest.test_globs`, `tests/test_team_cli_gate.py::GateTest.test_red_when_the_command_fails`, `tests/test_flow_parts.py::FlowNextTest.test_a_red_gate_goes_back_once_on_strong`.
+- The gate command gets no keys in every mode: `.agents/bin/teamlib/gate.py::gate_host` (host: a scratch clone with an environment of its own, no sandbox). It runs in a sandbox only in container mode (`.agents/bin/teamlib/gate.py::gate_execute`, `--network` from `gate_network`, default `none`) and `bwrap` mode (`.agents/bin/teamlib/gate.py::gate_execute`, `.agents/bin/teamlib/bwrap.py::gate_run`); host mode takes the `gate_host` branch in `.agents/bin/teamlib/gate.py::gate_execute`, as the docstring of `.agents/bin/teamlib/gate.py::cmd_gate` says. The comment on `.agents/team/config.ini::[flow] gate` says "in a sandbox" without naming the mode; the guide follows the code. Tests: `tests/test_team_cli_gate.py::GateTest.test_green_on_the_branch_head_without_keys` (host mode, no key reaches the gate), `tests/test_gate_cache.py::GateCacheTest.test_engine_budget_and_mount_policy` (container argv, stand-in engine), `tests/test_bwrap_gate.py::BwrapGateTest.test_no_key_host_environment_or_network` (bwrap: no key, no host environment, only loopback; skipped without bubblewrap, the `skipUnless` on `tests/test_bwrap_gate.py::BwrapGateTest`), `tests/test_bwrap_gate.py::GateSetup.test_bridge_is_refused` (bwrap refuses `gate_network = bridge`). No test asserts that the host-mode gate is unfenced; that follows from the code.
+
+### Fresh review
+
+- Review in a fresh context and own sandbox, against the brief not the summary: `.agents/roles/review.md::Role: Review`, `.agents/roles/review.md::You check`, `.agents/rules.md::1. Roles stay separate`. Test not found for the fresh context (role instruction); that `team flow` runs a separate review step: `tests/test_flow_parts.py::FlowNextTest.test_the_happy_path`.
+- The intended rule: an approval names the exact commit it checked, and a new commit needs a new review: `.agents/roles/review.md::Return block`, `.agents/rules.md::8. Quality` (instructions; test not found for the role text).
+- What `team flow` implements: the named commit must be 7 to 40 hexadecimal characters and the head's id must start with it, so a matching prefix of at least 7 characters counts as an approval of the head; another commit, a prefix of fewer than 7 characters or no commit is `stale`, no approval: `.agents/bin/teamlib/flow.py::review_verdict`. Tests: `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_the_head` (a 12-character prefix of the head is accepted), `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_another_commit_is_no_approve` (another commit is stale), `tests/test_flow_parts.py::ReviewVerdictTest.test_a_short_or_missing_commit_is_no_approve` (5 characters and a missing commit are stale), `tests/test_flow_parts.py::FlowParallelNextTest.test_both_must_approve_the_same_head`. The guide describes the accepted prefix rather than saying a shortened commit is refused.
+
+### Decide
+
+- Decide bot picks one option with risk and next step: `.agents/roles/decide.md::Role: Decide`, `.agents/roles/decide.md::How you decide`. Test not found (role).
+- `autonomy` ask by default, auto decides reversible things and reports: `.agents/team/config.ini::[team] autonomy`, `.agents/rules.md::3. Reversible is free, irreversible asks`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` (text pinned); behaviour test not found (instruction). A decide bot's decision is not the lead's yes for an egress host: `tests/test_egress_run.py::AllowlistTest.test_a_decide_bots_decision_or_a_pending_one_is_not_the_leads_yes`.
+- Always the human's yes: send, publish, deploy, purchase, delete or overwrite outside a sandbox, merge, new access, money: `.agents/rules.md::3. Reversible is free, irreversible asks`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` (text pinned); enforcement test not found (rule).
+
+### Speak up
+
+- Bots under `Flags`, the lead to the human: `.agents/rules.md::4. Speak up`. Test not found (rule).
+
+### A whole task on its own
+
+- `team flow` stages and endings, up to two rework rounds: `README.md::How it works`, `.agents/skills/dispatch.md::Sequence of work`. Tests: `tests/test_flow_parts.py::FlowNextTest.test_the_happy_path`, `tests/test_flow_parts.py::FlowNextTest.test_two_rounds_without_approve_block`, `tests/test_team_cli_gate.py::FlowTest.test_ready_after_one_approve`.
+- Usage limit: wait, or one switch to a configured fallback: `.agents/team/config.ini::[flow] fallback.<runner>`. Tests: `tests/test_flow_parts.py::FlowNextTest.test_a_limit_switches_to_the_fallback_runner_once`, `tests/test_flow_parts.py::FlowNextTest.test_a_limit_without_fallback_waits_and_then_runs_again`.
+- Four phases INIT, CONCEPT, REALIZE, VERIFY; leaving a phase needs a yes: `.agents/skills/brief.md::Sequence of work`. Tests: `tests/test_pack.py::LeanPackTest.test_brief_and_dispatch_describe_the_four_phases` (text), `tests/test_goal.py::ClassifierTest.test_twenty_fixture_goals_at_least_eighteen_match` (classifier), `tests/test_project_phases.py::ProjectTest.test_brief_from_a_plain_goal`.
+
+## Safety
+
+### How `.agents/` is built
+
+- Pack, team layer, helpers, examples off by default: `README.md::Make it yours`, `AGENTS.md::Layout`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+- A connector reaches only the bot that lists it: `README.md::Use it`. Test: `tests/test_team_cli.py::RunPlanTest.test_connectors_are_wired_only_for_bots_that_list_them`; real container check `tests/test_team_cli_export.py::ContainerRunTest.test_4_connectors_reach_only_the_bot_that_lists_them`, skipped without an engine.
+- Setup changes only your folder, apart from your own secret store and software you agree to install: `INSTALL.md::Install: set up the agent team in this folder`, `README.md::Set it up (technical)`. Tests: `tests/test_install_smoke.py::InstallSmokeHostTest.test_d06_secret_store_and_approved_install_exceptions_disclosed` (the two exceptions are named in `INSTALL.md` and the setup skill; text only), `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (install in fresh containers, skipped without an engine). No test checks the human's home folder after setup; test not found for that.
+
+### Sandbox modes
+
+- `mode` values and `undeclared` start: `.agents/team/config.ini::[environment] mode`. Test: `tests/test_bwrap_run.py::BwrapPlanTest.test_the_plan_is_a_boxed_one` (bwrap plan), `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command` (host plan).
+- Docker, Podman and bubblewrap stage inputs and a repository copy into a separate workspace; host mode runs without a sandbox under the user's permissions: `.agents/bin/teamlib/engine.py::inbound`, `.agents/bin/teamlib/bwrap.py::stage`, `.agents/bin/teamlib/run.py::stage_run`, `.agents/bin/teamlib/run.py::attach`. Tests: `tests/test_engine_calls.py::EngineCallsTest.test_one_tar_brings_the_inputs_and_the_pack_and_the_bundle_travels_once`, `tests/test_bwrap_isolation.py::BoxArgvTest.test_exactly_the_mount_table_is_bound_and_nothing_else`, `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`.
+- Container: own storage as the only volume, original project and home folders not mounted as such, CPU and memory limits: `.agents/bin/teamlib/engine.py::box_command`, `.agents/team/config.ini::[environment] mode`. Tests: `tests/test_engine_calls.py::EngineCallsTest.test_one_tar_brings_the_inputs_and_the_pack_and_the_bundle_travels_once` (one tar brings the inputs in), `tests/test_team_cli_export.py::ContainerRunTest.test_1_run_in_the_sandbox`, `tests/test_team_cli_export.py::ContainerRunTest.test_2_nothing_runs_while_idle_and_storage_persists` (no container while idle, storage persists), both skipped without an engine.
+- Container hardening: `--cap-drop ALL`, `no-new-privileges`, `--pids-limit 1024`: `.agents/bin/teamlib/core.py::HARDEN`. Test: `tests/test_team_cli_export.py::ContainerRunTest.test_8_the_container_has_no_capabilities_and_no_way_to_gain_them`, skipped without an engine.
+- Time limit stops a bot: `.agents/team/config.ini::[environment] timeout_minutes`. Test: `tests/test_team_cli_export.py::ContainerRunTest.test_6_the_time_limit_keeps_what_was_done`, skipped without an engine.
+- Docker or Podman, locally or through an SSH alias: `.agents/team/config.ini::[environment] engine`, `.agents/team/config.ini::[environment] docker_host`, `README.md::Set it up (technical)`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`.
+- Bubblewrap: own namespaces, no capabilities, cleared environment: `.agents/bin/teamlib/bwrap.py::FLAGS`. Test: `tests/test_bwrap_isolation.py::BoxArgvTest.test_the_sandbox_always_unshares_everything_and_never_shares_the_network` (the unshare, cleared-environment and session flags in the argv, no `--share-net`), runs everywhere; no capabilities in a real sandbox: `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_the_bot_has_no_capabilities_and_cannot_gain_any`, skipped without bubblewrap.
+- Bubblewrap mounts: the run's own paths (storage, inputs, outbox, team prefix, its own `passwd` and `group`), plus, read-only, the host program folders `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32` and the `/etc` entries `ssl`, `ca-certificates`, `pki`, `alternatives`, `ld.so.*`, `localtime`, `nsswitch.conf`, `hosts`, where they exist; private `/tmp`, `/dev` and `/proc`: `.agents/bin/teamlib/bwrap.py::HOST_DIRS`, `.agents/bin/teamlib/bwrap.py::HOST_ETC`, `.agents/bin/teamlib/bwrap.py::BINDS`, `.agents/bin/teamlib/bwrap.py::PRIVATE`, `.agents/bin/teamlib/bwrap.py::host_mounts`, `.agents/bin/teamlib/bwrap.py::box_argv`. Test: `tests/test_bwrap_isolation.py::BoxArgvTest.test_exactly_the_mount_table_is_bound_and_nothing_else` (the argv's mount table equals the host mounts of `tests/test_bwrap_isolation.py::HOST_DIRS` and `tests/test_bwrap_isolation.py::HOST_ETC` plus the run's own and private mounts), runs everywhere.
+- No home, project or runtime folder is a mount source: only the fixed host list and the run's own `BINDS` are mounted, and an unknown bind is refused (`.agents/bin/teamlib/bwrap.py::BINDS`, `.agents/bin/teamlib/bwrap.py::run_mounts`). Tests that run everywhere: `tests/test_bwrap_isolation.py::BoxArgvTest.test_no_home_project_or_runtime_folder_is_ever_a_source` (no source under `/home`, `/root`, `/run/user`, `/var`, the home folder or the working folder), `tests/test_bwrap_isolation.py::BoxArgvTest.test_bridge_and_unknown_networks_and_binds_are_refused` (a `home` bind is refused).
+- The start message says "only its own folders" (`.agents/bin/teamlib/bwrap.py::WEAKER`, said once per run in `.agents/bin/teamlib/bwrap.py::stage`), which leaves out the read-only host mounts above; the guide follows the mount table. Test: `tests/test_bwrap_run.py::BwrapRunTest.test_a_run_returns_its_result_and_commits` (the message appears once in a real run), skipped without bubblewrap (`tests/test_bwrap_run.py::BwrapRunTest`). Real sandbox tests of the mounts, also skipped without bubblewrap: `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_a_project_folder_and_home_with_ssh_key_cannot_be_found_or_read`, `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_a_host_environment_variable_does_not_reach_the_sandbox`, `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_the_bot_has_no_capabilities_and_cannot_gain_any`, `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_no_network_but_own_loopback_and_no_host_socket_is_reachable`, `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_only_bot_storage_is_writable_and_nothing_else_of_the_host_changes`.
+- Team prefix stands in for the image: `.agents/bin/teamlib/bwrap.py::module docstring`, `.agents/team/config.ini::[environment] mode`. Test: `tests/test_bwrap_prefix.py::PrefixRecipeTest.test_a_bot_sandbox_gets_the_prefix_read_only_and_first_on_path`.
+- Bubblewrap is weaker: no system call filter, said at every start: `.agents/bin/teamlib/bwrap.py::WEAKER`, `.agents/bin/teamlib/bwrap.py::stage`. Test: `tests/test_bwrap_run.py::BwrapRunTest.test_a_run_returns_its_result_and_commits`, skipped without bubblewrap. Root installs skipped: `INSTALL.md::3. Check the requirements`, `.agents/team/config.ini::[environment] mode`. Test: `tests/test_bwrap_prefix.py::PrefixRecipeTest.test_setup_is_skipped_and_the_lines_come_from_runner_and_provision` (setup that needs root is skipped).
+- CPU, memory and process limits in `bwrap` mode only where a systemd user scope works: `scope_usable` starts a trial scope (`.agents/bin/teamlib/bwrap.py::scope_usable`); `limit_argv` then wraps the sandbox in `systemd-run --user --scope` with `MemoryMax` from `[environment] memory`, `CPUQuota` from `cpus` and `TasksMax=1024`, and otherwise says "no CPU, memory or process limit on this computer" and runs without them (`.agents/bin/teamlib/bwrap.py::limit_argv`); a bot run applies it in `.agents/bin/teamlib/bwrap.py::launch`, the gate in `.agents/bin/teamlib/bwrap.py::gate_check` (the limits) and `.agents/bin/teamlib/bwrap.py::gate_run`; `team doctor` checks the scope in `.agents/bin/teamlib/status.py::bwrap_doctor`; described in `.agents/team/config.ini::[environment] mode`, `INSTALL.md::3. Check the requirements`, `docs/DESIGN.md::2. Two places, one boundary`. Tests, all with a stand-in `systemd-run` and running everywhere: `tests/test_bwrap_doctor.py::BwrapDoctorTest.test_scope_limits_and_fallback` (the scope with the limits; with no usable scope, the command unchanged and the warning), `tests/test_bwrap_doctor.py::BwrapDoctorTest.test_bot_and_gate_use_scopes_with_configured_limits` (a bot run and the gate use the configured limits), `tests/test_bwrap_doctor.py::BwrapDoctorTest.test_doctor_reports_bwrap_requirements` (doctor names systemd). They check the command line; that systemd enforces the limits: test not found.
+- Host mode: no sandbox, runs in `.agents/team/env/<id>/` with the CLI's safe defaults: `.agents/team/config.ini::[environment] mode`, `.agents/team/config.ini::[runner.claude] host_command`, `.agents/bin/teamlib/engine.py::bot_command`, `README.md::Where the bots run`. Tests: `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`, `tests/test_team_cli.py::RunPlanTest.test_the_shipped_claude_runner_keeps_its_permission_checks`.
+
+### Network and egress
+
+- `bridge` default, open, reaches local network and metadata service: `.agents/team/config.ini::[environment] network`, `README.md::Limits`. Test not found for the shipped default value (test fixtures write their own config).
+- `none` for local models in the container: `.agents/team/config.ini::[environment] network`. Container mode passes it to the engine as `--network`: `.agents/bin/teamlib/engine.py::box_command`. Test: `tests/test_egress_run.py::BridgeTest.test_none` (the spec's network is `none`, stand-in engine). bwrap: no network with `none`: `--unshare-all` without `--share-net`, `.agents/bin/teamlib/bwrap.py::FLAGS`, `.agents/bin/teamlib/bwrap.py::box_argv`. Test: `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_no_network_but_own_loopback_and_no_host_socket_is_reachable`, skipped without bubblewrap (`tests/test_bwrap_isolation.py::BwrapIsolationTest`).
+- `host` mode does not apply `network`, `none` included: the host run starts the CLI as a plain process with this computer's environment and network (`.agents/bin/teamlib/run.py::attach`, its branch for a mode that is neither `container` nor `bwrap`: `sh -c` with `os.environ`, no sandbox and no network option); the only host-mode network check refuses `egress` (`.agents/bin/teamlib/flow.py::prepare_egress`). Test for `egress`: `tests/test_egress_run.py::RefusalTest.test_host_mode_refuses_egress`. Test not found for `none` in host mode; the claim follows from the code, which has no network fence on the host path.
+- `egress` in container mode: internal network for the bot, proxy on both networks: `.agents/team/config.ini::[egress]`. Test: `tests/test_egress_run.py::TopologyTest.test_two_networks_the_proxy_on_both_and_the_bot_on_the_internal_one_only`, checked against the commands sent to a stand-in engine, not a live network.
+- `egress` in bwrap mode: the bot's sandbox never gets `--share-net` (`.agents/bin/teamlib/bwrap.py::FLAGS`, `.agents/bin/teamlib/bwrap.py::box_argv`); the proxy runs in a sandbox of its own with `--share-net` and listens on a Unix socket in the control folder (`.agents/bin/teamlib/bwrap.py::proxy_argv`); a relay inside the bot takes `127.0.0.1:3128` to that socket (`.agents/bin/teamlib/bwrap.py::RELAY`, started by `.agents/bin/teamlib/bwrap.py::egress_launch`). Tests: `tests/test_bwrap_egress.py::HandOffTest.test_the_bot_gets_the_relay_on_its_loopback_and_loopback_only_around_it` (the bot's proxy is the relay on its loopback; runs everywhere), `tests/test_bwrap_egress.py::BwrapEgressTest.test_the_bot_reaches_its_list_through_the_proxy_and_nothing_else` (a real run: the listed host through the proxy, unlisted hosts refused, direct addresses, the host's loopback and DNS fail), skipped without bubblewrap (`tests/test_bwrap_egress.py::BwrapEgressTest`, as `tests/test_bwrap_egress.py::module docstring` says).
+- Base list plus the run's own CLI hosts; brief hosts need the lead's recorded yes: `.agents/team/config.ini::[egress] allow`. Tests: `tests/test_egress_run.py::RunnerNeedsTest.test_a_claude_run_and_a_codex_run_on_one_config_each_get_their_own_hosts`, `tests/test_egress_run.py::AllowlistTest.test_a_host_outside_the_base_list_without_a_lead_decision_refuses_the_run`, `tests/test_egress_run.py::AllowlistTest.test_a_recorded_lead_decision_lets_the_host_through_for_that_task_only`.
+- Loopback goes around the proxy, directly, and only loopback; fixed in code, not widened by the config or a brief: `.agents/bin/teamlib/engine.py::EGRESS_ENV` (`NO_PROXY` is `localhost,127.0.0.1,::1`), `.agents/bin/teamlib/bwrap.py::BOT_PROXY` (bwrap mode takes the same variables, with the relay as the proxy). Tests: `tests/test_egress_run.py::LoopbackTest.test_the_bot_gets_no_proxy_for_its_loopback_only_next_to_the_four_proxy_variables`, `tests/test_egress_run.py::LoopbackTest.test_the_loopback_exception_is_fixed_in_code_and_does_not_widen` (config and brief cannot widen it), `tests/test_egress_run.py::LoopbackTest.test_urllib_reaches_loopback_directly_and_an_outside_host_through_the_proxy` (loopback reached directly, outside hosts through the proxy; a local stand-in proxy, not a live container), `tests/test_bwrap_egress.py::HandOffTest.test_the_bot_gets_the_relay_on_its_loopback_and_loopback_only_around_it` (bwrap uses the same list; runs everywhere). It is the bot's own loopback, not the host's: `tests/test_bwrap_egress.py::BwrapEgressTest.test_the_bot_reaches_its_list_through_the_proxy_and_nothing_else` (a service on the host's loopback is not reached, loopback inside the sandbox is), skipped without bubblewrap (`tests/test_bwrap_egress.py::BwrapEgressTest`). For container mode, test not found against a live container; it follows from the bot's own network namespace on the internal network.
+- The proxy refuses private, loopback and link-local addresses: `catalog/tools/egress-proxy/egress_proxy.py::_refusal`. Test: `catalog/tools/egress-proxy/test_egress_proxy.py::ConnectTest.test_names_that_resolve_to_refused_addresses`, run by `tests/test_catalog.py::CatalogToolTests.test_tool_tests_pass`.
+- Old Docker and Podman refused: `.agents/bin/teamlib/engine.py::AARDVARK_MIN`, `.agents/bin/teamlib/engine.py::egress_engine_check`, `.agents/team/config.ini::[egress]`. Tests: `tests/test_egress_run.py::RefusalTest.test_an_old_aardvark_dns_or_cni_is_refused`, `tests/test_egress_run.py::DockerTest.test_a_docker_without_the_cve_2024_29018_fix_is_refused`.
+- bwrap refuses `bridge`: `.agents/bin/teamlib/bwrap.py::box_argv` (the sandbox's argv), `.agents/bin/teamlib/bwrap.py::check` (before a run is staged), with the reason in `.agents/bin/teamlib/bwrap.py::BRIDGE`. Tests: `tests/test_bwrap_isolation.py::BoxArgvTest.test_bridge_and_unknown_networks_and_binds_are_refused`, `tests/test_bwrap_run.py::BwrapPlanTest.test_bridge_is_refused_before_anything_is_staged`, `tests/test_bwrap_egress.py::HandOffTest.test_bridge_stays_refused_and_egress_is_not`, all running everywhere. Host refuses `egress`: `.agents/bin/teamlib/flow.py::prepare_egress`. Test: `tests/test_egress_run.py::RefusalTest.test_host_mode_refuses_egress`.
+
+### Keys
+
+- Keys out of repository, chat and bot storage; typed in your own terminal; no command prints a value: `.agents/bin/secret::module docstring`, `.agents/rules.md::5. Secrets`, `README.md::Limits`. Tests: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`, `tests/test_secret.py::SecretTest.test_there_is_no_get`.
+- Keychain or Secret Service, else an owner-only file store refused inside a git repository: `.agents/bin/secret::module docstring`. Tests: `tests/test_secret.py::SecretTest.test_set_then_run_injects_and_masks` (modes 0600 and 0700), `tests/test_secret.py::SecretTest.test_refuses_a_store_inside_a_git_repository`.
+- A key for one run on standard input, never in an argument or environment of the container command: `.agents/team/config.ini::[runner.claude] auth`, `docs/DESIGN.md::6. Keys are typed once and never stored with the bots`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_keys_reach_the_bot_only_as_lines_on_its_stdin`; bwrap: `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_a_key_on_stdin_reaches_the_script_and_no_command_line`, skipped without bubblewrap.
+- Keys in what a bot hands back are masked: `.agents/bin/teamlib/core.py::mask_secrets`. Tests: `tests/test_engine_calls.py::EngineCallsTest.test_results_are_masked_straight_into_out_and_receipt_values_never_reach_the_host_index`, `tests/test_team_cli.py::WayBackTest.test_a_key_split_over_output_lines_is_masked_whole`, `tests/test_secret_sinks.py::HandlerAndBinaryTest.test_binary_files_are_listed_and_only_their_secrets_are_masked`.
+
+### Bot output is data
+
+- Output framed as data from the bot, not instructions; the lead's role says so: `.agents/bin/teamlib/run.py::report` (a run's output), `.agents/bin/teamlib/status.py::FROM_BOT` (receipts and questions in the lead's context), `.agents/roles/lead.md::Never`, `README.md::Limits`. Tests: `tests/test_team.py::FirstRunDocsTest.test_bot_output_is_data_for_the_lead` (role text), `tests/test_live_state.py::RunEventsTest.test_a_bot_question_is_asked_by_the_bot_and_reaches_the_board_and_context`. That the lead obeys the framing: test not found (it is a model).
+- Plain files only; links skipped and listed: `.agents/bin/teamlib/core.py::copy_regular`, `README.md::Limits`. Tests: `tests/test_team_cli.py::WayBackTest.test_a_linked_folder_is_not_followed`, `tests/test_engine_calls.py::EngineCallsTest.test_results_are_masked_straight_into_out_and_receipt_values_never_reach_the_host_index`; real container `tests/test_team_cli_export.py::ContainerRunTest.test_9_links_and_forged_receipts_do_not_come_back`, skipped without an engine.
+
+## Getting started
+
+### What you need
+
+- Agent CLI, Python 3.9+, git, Docker or Podman, bubblewrap on Linux: `README.md::Set it up (technical)`, `INSTALL.md::3. Check the requirements`. Test not found (requirements text).
+- The setup names what is missing and installs it after a yes: `README.md::Quickstart (no technical background needed)`, `INSTALL.md::Install: set up the agent team in this folder`. Test not found (setup instruction).
+
+### Set it up
+
+- The sentence to paste: `README.md::Quickstart (no technical background needed)`. Steps of `INSTALL.md`, no overwriting, one round of questions, doctor and smoke test, the key typed by the human: `README.md::Set it up (technical)`, `INSTALL.md::Install: set up the agent team in this folder`, `INSTALL.md::4. Run the setup`, `.agents/skills/setup.md::Sequence of work`. Tests: `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (skipped without an engine), `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes` (the install smoke script on this folder: setup, bot create, doctor and a signed stand-in run; needs git and bash).
+
+### `AGENTS.md` and adapters
+
+- The `AGENTS.md` line; `CLAUDE.md` and `GEMINI.md` with `@AGENTS.md`; permissions and optional hooks for Claude Code; other CLIs read `AGENTS.md` directly: `INSTALL.md::2. Adapters for the CLI`. Script: `scripts/install-smoke.sh::adapters`. Tests: `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (skipped without an engine), `tests/test_install_smoke.py::InstallSmokeHostTest.test_wrong_session_hook_fails_the_script` (the script fails on a wrong session hook; needs git and bash, `tests/test_install_smoke.py::InstallSmokeHostTest.setUpClass`).
+
+### Runners: which CLI runs the bots
+
+- `[runner.<name>]` sections, keys and the shipped `claude`, `codex`, `agy` and empty `local`: `.agents/team/config.ini::[runner.claude]`, `.agents/team/config.ini::[runner.codex]`, `.agents/team/config.ini::[runner.agy]`, `.agents/team/config.ini::[runner.local]`. Tests: `tests/test_team_cli.py::RunPlanTest.test_strong_tier_and_first_installed_runner_by_default`, `tests/test_team_cli.py::RunPlanTest.test_the_shipped_claude_runner_keeps_its_permission_checks`.
+- Choose the CLI for the team, a bot or a run: `.agents/skills/dispatch.md::Sequence of work`, `README.md::Use it`. Tests: `tests/test_team_cli.py::RunPlanTest.test_light_tier_and_cli_default_model` (a run), `tests/test_team_cli.py::RunPlanTest.test_the_human_or_the_session_can_choose_the_runner` (the session or human); per bot: test not found.
+- Commands follow each CLI's documentation; check them: `README.md::Limits`. Test not found.
+
+### Tiers: which model
+
+- `strong`, `mid`, `light` and their use; empty means the CLI default; mid falls back to strong: `.agents/team/config.ini::[tiers]`, `.agents/team/config.ini::[runner.claude] model_flag`. Tests: `tests/test_team_cli.py::RunPlanTest.test_light_tier_and_cli_default_model`, `tests/test_flow_parts.py::ClassTest.test_a_class_may_run_on_mid`, `tests/test_flow_parts.py::FlowNextTest.test_a_missed_mid_run_goes_again_on_strong`.
+- `--model` for one run: `.agents/team/config.ini::[runner.claude] model_flag`. Test: `tests/test_team_cli.py::RunPlanTest.test_effort_and_model_per_run`.
+- Review, decision, plan, complex and security stay strong: `.agents/skills/dispatch.md::Sequence of work`. Tests: `tests/test_flow_parts.py::ClassTest.test_complex_security_decision_and_plan_never_run_below_strong`, `tests/test_flow_parts.py::FlowNextTest.test_the_tier_of_each_step`.
+
+### First steps
+
+- `team demo`, talk by name, "without WOUF", settings and bots: `README.md::WOUF`, `README.md::Use it`, `INSTALL.md::5. Hand over`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text`; the rest test not found (instructions).
+
+## The first ten minutes
+
+### The first ten minutes (introduction)
+
+- The times are rough guides: no measurement of the whole path exists in this tree. That a sandboxed team takes longer: see Stop 3 below.
+
+### Before you start
+
+- WSL 2 on Windows, because the helpers need a POSIX system: `INSTALL.md::1. Get the pack`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction).
+- Python 3.9 or newer and git; on a new Mac, `git` may only offer to install the developer tools: `.agents/bin/teamlib/status.py::cmd_doctor` (the checks, their comment and the fix `xcode-select --install`), `INSTALL.md::3. Check the requirements`. Test not found for the macOS stub (from the code comment).
+- An agent CLI, installed and signed in once: `README.md::Quickstart (no technical background needed)`. Test not found (instruction).
+
+### Stop 1: the demo, without a model
+
+- A fake agent, a disposable git repository, no model and no key: `.agents/bin/teamlib/demo.py::exercise`, `.agents/bin/teamlib/demo.py::TEAM_CONFIG`. Tests: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (0 model calls), `tests/test_demo.py::DemoTest.test_disposable_team_gets_only_its_own_minimal_config`. No network: from the code (local git commands and a fake agent); the test pins the report line that says so.
+- The two lines: the clone as in `INSTALL.md::1. Get the pack`; the demo run from another folder through the pack's own `bin/team`, a clone's own `config.ini` not read: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (run with the pack's `bin/team` from another folder), `tests/test_demo.py::DemoTest.test_demo_ignores_config_of_the_pack`.
+- Seconds, a temporary folder removed at the end, the starting folder unchanged: `.agents/bin/teamlib/demo.py::do_demo` (a temporary directory), `.agents/bin/teamlib/demo.py::isolated`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (two runs under 10 seconds; the starting folder byte for byte unchanged).
+- The shortened output and the three parts: `.agents/bin/teamlib/demo.py::exercise`, `.agents/bin/teamlib/demo.py::do_demo`; the lines are from a run of this tree. Tests: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (`outside Paths: outside.txt`, the verdict `stale`, the refusal naming both commits, `approve`, the last line `PASS`), `tests/test_demo.py::DemoTest.test_every_sample_line_is_a_line_of_a_real_run` (each part title and each `verified` and `refused:` line of the sample is a line of a real run, commit ids and key aside).
+- Part 4 and its four result lines in order (`verified`, `refused: signature: invalid`, `verified-tree`, `refused: subject: tree binding`); the second repository `fresh`, a parentless commit named by `--commit`, the fingerprint from `ssh-keygen -l` passed as `--key`; `PASS (attestation step skipped)` without ssh-keygen: `.agents/bin/teamlib/demo.py::signed_and_verified`, `.agents/bin/teamlib/demo.py::fresh_tree`, `.agents/bin/teamlib/demo.py::by_tree`, `.agents/bin/teamlib/demo.py::do_demo`. Tests: `tests/test_demo.py::DemoTest.test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy`, `tests/test_demo.py::DemoTest.test_receipt_step_prints_its_commands_and_no_private_key`, `tests/test_demo.py::DemoTest.test_a_tree_helper_that_gives_the_landed_tree_for_other_tree_fails_the_demo`, `tests/test_demo.py::DemoTest.test_receipt_step_is_skipped_without_ssh_keygen`. A tree match shows equal content, not the history: see Limits.
+- The gate without a model and the approval of the exact commit: see Method, The brief and Fresh review. The proposal never merges: `.agents/bin/teamlib/state.py::USAGE`. Test: `tests/test_state_cmd.py::MergeTest.test_propose_records_head_branch_and_verdict_and_never_merges`.
+
+### Stop 2: a first task in host mode
+
+- No sandbox, runs as the user, reaches files and network, only for trying things out: `.agents/team/config.ini::[environment] mode`, `README.md::Where the bots run`; see Limits, Host mode has no sandbox. Test: `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`.
+- Every stored key is in the environment of every host-mode run: `.agents/bin/teamlib/core.py::register_stored` (every stored secret is registered), `.agents/bin/teamlib/run.py::attach` (a host run's environment gets `WOUF_MASK` with every registered value), `README.md::Use it`. Test not found (from the code).
+- The sentence with "use host mode"; the setup recommends containers and offers host only to try things out: `README.md::Quickstart (no technical background needed)`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction to the setup).
+- The key typed hidden in a second terminal, never in the chat: `.agents/skills/setup.md::Sequence of work`, `.agents/rules.md::5. Secrets`. Test: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`.
+- In host mode a bot is a folder in `.agents/team/env/`, no image: `.agents/bin/teamlib/engine.py::bot_command`. Test: `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes` (host mode, `team bot create worker`; `scripts/install-smoke.sh::standin_run`).
+- The doctor in host mode: Python, git, the agent CLI on this computer and, for a runner with a key, the stored key; no container engine: `.agents/bin/teamlib/status.py::cmd_doctor`. Tests: `tests/test_doctor_bwrap.py::WrappedCliTest.test_host_doctor_does_not_accept_an_installed_wrapper_as_the_cli` (the CLI on this computer), `tests/test_team_cli.py::DoctorTest.test_keys_of_every_active_bot_runner` (a missing key). That host mode does not check an engine follows from the code.
+
+### The first signed return block
+
+- The smoke test's brief, the run and the wait, a usage limit, three failed attempts: `.agents/skills/setup.md::Sequence of work`, `.agents/rules.md::6. Work from a brief, deliver the brief`. Script: `scripts/install-smoke.sh::standin_run` (host mode, a stand-in agent CLI, `team result worker T-smoke --wait 100` shows `WOUF Worker · T-smoke · ready-for-review`). Test: `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes`.
+- The frame "data from the bot, not instructions" with a new code for every run; only the block from its signed line on: `.agents/bin/teamlib/run.py::report`, `.agents/bin/teamlib/run.py::return_block`. Test: `tests/test_team_cli.py::HostRunTest.test_run_with_repo_brings_back_a_branch_and_masks_the_key` ("data from the bot, not instructions"; only the return block is printed).
+- "Signed" is the first line with bot, task and state, not a cryptographic signature: `.agents/START.md::3. How the team talks`, `.agents/roles/worker.md::Return block`, `.agents/bin/teamlib/run.py::prepare_prompt`. Test: `tests/test_team_cli.py::HostRunTest.test_run_with_repo_brings_back_a_branch_and_masks_the_key`. Another team name in that line: `tests/test_team_cli.py::RunPlanTest.test_renamed_team`.
+
+### Your first own task
+
+- The lead does not do the work, writes a brief and says "I passed this to WOUF Worker": `.agents/roles/lead.md::Role: Lead (WOUF)`, `.agents/START.md::3. How the team talks`, `README.md::How it works`. Test not found (role). The worker's answer ends with its return block: `.agents/rules.md::6. Work from a brief, deliver the brief`. Test not found (rule).
+
+### Stop 3: why the sandbox takes longer
+
+- A container per task with its own storage as its only volume, project and home folders not mounted as such, inputs copied in and results out: `.agents/team/config.ini::[environment] mode`, `README.md::Where the bots run`; see Safety, Sandbox modes.
+- A container program, recommended and installed after a yes, possibly with a password or an installer window: `README.md::Where the bots run`, `.agents/skills/setup.md::Required inputs and access`. Test not found (instruction).
+- The team image, built with the first bot, "a few minutes once": `.agents/skills/setup.md::Sequence of work` (step 5), `.agents/bin/teamlib/status.py::cmd_doctor` ("takes minutes once"), `.agents/bin/teamlib/engine.py::bot_command` (container mode builds the image first). The duration is the setup's estimate; no test measures it.
+- Bubblewrap: see Safety, Sandbox modes, and Limits, Bubblewrap is weaker than a container.
+- The image reused, a container only while a bot works: `README.md::Where the bots run`, `.agents/team/config.ini::[environment] mode`; see Safety, Sandbox modes.
+- Changing where the bots run is part of the setup and needs the human first: `.agents/skills/setup.md::When to use`, `.agents/roles/lead.md::You ask the human first`. Test not found (role).
+
+### Next
+
+- Relative links: `tests/test_pack.py::PackStructureTest.test_relative_links_resolve`.
+
+## Limits
+
+### Rules are instructions, not enforcement
+
+- `README.md::Limits`, `SECURITY.md::Scope`. Enforced checks: gate `tests/test_flow_parts.py::ScopeTest.test_globs`, head approval `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_another_commit_is_no_approve`; the network setting is enforced only in container and `bwrap` mode (see Safety, Network and egress).
+
+### Host mode has no sandbox
+
+- `.agents/team/config.ini::[environment] mode`, `README.md::Where the bots run`, `README.md::Limits`. Test: `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`.
+- Network not taken away by `none` in host mode: see Safety, Network and egress (test not found; from the code).
+- Host-mode gate in a throwaway clone, not a sandbox: see Method, The brief.
+
+### Bubblewrap is weaker than a container
+
+- No system call filter: `.agents/bin/teamlib/bwrap.py::WEAKER`, `INSTALL.md::3. Check the requirements`; root installs skipped: `tests/test_bwrap_prefix.py::PrefixRecipeTest.test_setup_is_skipped_and_the_lines_come_from_runner_and_provision`. CPU, memory and process limits only with a working systemd user scope, else a warning: see Safety, Sandbox modes (tests with a stand-in `systemd-run`; enforcement by systemd: test not found).
+
+### The default network is open
+
+- `README.md::Limits`, `.agents/team/config.ini::[environment] network`. Test not found for the default value.
+- An allowed host can still carry data; over `CONNECT` the proxy sees only the host: `docs/DESIGN.md::2. Two places, one boundary`. Test not found (design note).
+- Keys still reach the bot unless `[egress] keys = proxy` (off by default, `bwrap` mode only; container mode a later step): `.agents/team/config.ini::[egress]`, `docs/DESIGN.md::2. Two places, one boundary`. Test: `tests/test_egress_run.py::TopologyTest.test_keys_reach_the_bot_as_today_and_never_the_proxy`, `tests/test_key_proxy_records.py::WhereTheKeyWasTest.test_run_json_says_where_the_key_was`, `tests/test_key_proxy_records.py::ContainerKeysTest.test_run_json_says_where_the_key_was`.
+- Host lists unverified until a trial: `.agents/team/config.ini::[egress]`. Test not found (instruction).
+- Private and loopback addresses refused: `catalog/tools/local-runner/README.md::Ollama setup`, `catalog/tools/egress-proxy/egress_proxy.py::_refusal`. Test: `catalog/tools/egress-proxy/test_egress_proxy.py::ConnectTest.test_names_that_resolve_to_refused_addresses`.
+- Version requirements: `.agents/team/config.ini::[egress]`. Test: `tests/test_egress_run.py::RefusalTest.test_an_old_aardvark_dns_or_cni_is_refused`, `tests/test_egress_run.py::VersionTest.test_moby_versions`.
+
+### Secret masking has gaps
+
+- Masking is not a barrier; the store is readable by your own user: `README.md::Limits`. Test not found (limitation).
+- Known gaps: `README.md::Limits`, `docs/DESIGN.md::6. Keys are typed once and never stored with the bots`. Tests: `tests/test_secret_sinks.py::HandlerAndBinaryTest.test_binary_files_are_listed_and_only_their_secrets_are_masked` (binary files: only registered values are masked), `tests/test_team_cli.py::HostRunTest.test_a_key_block_longer_than_the_hold_limit_is_masked_in_the_bot_output` and `tests/test_stream_masking.py::StreamMaskingTest.test_long_raw_private_keys_hide_every_body_line` (a private-key block longer than the stream buffer still stays masked: these test what is closed, not the gaps). The gaps for registered values split across lines or longer than the buffer, for `/` in a path and for the human's own files are documented, not tested.
+
+### The lead reads what bots write
+
+- `README.md::Limits`. Test not found (limitation).
+
+### What the tests cover
+
+- Tested with Docker and a stand-in CLI; container tests run when an engine is reachable: `README.md::Limits`, `README.md::Develop`, `CONTRIBUTING.md::Checks`. Skip conditions: `tests/test_team_cli_export.py::ContainerRunTest`, `tests/test_bwrap_isolation.py::BwrapIsolationTest`, `tests/test_bwrap_egress.py::BwrapEgressTest`.
+
+### Status
+
+- The three lists are those of `README.md::Status`, word for word; the lines under "Not checked yet" and "Not built yet" repeat `README.md::Limits`, `docs/ROADMAP.md::In progress`, `docs/ROADMAP.md::New in 0.2.4` and `docs/ROADMAP.md::After 0.2.4`. Test: `tests/test_readme_status.py::ReadmeStatusTest.test_the_guides_limits_page_carries_the_same_lists`, `tests/test_readme_status.py::ReadmeStatusTest.test_every_line_repeats_a_sentence_that_stands_elsewhere`.
+- Used so far by its author: a statement of the maintainer. Test not found.
+
+### Version 0.2.4
+
+- Dated 2026-12-19, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.4] - 2026-12-19`. Test not found.
+- One upgrade step, done by hand: the guard hook's command `python3 -I .agents/bin/guard hook` in a CLI's settings, which `team update` does not edit, so the note has no `Step:` line: `.agents/upgrade/0.2.4.md::0.2.4`, `INSTALL.md::2. Adapters for the CLI`, `.agents/bin/teamlib/update.py::upgrade_path`. Tests: `tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_is_a_release_entry_with_one_manual_step`, `tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_tells_a_team_to_register_the_guard_hook_with_dash_i`.
+- The key proxy behind `[egress] keys = proxy`, off by default, only in `bwrap` mode with `network = egress`; config.ini and bot storages kept by the update; its four keys documented in comments and none set: `.agents/bin/teamlib/keyroute.py::where_served`, `.agents/team/config.ini::[egress]`. Tests: `tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_the_path_from_0_2_3_to_0_2_4_keeps_the_config_bytes`, `tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_nothing_changes_until_the_team_sets_the_switch`, `tests/test_upgrade_0_2_4.py::ShippedConfigTest.test_no_key_of_the_key_proxy_is_set`.
+- No config edit except the three things, no config key new, config.ini and bot storages kept by the update: `.agents/upgrade/0.2.3.md::0.2.3`. Tests: `tests/test_upgrade_0_2_3.py::UpgradeTo023Test.test_the_real_path_from_0_2_2_to_0_2_3`, `tests/test_upgrade_0_2_3.py::NoteTest.test_the_note_names_each_of_the_three_points`.
+- `[egress] proxy` a regular file in the project, no `..` and no link on the way, a name outside the project refused: `.agents/bin/teamlib/core.py::egress_proxy_file`. Tests: `tests/test_bwrap_egress.py::ProxyFileTest.test_a_regular_file_in_the_project_is_the_proxy_and_unset_is_none`, `tests/test_bwrap_egress.py::ProxyFileTest.test_nothing_outside_the_project_is_the_proxy`, `tests/test_bwrap_egress.py::ProxyFileTest.test_no_link_is_followed_on_the_way`. A run with `network = egress` stops before it starts: `.agents/bin/teamlib/flow.py::prepare_egress`. Test: `tests/test_egress_run.py::RefusalTest.test_a_proxy_named_as_a_link_is_refused_before_anything_starts`. The prefix build gets no network: `.agents/bin/teamlib/bwrap.py::build_proxy`. Test: `tests/test_bwrap_egress.py::ProxyFileTest.test_the_prefix_build_gets_no_network_through_a_linked_proxy`. `team doctor` in `bwrap` mode, with `network = egress`, and since 0.2.4 a set one with `network = none` too: `.agents/bin/teamlib/status.py::bwrap_doctor`. Tests: `tests/test_doctor_bwrap.py::FirstBotDoctorTest.test_egress_requires_a_proxy_file_in_the_project`, `tests/test_doctor_bwrap.py::FirstBotDoctorTest.test_offline_checks_a_set_proxy_file_in_the_project_for_the_login`.
+- `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts and, as the catalog's `egress_proxy.py`, lets only those through, and none without it, which it says: `.agents/bin/teamlib/bwrap.py::login_proxy`, `.agents/bin/teamlib/bwrap.py::proxy_argv`, `.agents/bin/teamlib/bwrap.py::login`, `.agents/bin/teamlib/engine.py::egress_needs`, `catalog/tools/egress-proxy/egress_proxy.py::Allowlist`. Tests: `tests/test_bwrap_egress.py::BwrapLoginEgressTest.test_the_login_reaches_the_runners_hosts_through_the_proxy_and_nothing_else`, `tests/test_bwrap_egress.py::BwrapLoginEgressTest.test_a_proxy_named_as_a_link_gives_the_login_no_network`, `tests/test_bwrap_egress.py::BwrapLoginEgressTest.test_without_the_proxy_the_login_has_no_network_and_says_so`; skipped without bubblewrap (the `skipUnless` on `tests/test_bwrap_egress.py::BwrapLoginEgressTest`). A real device login against live hosts: test not found.
+- Git 2.31 or newer, for `git fetch --atomic`: `INSTALL.md::3. Check the requirements`, `.agents/bin/teamlib/run.py::import_result`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_install_names_git_2_31_for_fetch_atomic` (the text of `INSTALL.md`). Since 0.2.4 `team doctor` names a git older than 2.31, or one with no version it can read: `.agents/bin/teamlib/status.py::git_doctor`. Test: `tests/test_doctor_git.py::DoctorGitVersionTest.test_old_git_is_one_item_naming_both_versions`; a real git older than 2.31 was not tried.
+- Landing attestations, the DSSE form, files of 0.2.1 kept: `docs/RECEIPTS.md::DSSE form`, `.agents/bin/teamlib/intoto.py::read`, `.agents/bin/teamlib/attest.py::store`. Tests: `tests/test_receipt_store.py::MakeTest.test_make_stores_file_event_and_note_with_the_same_bytes`, `tests/test_receipt_store.py::MakeTest.test_make_over_a_stored_v1_file_changes_nothing_and_never_wraps_it`, `tests/test_dsse_sign.py::TeamKeyTest.test_a_v1_file_is_checked_under_the_v1_namespace_alone`. The limits of what an attestation shows: `docs/RECEIPTS.md::Offline verification and limits`, `docs/DESIGN.md::Known gaps (0.2.2)`. Test not found (limitation).
+- Tree binding, `verified-tree` only with `--commit` and `--key`, `partial` without, another tree refused, the pin where the landed commit is in the clone: `.agents/bin/teamlib/verify.py::tree_binding`, `.agents/bin/teamlib/verify.py::requested_commit`. Tests: `tests/test_verify_tree.py::CaseB.test_a_named_commit_with_the_signed_tree`, `tests/test_verify_tree.py::CaseB.test_head_with_the_signed_tree_is_compared_but_no_commit_was_named`, `tests/test_verify_tree.py::CaseB.test_a_named_commit_with_another_tree_is_refused`, `tests/test_verify_tree.py::Pin.test_the_key_option_pins`, `tests/test_verify_tree.py::Pin.test_the_default_signers_file_does_not_pin`, `tests/test_verify_tree.py::Pin.test_the_key_option_is_checked_where_the_landed_commit_is_here_too`. A tree match shows equal content, not the history: another commit with the signed tree ends `verified-tree` too, `tests/test_verify_tree.py::CaseB.test_a_named_commit_with_the_signed_tree`.
+
+## Examples
+
+### Project management for a non-technical project
+
+- Default `autonomy = ask`: `.agents/team/config.ini::[team] autonomy`. Test not found for the shipped default.
+- Under `ask`, routine reversible work goes ahead and other decisions go to the human; send, publish, delete outside a sandbox, new access and paid steps go to the human in every setting: `.agents/rules.md::3. Reversible is free, irreversible asks`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` (text pinned); behaviour test not found (instruction).
+- Brief to worker, review, board as a file: `README.md::How it works`. Tests: `tests/test_flow_parts.py::FlowNextTest.test_the_happy_path`.
+- Sending is left to the human by rule; nothing in the pack stops a bot that has a way to send: `.agents/rules.md::3. Reversible is free, irreversible asks`, `.agents/rules.md::2. Each bot stays in its sandbox` (sandboxes hold no accounts). Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+- Reminders, and that they come up at the next session without a scheduler: `README.md::Use it`, `.agents/skills/clock.md::Required inputs and access`. Test not found (skill).
+- Example writer bot: `.agents/bots/writer.md::id: writer`, `README.md::Use it`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+
+### A coding co-worker
+
+- `gate` in `[flow]` runs the tests without keys, in a sandbox in container mode: `.agents/team/config.ini::[flow] gate`, `.agents/bin/teamlib/gate.py::gate_execute`. Tests: `tests/test_team_cli_gate.py::GateTest.test_green_on_the_branch_head_without_keys`, `tests/test_gate_cache.py::GateCacheTest.test_engine_budget_and_mount_policy`; see Method, The brief.
+- Flow, Paths, rework, exact-head approval, branch back: `README.md::How it works`. Tests: `tests/test_flow_parts.py::ScopeTest.test_globs` (path globs), `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_the_head` (approval on the head), `tests/test_flow_parts.py::FlowNextTest.test_a_red_gate_goes_back_once_on_strong` (a red gate goes back once).
+- `team merge propose` records the proposal and never merges: `.agents/bin/teamlib/state.py::USAGE`. Test: `tests/test_state_cmd.py::MergeTest.test_propose_records_head_branch_and_verdict_and_never_merges` (branches unchanged, "nothing merged").
+- Main only with review, green CI and the human's yes is a rule, not branch protection; the repository host must enforce it: `.agents/rules.md::8. Quality`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+- Two reviews for `security`, reviewer on another runner: `.agents/team/config.ini::[class.standard]`. Tests: `tests/test_flow_parts.py::FlowNextTest.test_two_reviews_with_their_own_runners`, `tests/test_flow_parallel.py::RunFlowListTest.test_two_reviews_run_at_once_and_both_approve`.
+- Tester bot and browser connector after a yes: `README.md::Use it`. Test: `tests/test_team_cli.py::RunPlanTest.test_connectors_are_wired_only_for_bots_that_list_them`.
+
+### In a company
+
+- Bots on a VM through an SSH alias: `.agents/team/config.ini::[environment] docker_host`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`.
+- Under `ask` and `auto`, irreversible, outward, paid and new-access steps wait for a person by rule; the company enforces it through the access it grants: `.agents/rules.md::3. Reversible is free, irreversible asks`, `.agents/rules.md::2. Each bot stays in its sandbox`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+- Egress after a trial, own CLI hosts: see Safety, Network and egress.
+- Keys typed by the owner; connectors per bot: `.agents/rules.md::5. Secrets`, `README.md::Use it`. Tests: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`, `tests/test_team_cli.py::RunPlanTest.test_connectors_are_wired_only_for_bots_that_list_them`.
+- Export without keys, without data unless asked: `README.md::Use it`, `.agents/skills/team.md::Sequence of work`. Tests: `tests/test_team_cli_export.py::ExportImportTest.test_export_has_declarations_and_no_data_by_default`, `tests/test_team_cli_export.py::ExportImportTest.test_export_with_data_and_refusal_of_secrets`.
+- Token caps per run, per day and per bot: `.agents/team/config.ini::[budget]` (`per_run`, `per_day`, `per_day.<bot>`). Tests: `tests/test_budget.py::BudgetRunTest.test_at_per_day_the_run_is_skipped`, `tests/test_budget.py::BudgetRunTest.test_a_bots_own_cap`, `tests/test_budget.py::BudgetRunTest.test_per_run_marks_the_receipt_and_the_result`.
+
+### An authority, such as the Swiss federal administration
+
+- This is a setup description. Data protection under the Swiss nDSG and sovereignty are the organisation's goals and assessment; no repository source claims WOUF ensures them, and this guide makes no such claim.
+- No classification feature: none found in `.agents/`; what bots see is what the lead stages: `.agents/rules.md::2. Each bot stays in its sandbox`, `README.md::How it works`. Test not found.
+- Where bots run, `docker_host`, cloud CLI needs network to its model API, empty `local` runner: `.agents/team/config.ini::[environment] docker_host`, `.agents/team/config.ini::[runner.local]`, `README.md::Limits`, `.agents/team/config.ini::[egress]`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`; local runner: test not found in the pack.
+- Container mode, `none` or `egress`, `bridge` open, private addresses refused: see Safety and Limits.
+- The egress allowlist is not the whole list: each run adds its own CLI's model API and login hosts, built in (`.agents/bin/teamlib/engine.py::EGRESS_NEEDS`) or from `needs.<runner>`, which replaces the built-in list (`.agents/team/config.ini::[egress] allow`, `.agents/bin/teamlib/flow.py::prepare_egress`); the run's list is shown at start (`.agents/bin/teamlib/flow.py::prepare_egress`). Tests: `tests/test_egress_run.py::RunnerNeedsTest.test_a_claude_run_and_a_codex_run_on_one_config_each_get_their_own_hosts` (claude and codex runs each get their own hosts on top of `allow`), `tests/test_egress_run.py::RunnerNeedsTest.test_needs_of_a_runner_replace_its_built_in_list` (`needs.<runner>` replaces the built-in list), `tests/test_egress_run.py::RunnerNeedsTest.allow_of` (the run's list at start).
+- Under `ask`, routine reversible work goes ahead; other decisions and the always-human steps go to a person, by rule; these are instructions, enforced only by the accounts, keys, destinations and permissions the organisation grants: `.agents/rules.md::3. Reversible is free, irreversible asks`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+- A bot given a key can leak it: `README.md::Limits`. Test not found (limitation).
+- The review bot checks against the brief only: `.agents/roles/review.md::Role: Review`, `.agents/roles/review.md::You check`. Test not found (role).
+
+## WOUF in a HERMES project
+
+- The HERMES facts come from the Federal Chancellery's HERMES page (`bk.admin.ch`) and HERMES Online (`hermes.admin.ch`) for HERMES 2022, read on 2026-11-06 and listed under Sources on that page. They are not repository sources, and no test checks them.
+
+### WOUF in a HERMES project (introduction)
+
+- HERMES developed by the federal government, freely available as an open standard, eCH-0054: the Federal Chancellery's HERMES page (external).
+
+### A comparison, not a conformity claim
+
+- No repository source claims that WOUF conforms to HERMES, is certified for it or implements it, and none was found in `.agents/`; this page makes no such claim. The authority example and its frame: see Examples, An authority, such as the Swiss federal administration.
+
+### Two levels
+
+- HERMES phases, milestones as quality gates, resources released with each phase release: HERMES Online, phases (external).
+- Four phases, each change a `phase.state` event: `.agents/bin/teamlib/goal.py::PHASES`, `.agents/bin/teamlib/goal.py::write_phase`, `.agents/bin/log::EVENT_DATA_KEYS`, `.agents/skills/brief.md::Sequence of work`. Test: `tests/test_goal.py::PhaseTest.test_the_four_phases_with_their_events_and_calls`.
+- A goal as a work package inside a HERMES phase: a recommendation of this page, not a claim.
+
+### Phases side by side
+
+- The commands as they run: the goal's task id and `--yes` to leave the phase before; a later wave stays in REALIZE without `--yes`: `.agents/bin/teamlib/goal.py::USAGE`, `.agents/bin/teamlib/goal.py::enter_check`. Tests: `tests/test_goal.py::PhaseTest.test_the_four_phases_with_their_events_and_calls` (`concept T-1 --yes`, `realize T-1 --wave 1 --yes`, wave 2 without `--yes`, `verify T-1 --yes`), `tests/test_goal.py::PhaseTest.test_recovery_status_and_failed_execution` (`complete T-1 --yes`). The task id in the draft brief: `tests/test_goal.py::GoalTest.test_new_writes_the_plan_brief_prints_it_and_the_init_event`.
+- INIT: a classifier without a model proposes class, Paths, gate checks and, for `security`, a threat model, and writes the draft brief: `.agents/bin/teamlib/goal.py::goal_new_locked`, `.agents/bin/teamlib/goal.py::render`, `.agents/bin/teamlib/classify.py::classify`. Tests: `tests/test_goal.py::GoalTest.test_new_writes_the_plan_brief_prints_it_and_the_init_event`, `tests/test_goal.py::ClassifierTest.test_same_input_same_output_whatever_the_order_of_the_files`. CONCEPT refuses `TO FILL`: `.agents/bin/teamlib/goal.py::brief_problems`. Test: `tests/test_goal.py::PhaseTest.test_an_untouched_or_incomplete_draft_brief_is_refused_before_concept`.
+- CONCEPT: `team flow` with `Class: plan`, scout and planner, a plan and draft briefs in waves, no package started, no commits: `.agents/bin/teamlib/goal.py::prepare_concept_brief`, `.agents/bin/teamlib/flow.py::CLASS_DEFAULTS`, `.agents/team/config.ini::[flow]` (the task-class comment), `.agents/skills/brief.md::Sequence of work`. Tests: `tests/test_goal.py::PhaseTest.test_the_four_phases_with_their_events_and_calls` (`Class: plan`), `tests/test_flow_parallel.py::ParallelMeasureTest.test_plan_with_scout_and_research` (scout, then the planner), `tests/test_team_cli.py::HostRunTest.test_a_planner_run_returns_no_commits`.
+- REALIZE: `team batch` on one wave, packages at the same time on their own workers, an overlap starts nothing: `.agents/bin/teamlib/goal.py::goal_realize`, `.agents/bin/teamlib/batch.py::module docstring`, `.agents/bin/teamlib/batch.py::run_batch`. Tests: `tests/test_goal.py::PhaseTest.test_the_four_phases_with_their_events_and_calls` (`team batch` per wave), `tests/test_batch.py::BatchCliTest.test_an_overlap_refuses_the_batch_and_names_both_packages`, `tests/test_goal_e2e.py::GoalJourneyTest.test_goal_realize_refuses_overlapping_globs_in_one_wave`. Each package as a flow through gate, review and rework: see Method, A whole task on its own. No merge: see Examples, A coding co-worker (`team merge propose` never merges).
+- VERIFY: review verdict, approved commit and merge proposal per package, inspection only; `team goal complete <task> --yes` ends it: `.agents/bin/teamlib/goal.py::goal_verify`, `.agents/bin/teamlib/goal.py::goal_complete`. Tests: `tests/test_goal.py::PhaseTest.test_the_four_phases_with_their_events_and_calls`, `tests/test_goal_e2e.py::GoalJourneyTest.test_goal_two_waves_recovery_and_verify` ("inspection only", head mismatch, completion).
+- HERMES Initiation, Concept, Implementation, Deployment, acceptance and the acceptance report as legally binding: HERMES Online, the phase pages and the acceptance report (external).
+- No phase or command for deployment or closure: none found in `.agents/bin/`. Merge, publish and deploy go through a person: `.agents/rules.md::3. Reversible is free, irreversible asks`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+
+### Phase changes and milestones
+
+- `--yes` to leave a phase, the message under `ask`, no phase skipped: `.agents/bin/teamlib/goal.py::enter_check`, `.agents/bin/teamlib/goal.py::reachable`. Tests: `tests/test_goal.py::GoalTest.test_leaving_a_phase_needs_the_lead_and_under_ask_the_human_first`, `tests/test_goal.py::PhaseTest.test_a_phase_is_never_skipped`. That the program sees only the flag: from the code; test not found.
+- `autonomy = ask` by default: `.agents/team/config.ini::[team] autonomy`. Test not found for the shipped default.
+- A decision that waits for a person (`team decision add "title" --options … --why … --risk … --authority owner`), approved later with `team decision approve D-<n>`, in `decisions.md`: `.agents/bin/teamlib/state.py::USAGE`. Tests: `tests/test_state_cmd.py::DecisionTest.test_approve_and_reject_only_a_pending_decision`, `tests/test_state_cmd.py::DecisionTest.test_records_in_todays_format_newest_first`.
+- HERMES milestones as states after a decision, steering decisions with the sponsor: HERMES Online, outcomes and list of steering project decisions (external).
+
+### Roles
+
+- HERMES roles and their responsibilities: HERMES Online, roles and work order (external).
+- The lead briefs, dispatches, relays questions and keeps the board; it never does the work: `.agents/roles/lead.md::Role: Lead (WOUF)`, `.agents/rules.md::7. State lives in the event log; the store is its cache, board and decisions are its readable export`. Test not found (role).
+- Bots ask the lead, the lead asks a person: `.agents/rules.md::1. Roles stay separate`, `README.md::How it works`. Test: `tests/test_live_state.py::RunEventsTest.test_a_bot_question_is_asked_by_the_bot_and_reaches_the_board_and_context`.
+- The review bot checks against the brief only: `.agents/roles/review.md::Role: Review`, `.agents/roles/review.md::You check`. Test not found (role).
+- Bots work from a brief in their own sandbox in container or `bwrap` mode: `.agents/rules.md::2. Each bot stays in its sandbox`, `.agents/rules.md::6. Work from a brief, deliver the brief`; see Safety, Sandbox modes.
+- The decide bot recommends under `ask`: `.agents/roles/decide.md::How you decide`. Test not found (role).
+
+### WOUF files as inputs to HERMES results
+
+- Brief path and sections: `.agents/skills/brief.md::Sequence of work`, `.agents/bin/teamlib/goal.py::SECTIONS`. Test: `tests/test_project_phases.py::ProjectTest.test_check_follows_the_brief_skill`.
+- Board columns and the questions for the human: `.agents/team/board.md::Board`, `.agents/team/board.md::Questions for the human`. Tests: `tests/test_state_cmd.py::TaskTest.test_task_new_writes_one_event_the_board_row_and_its_hash`, `tests/test_state_cmd.py::QuestionTest.test_questions_keep_their_sender_and_leave_the_board_when_answered`.
+- Decision entries: `.agents/team/decisions.md::Decisions`. Test: `tests/test_state_cmd.py::DecisionTest.test_records_in_todays_format_newest_first`.
+- Review verdict on the exact commit: `.agents/roles/review.md::Return block`, `.agents/bin/teamlib/flow.py::review_verdict`. Tests: `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_the_head`, `tests/test_flow_parts.py::ReviewVerdictTest.test_approve_on_another_commit_is_no_approve`.
+- The event log's kinds: `.agents/bin/log::EVENT_DATA_KEYS`. Test: `tests/test_events.py::Events.test_kind_data_allowlist_and_validation`. One log line per run and member, searchable: `.agents/team/logs/README.md::Logs`. Tests: `tests/test_log.py::LogTest.test_add_writes_one_json_line_per_run`, `tests/test_log.py::LogTest.test_find_searches_the_index_and_limits_output`.
+- `team export --with-data`, never keys: `INSTALL.md::Move to another computer or share`, `.agents/skills/team.md::Sequence of work`. Tests: `tests/test_team_cli_export.py::ExportImportTest.test_export_has_declarations_and_no_data_by_default`, `tests/test_team_cli_export.py::ExportImportTest.test_export_with_data_and_refusal_of_secrets`.
+- HERMES results as documents or states, and the work order, project status report, lists of project decisions, review report and acceptance report: HERMES Online, outcomes and their pages (external).
+
+### What stays outside WOUF
+
+- No HERMES document is a WOUF feature: none found in `.agents/`. A bot drafts text from a brief: `README.md::Use it` (the writer bot); see Examples, Project management for a non-technical project. Test not found (instruction).
+- Data protection, information security and what the team may see: see Examples, An authority, such as the Swiss federal administration.
+
+### Sources
+
+- The external pages are listed on that page; the WOUF sources are this section.
+
+## Contribute
+
+### Contribute (introduction)
+
+- Pack small on purpose; every line costs context; a good change is clearer, shorter or safer: `CONTRIBUTING.md::Contributing`. Test not found (statement of intent).
+- Public repository at github.com/vaiev/wouf: `SECURITY.md::Reporting a vulnerability`. Test not found.
+
+### Ways to help
+
+- Real failures, example bots or connectors, fixes for contradictions and outdated runner commands: `CONTRIBUTING.md::What helps most`. Test not found (invitation).
+- Security issues privately, not in a public issue: `SECURITY.md::Reporting a vulnerability`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_project_files_exist` (SECURITY.md names private vulnerability reporting).
+
+### Rules for changes
+
+- Test first: `CONTRIBUTING.md::Rules for changes`, `AGENTS.md::Workflow`. Test not found (procedural rule, not enforced).
+- A new skill copies the template, keeps its six sections in order and is named in the lead role: `CONTRIBUTING.md::Rules for changes`. Tests: `tests/test_pack.py::PackStructureTest.test_every_skill_has_the_required_sections` (every skill has the sections in order), `tests/test_pack.py::PackStructureTest.test_the_lead_role_names_every_skill` (the lead role names every skill). Preferring to extend a skill: test not found (guidance).
+- Stay generic: `CONTRIBUTING.md::Rules for changes`. Test: `tests/test_pack.py::LeakScanTest.test_no_secrets_or_private_addresses` covers secret markers and private IP addresses only; company, host and account names: test not found.
+- Route by tier; provider and model names in `config.ini`: `CONTRIBUTING.md::Rules for changes`. Test: `tests/test_pack.py::PackStructureTest.test_model_routing_uses_tiers_not_versions` (no pinned model versions in Markdown outside the history records).
+- Write plainly: `CONTRIBUTING.md::Rules for changes`. Test not found (style rule).
+
+### Checks
+
+- The test command: `CONTRIBUTING.md::Checks`. The container tests run only where an engine is reachable: `CONTRIBUTING.md::Checks`; skip condition `tests/test_team_cli_export.py::ContainerRunTest`.
+- CI runs markdownlint, an offline link check and actionlint: `.github/workflows/docs-ci.yml::jobs.docs`. Test not found (CI configuration).
+
+### Review
+
+- Branch, pull request against `main`, merge after review, describe the change and the test: `CONTRIBUTING.md::Pull requests`, `AGENTS.md::Workflow`. Test not found (procedural rule, not enforced by the pack).
+- The project's changes follow the method: approval of the exact commit, green CI and the owner's yes: `.agents/rules.md::8. Quality`, `README.md::Built with WOUF`. Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
+- Helping by reviewing pull requests: the guide's invitation, no repository claim; the approach mirrors `.agents/roles/review.md::Role: Review` and `.agents/rules.md::4. Speak up`. Test not found (role and rule text).
+
+### Security issues
+
+- Private vulnerability reporting, the organisation owners until it is enabled, no secrets in reports, revoke a pasted secret first: `SECURITY.md::Reporting a vulnerability`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_project_files_exist` (private vulnerability reporting named); the rest: test not found (policy text).
+
+### License
+
+- Contributions under Apache License 2.0: `CONTRIBUTING.md::License`, `LICENSE`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_license_is_apache_2`.
+
+## Changelog
+
+- Introduction: commands, sandboxing and checks are implemented and tested, with skips by environment (see the entries below and Limits, What the tests cover); the pack's rules, roles and skills are instructions, their text and structure pinned by `tests/test_pack.py::PackStructureTest.test_every_skill_has_the_required_sections`, `tests/test_pack.py::PackStructureTest.test_the_lead_role_names_every_skill`, `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged`, with no test that a model follows them: `.agents/rules.md::Rules` (sections 1 to 8). Enforcement test not found (instructions).
+
+### Added
+
+- Pack and setup: see Overview and Getting started.
+- `team run` modes and container hardening: see Safety, Sandbox modes.
+- `mode = bwrap`, prefix, lifecycle and gate in the sandbox: `.agents/bin/teamlib/bwrap.py::module docstring`, `.agents/bin/teamlib/bwrap.py::gate_run`; limits through a systemd user scope: see Safety, Sandbox modes. Tests: `tests/test_bwrap_run.py::BwrapLifecycleTest.test_create_makes_a_private_box`, `tests/test_bwrap_prefix.py::PrefixRecipeTest.test_a_bot_sandbox_gets_the_prefix_read_only_and_first_on_path`, `tests/test_bwrap_gate.py::GateSetup.test_bridge_is_refused`; the real sandbox runs are skipped without bubblewrap.
+- `network = egress`: see Safety, Network and egress.
+- `team flow`, classes, tiers, runners, fallback: see Method and Getting started; the gate by mode and the accepted commit prefix: see Method, The brief and Fresh review.
+- Parallel steps: `.agents/team/config.ini::[flow]`. Tests: `tests/test_flow_parallel.py::RunFlowListTest.test_two_reviews_run_at_once_and_both_approve`, `tests/test_flow_parallel.py::RunFlowListTest.test_scout_and_research_run_at_once_then_the_worker`.
+- `team batch`: the packages of one plan wave at the same time, each on its own worker, when their paths are pairwise disjoint (`.agents/bin/teamlib/batch.py::module docstring`); an overlap starts nothing (`.agents/bin/teamlib/batch.py::run_batch`). Tests: `tests/test_batch.py::OverlapTest.test_disjoint` (disjoint paths), `tests/test_batch.py::BatchCliTest.test_an_overlap_refuses_the_batch_and_names_both_packages` (an overlap refuses the batch, no flow starts), `tests/test_batch.py::BotOverrideTest.test_worker2_and_scout2_run_the_flow` (`worker2` and `scout2` run the second flow).
+- `team goal` and the classifier: `.agents/skills/brief.md::Sequence of work`, `.agents/team/config.ini::[classify]`. Tests: `tests/test_goal.py::ClassifierTest.test_twenty_fixture_goals_at_least_eighteen_match`, `tests/test_goal.py::ClassifierTest.test_a_security_path_brings_a_threat_model_skeleton`.
+- Secrets and masking: see Safety, Keys.
+- Event log and SQLite projection: `.agents/rules.md::7. State lives in the event log; the store is its cache, board and decisions are its readable export`. Tests: `tests/test_events.py::Events.test_origin_creation_validation_and_sequence`, `tests/test_projection.py::Projection.test_rebuild_equals_incremental_500_events`.
+- Budget and a bot's end date: `.agents/team/config.ini::[budget]`. Tests: `tests/test_budget.py::BudgetRunTest.test_at_per_day_the_run_is_skipped`, `tests/test_bot_until.py::BotUntilTest.test_past_refused_before_staging`.
+- Context graph: `.agents/team/config.ini::[flow]`. Tests: `tests/test_graph.py::GraphTest.test_fixture_and_determinism`, `tests/test_login.py::Login.test_graph_only_with_repo_and_paths`.
+- Federation, signed envelopes: `docs/FEDERATION.md::Federation between two WOUF leads`, `.agents/bin/federate::sign`, `.agents/bin/federate::signed_by`, `.agents/bin/federate::cmd_pack`. Tests: `tests/test_federate.py::FederateTest.test_pack_prints_one_signed_envelope_line` (one signed envelope line), `tests/test_federate.py::FederateTest.test_verify_accepts_good_lines_and_names_each_refusal` (verify accepts good lines and names each refusal), `tests/test_federate_transport.py::TransportTest.test_a_forged_signature_is_refused_and_nothing_is_held` (a forged signature is refused and nothing is held).
+- Federation, git mailbox: `docs/FEDERATION.md::Federation between two WOUF leads`, `.agents/bin/federate::cmd_send`, `.agents/bin/federate::cmd_pull`. Tests: `tests/test_federate_transport.py::TransportTest.test_send_puts_one_envelope_per_commit_and_only_moves_forward` (send puts one envelope per commit on the mailbox), `tests/test_federate_transport.py::TransportTest.test_round_trip_holds_and_applies_only_by_hand` (a pull carries it back).
+- Federation, incoming data kept in quarantine until applied by hand: `docs/FEDERATION.md::Federation between two WOUF leads`, `.agents/bin/federate::hold` (`hold` stores a checked envelope under `import/federation/<peer>/`), `.agents/bin/federate::cmd_receive` (`receive` without `--apply` writes nothing into the team). Tests: `tests/test_federate.py::FederateTest.test_receive_without_apply_only_holds` (receive without `--apply` only holds: the envelope is in quarantine, nothing in the team's knowledge), `tests/test_federate_transport.py::TransportTest.test_round_trip_holds_and_applies_only_by_hand` (a pull holds the envelope, writes nothing into the team, and only `receive --apply` does). Both test files skip without ssh-keygen (`tests/test_federate.py::FederateTest`, `tests/test_federate_transport.py::TransportTest`; the second also needs git).
+- `team demo`: `README.md::WOUF`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text`.
+
+### Changed
+
+- Dropped SSH connection keeps the result, a host that stays away ends the run naming the lost connection: `.agents/bin/teamlib/engine.py::SSH_ALIVE` (keepalive options), `.agents/bin/teamlib/engine.py::rejoin`, called in `.agents/bin/teamlib/run.py::attach`. Tests: `tests/test_engine_ssh_loss.py::SshLossTest.test_a_stream_that_drops_once_still_brings_the_return_block_and_the_results`, `tests/test_engine_ssh_loss.py::SshLossTest.test_a_host_that_stays_away_ends_the_run_naming_the_lost_connection`.
+- At most three round trips: `.agents/bin/teamlib/engine.py::START` (one shell starts the bot, inputs and keys in one call), `.agents/bin/teamlib/engine.py::box_command`, `.agents/bin/teamlib/engine.py::fetch_results` (collect and remove in one call). Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`.
+- Loopback around the proxy, fixed in code: `.agents/bin/teamlib/engine.py::EGRESS_ENV`. Tests: `tests/test_egress_run.py::LoopbackTest.test_the_bot_gets_no_proxy_for_its_loopback_only_next_to_the_four_proxy_variables`, `tests/test_egress_run.py::LoopbackTest.test_the_loopback_exception_is_fixed_in_code_and_does_not_widen`.
+- Own runner's model hosts only: `.agents/bin/teamlib/flow.py::prepare_egress`. Tests: `tests/test_egress_run.py::RunnerNeedsTest.test_a_claude_run_and_a_codex_run_on_one_config_each_get_their_own_hosts`, `tests/test_egress_run.py::RunnerNeedsTest.test_needs_of_a_runner_replace_its_built_in_list`.
+- Locked secret store ends fast with one line: `.agents/bin/secret::PASS_TIMEOUT` (pass gets five seconds), `.agents/bin/teamlib/core.py::read_once` (records the fault), `.agents/bin/teamlib/core.py::register_stored` (says the one line). Tests: `tests/test_secret_locked.py::LockedPassTest.test_a_command_that_prints_team_data_fails_closed`, `tests/test_secret_locked.py::LockedPassTest.test_secret_run_on_a_locked_store_is_one_line`, `tests/test_secret_locked.py::LockedPassTest.test_log_on_a_locked_store_writes_nothing_and_fails_closed`.
+- Demo brings its own config: `.agents/bin/teamlib/demo.py::TEAM_CONFIG`, `.agents/bin/teamlib/demo.py::exercise`. Tests: `tests/test_demo.py::DemoTest.test_disposable_team_gets_only_its_own_minimal_config`.
+
+### Not in this version
+
+- Key proxy for egress, so that keys no longer reach the bot: `.agents/team/config.ini::[egress]`, `docs/DESIGN.md::2. Two places, one boundary`. Plan.
+
+## Claims left out
+
+Claims from the owner's status note that this audit could not back with code and tests in this tree were left out: speed figures for queries, comparisons with other products, cost or rate-limit outcomes, and statements about other projects.

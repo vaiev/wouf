@@ -14,8 +14,11 @@ import io
 import ipaddress
 import json
 import os
+import re
+import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -24,6 +27,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_bwrap_run import REAL, USABLE, bwrap_project  # noqa: E402
@@ -34,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "bin"))
 from teamlib import bwrap, core, engine  # noqa: E402
 
 PROXY = Path(__file__).resolve().parents[1] / "catalog" / "tools" / "egress-proxy" / "egress_proxy.py"
+KEY_PROXY = PROXY.with_name("key_proxy.py")
 LISTED, UNLISTED = "listed.example", "unlisted.example"
 # A public address, so the proxy lets it through (the fake connects it to the test server); from an integer, so the
 # leak scan of tests/test_pack.py finds no literal.
@@ -266,6 +271,45 @@ class Upstream(http.server.ThreadingHTTPServer):
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
 
+def mounts(mountinfo: Path) -> list[tuple[str, str, str]]:
+    """(device, root, mount point) of each mount in a /proc/<pid>/mountinfo, the kernel's octal escapes undone."""
+    found = []
+    for record in mountinfo.read_bytes().split(b"\n"):  # only LF ends a record: the kernel escapes it, not U+2028
+        if not record:
+            continue
+        line = record.decode("utf-8", errors="surrogateescape")
+        fields = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), f) for f in line.split(" ")[2:5]]
+        found.append((fields[0], fields[1], fields[2]))
+    return found
+
+
+def ctl_source(path: str) -> tuple[str, str]:
+    """(device, root) a bind mount of `path` shows in mountinfo, from the mount that holds it here (the last of the
+    longest mount points over it): the same whether `path` still exists or not."""
+    path = os.path.realpath(path)
+    device, root, longest = "", "", ""
+    for dev, mount_root, point in mounts(Path("/proc/self/mountinfo")):
+        if (path == point or path.startswith(point.rstrip("/") + "/")) and len(point) >= len(longest):
+            device, root, longest = dev, mount_root, point
+    return device, os.path.normpath(os.path.join(root, os.path.relpath(path, longest)))
+
+
+def cmdline_shown(proc: subprocess.Popen, argv: list[str], wait: float) -> str:
+    """Poll /proc/<pid>/cmdline until it holds `argv`: "" once it does, else why not (the process ended, or `wait`
+    seconds went by). Popen returns before the kernel set the child's argv, so it can be empty right after it."""
+    want = b"".join(os.fsencode(arg) + b"\0" for arg in argv)
+    deadline = time.monotonic() + wait
+    seen = b""
+    while proc.poll() is None and time.monotonic() < deadline:
+        with contextlib.suppress(OSError):
+            seen = Path(f"/proc/{proc.pid}/cmdline").read_bytes()
+        if seen == want:
+            return ""
+        time.sleep(0.01)
+    return (f"stand-in {proc.pid} never showed its command line {want!r} in /proc within {wait:g} s "
+            f"(exit code {proc.poll()}, last seen {seen!r})")
+
+
 class EgressProject:
     """A project with network = egress, the faked proxy, a listed upstream and the bwrap recorder."""
 
@@ -314,18 +358,32 @@ class EgressProject:
         self.p.set("timeout_minutes = 30", "timeout_minutes = 0.05")
 
     def proxies(self) -> list[int]:
-        """The processes that still run the proxy of this stage: its sandbox's names its ctl/, the proxy's its
-        socket inside (a test's runs are one after the other)."""
+        """The processes that still run the proxy of this stage: its sandbox's command line names its ctl/; the
+        proxy's names its socket inside, the same path in every bot's sandbox, so it counts only when its /run/wouf
+        is this stage's ctl/ (mounts_ctl), whatever its parent is now, a leaked one included; another bot's proxy has
+        its own ctl/ there. ctl/ may be gone: a login removes its stage when it ends (T-9b)."""
         found = []
         for entry in Path("/proc").iterdir():
             try:
                 cmdline = (entry / "cmdline").read_bytes()
+                ours = (str(self.sock.parent).encode() + b"\0/run/wouf\0" in cmdline
+                        or b"--unix\0/run/wouf/egress.sock\0" in cmdline and self.mounts_ctl(entry))
             except OSError:
                 continue
-            if entry.name.isdigit() and (str(self.sock.parent).encode() + b"\0/run/wouf\0" in cmdline
-                                         or b"--unix\0/run/wouf/egress.sock\0" in cmdline):
+            if entry.name.isdigit() and ours:
                 found.append(int(entry.name))
         return found
+
+    def mounts_ctl(self, entry: Path) -> bool:
+        """Whether /run/wouf of the process `entry` is this stage's ctl/: the same directory (device and inode)
+        while ctl/ exists; else, or when ctl/ was made anew, its /run/wouf mount in /proc/<pid>/mountinfo has the
+        device and the root (the place in that file system) that ctl/ has here, with `//deleted` once removed."""
+        with contextlib.suppress(FileNotFoundError):
+            if os.path.samestat(os.stat(entry / "root" / "run" / "wouf"), os.stat(self.sock.parent)):
+                return True
+        device, root = ctl_source(str(self.sock.parent))
+        return any(mount[:2] in ((device, root), (device, root + "//deleted")) and mount[2] == "/run/wouf"
+                   for mount in mounts(entry / "mountinfo"))
 
     def assert_nothing_left(self, wait: float = 5 * TIME_FACTOR) -> None:
         """No proxy process and no socket of this stage remain, waiting up to `wait` seconds for a proxy that is
@@ -340,6 +398,65 @@ class EgressProject:
         """The recorded bwrap calls: the proxy's (it shares the network) and the bot's."""
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         return ([c for c in calls if "--share-net" in c["argv"]], [c for c in calls if "/bot" in c["argv"]])
+
+
+class ForeignProxyTest(EgressProject, unittest.TestCase):
+    """No bubblewrap needed: proxies() counts this stage's processes only, not another bot's proxy on this computer
+    (its command line holds the same socket path inside, T-9)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sock = Path(tmp.name) / "tasks" / "T-1" / "ctl" / "egress.sock"
+        self.sock.parent.mkdir(parents=True)
+
+    def start(self, *args: str) -> int:
+        """A harmless process of this test with `args` on its command line, stopped at the end whatever happens.
+        Returns once /proc/<pid>/cmdline holds them: Popen returns when the child's exec began, before the kernel
+        set its argv, so right after it the command line may still be empty (seen under load) and proxies() miss it."""
+        argv = [sys.executable, "-c", "import time; time.sleep(60)", *args]
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        problem = cmdline_shown(proc, argv, 10 * TIME_FACTOR)
+        if problem:
+            self.fail(problem)
+        return proc.pid
+
+    def test_another_bots_proxy_is_not_this_stages(self) -> None:
+        self.start("--unix", "/run/wouf/egress.sock")
+        own = self.start("--bind", str(self.sock.parent), "/run/wouf")
+        self.assertEqual(self.proxies(), [own], "only the sandbox naming this stage's ctl/ counts")
+
+    def test_a_stage_whose_ctl_is_gone_lists_without_raising_and_no_foreign_proxy(self) -> None:
+        self.sock.parent.rmdir()  # a login removes its stage when it ends (T-9b)
+        self.start("--unix", "/run/wouf/egress.sock")
+        self.assertEqual(self.proxies(), [], "nothing of this stage runs, another bot's proxy is not this stage's")
+        own = self.start("--bind", str(self.sock.parent), "/run/wouf")
+        self.assertEqual(self.proxies(), [own], "the sandbox naming this stage's ctl/ still counts")
+
+    def test_a_proxy_whose_run_wouf_is_this_stages_removed_ctl_still_counts(self) -> None:
+        device, root = ctl_source(str(self.sock.parent))
+        self.sock.parent.rmdir()
+        self.assertEqual(ctl_source(str(self.sock.parent)), (device, root), "the same once ctl/ is gone")
+        entry = Path(tempfile.mkdtemp(dir=self.sock.parent.parent))  # a stand-in /proc/<pid>, no root/ in it
+        other = os.path.join(os.path.dirname(os.path.dirname(root)), "T-2", "ctl")
+        for source, ours in (((device, root + "//deleted"), True), ((device, root), True),
+                             ((device, other + "//deleted"), False), (("0:0", root + "//deleted"), False)):
+            line = f"1 2 {source[0]} {source[1].replace(' ', chr(92) + '040')} /run/wouf rw - tmpfs tmpfs rw\n"
+            (entry / "mountinfo").write_text(f"9 1 {device} / /proc rw - proc proc rw\n" + line)
+            self.assertIs(self.mounts_ctl(entry), ours, line)
+
+    def test_a_mount_root_with_a_unicode_line_separator_is_one_record(self) -> None:
+        device, root = ctl_source(str(self.sock.parent))
+        self.sock.parent.rmdir()
+        entry = Path(tempfile.mkdtemp(dir=self.sock.parent.parent))  # a stand-in /proc/<pid>
+        odd = "/x\u2028y\x85z\x0bw\x1cv\ru"  # mountinfo escapes only space, tab, LF and backslash
+        (entry / "mountinfo").write_bytes(f"7 1 {device} {odd} /odd rw - tmpfs tmpfs rw\n"
+                                          f"8 1 {device} {root}//deleted /run/wouf rw - tmpfs tmpfs rw\n".encode())
+        want = [(device, odd, "/odd"), (device, root + "//deleted", "/run/wouf")]
+        self.assertEqual(mounts(entry / "mountinfo"), want, "one record per LF, nothing else splits one")
+        self.assertIs(self.mounts_ctl(entry), True, "a record split on U+2028 must not raise or hide the mount")
 
 
 @unittest.skipUnless(USABLE, "bwrap is not installed or cannot start a sandbox here (user namespaces)")
@@ -577,6 +694,459 @@ class BwrapLoginEgressTest(EgressProject, unittest.TestCase):
         self.assertEqual(net.get("proxy"), "none", net)
         _, boxes = self.recorded()
         self.assertTrue(all("--share-net" not in call["argv"] for call in boxes))
+
+
+
+# ---------------------------------------------------------------- [egress] keys = proxy (KEY-PROXY.md step 4)
+
+OPENSSL = shutil.which("openssl")
+# The routed model key: stored as ALPHA_KEY, an obvious dummy; the bot must only ever see wouf-dummy-<nonce>.
+ROUTED = "dummy-routed-model-key-6619"
+MODEL_HOST, MODEL_BODY = "api.model.example", "upstream-model-body-5531"
+# Into the project's copy of key_proxy.py before its main, never passed by team: step 1's test seam. The route's
+# host becomes the local TLS upstream, a --private pair allows exactly it, and --ca-file names the test CA, which the
+# copy carries as text and writes into its own sandbox's private /tmp. It also says, from inside, which variables it
+# has (names only, from /proc/self/environ) and what its stdin is.
+KEY_SEAM = """
+with open("/proc/self/environ", "rb") as _handle:
+    _names = sorted(_entry.split(b"=", 1)[0].decode() for _entry in _handle.read().split(b"\\0") if _entry)
+print("key-proxy-environ: " + " ".join(_names), file=sys.stderr, flush=True)
+print("key-proxy-stdin: " + os.readlink("/proc/self/fd/0").split(":", 1)[0], file=sys.stderr, flush=True)
+_ca_file = "/tmp/wouf-test-ca.pem"
+with open(_ca_file, "w", encoding="ascii") as _handle:
+    _handle.write({ca!r})
+sys.argv = [_arg.replace("={host},", "={upstream},") for _arg in sys.argv]
+sys.argv += ["--private", {upstream!r}, "--ca-file", _ca_file]
+
+"""
+# Into the project's copy of key_proxy.py after KEY_SEAM (T-27): a wedged key proxy, which once it listens ignores
+# the EOF of its stdin and TERM, so that only a kill from outside ends it.
+WEDGE = """
+def wait_for_eof(stream):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    threading.Event().wait()
+
+"""
+# The bot: what it got and what its model calls answer, one line each into out/net.txt; with SLEEP in the brief it
+# waits first. Its key variable is the route's dummy (ALPHA_KEY), its base URL MODEL_BASE_URL.
+KEY_CLI = r"""#!/bin/sh
+env | grep -i '_proxy=' | sort > out/proxy-env.txt
+case "$ALPHA_KEY" in wouf-dummy-*) k=dummy ;; "") k=none ;; *) k=other ;; esac
+echo "key: $k" >> out/net.txt
+echo "base: ${MODEL_BASE_URL:-none}" >> out/net.txt
+s=none; if [ -S /run/wouf/key.sock ]; then s=$(stat -c %a /run/wouf/key.sock); fi
+echo "sock: $s" >> out/net.txt
+if grep -q SLEEP in/BRIEF.md; then : > /bot/working; sleep 60; fi
+python3 - "$(sed -n 's/^Prefix: //p' in/BRIEF.md)" >> out/net.txt 2>&1 <<'EOF'
+import os, sys, urllib.error, urllib.request
+def call(url, data=b'{"model": "test"}'):
+    headers = {"content-type": "application/json", "x-api-key": os.environ.get("ALPHA_KEY", "")}
+    request = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return f"{reply.status} {reply.read().decode()[:60].strip()}"
+    except urllib.error.HTTPError as error:
+        return f"refused {error.code}"
+    except Exception as error:
+        return f"failed {type(error).__name__}"
+base = os.environ.get("MODEL_BASE_URL") or "http://127.0.0.1:8080" + sys.argv[1]
+print("model:", call(base + "/v1/messages"))
+print("again:", call(base + "/v1/messages"))
+print("direct:", call("http://api.model.example/v1/messages", None))  # a GET: :3128 takes no POST
+EOF
+echo "WOUF Worker · T-1 · ready-for-review"
+"""
+# Main's start of the egress proxy and its relay, as they were before step 4: with the switch off they stay so.
+MAIN_LIFELINE = ('exec 3<&0\npython3 -I "$0" "$@" </dev/null 3<&- & p=$!\n'
+                 '( cat <&3 >/dev/null; kill -TERM "$p" 2>/dev/null ) &\nexec 3<&-\nwait "$p"\n')
+MAIN_RELAY = ("python3 -I /run/wouf/egress_proxy.py --relay /run/wouf/egress.sock --bind 127.0.0.1 --port 3128 "
+              "</dev/null >/dev/null 2>&1 &\n"
+              "i=0; while [ $i -lt 100 ] && ! grep -q ':0C38 00000000:0000 0A' /proc/net/tcp; "
+              "do i=$((i+1)); sleep 0.1; done\n")
+# Runs a routed run as team run and its supervisor do, in this one process, and makes it abort after the key proxy
+# started: "refusal" with an egress proxy copy that never listens, "error" with the bot's sandbox failing to start.
+# It writes what happened, then holds the supervisor's process until its stdin ends: what the abort left is looked at
+# while that process lives, so its end (which closes every pipe) does not stand in for the clean-up.
+ABORT_DRIVER = r"""
+import io, json, os, subprocess, sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+team_file, out, case, *args = sys.argv[1:]
+loader = SourceFileLoader("team_cli", team_file)
+team = module_from_spec(spec_from_loader("team_cli", loader))
+loader.exec_module(team)
+team.registry()
+core, run, keyroute, bwrap = (sys.modules["teamlib." + name] for name in ("core", "run", "keyroute", "bwrap"))
+real = subprocess.Popen
+
+
+class Popen(real):
+    def __init__(self, argv, *rest, **kwargs):
+        if case == "error" and "/bot" in argv and len(bwrap.PROXY) >= 2:  # both proxies run: the bot's start fails
+            raise OSError("the bot's sandbox did not start (a test)")
+        super().__init__(argv, *rest, **kwargs)
+
+
+subprocess.Popen = Popen
+core.register_stored()
+result = {}
+try:
+    spec, secrets = run.prepare(core.config(), run.parse_run(args))
+    sys.stdin = io.StringIO(keyroute.pipe(spec, secrets))
+    result["code"] = run.supervise(spec["member"], spec["task"])
+except SystemExit as stop:
+    result["exit"] = stop.code
+except Exception as error:
+    result["error"] = type(error).__name__
+with open(out + ".part", "w") as handle:
+    json.dump(result, handle)
+os.replace(out + ".part", out)
+sys.__stdin__.read()
+"""
+
+
+def tls_files(folder: Path) -> tuple[Path, Path, Path]:
+    """(CA, leaf certificate, leaf key) made with the openssl CLI: the leaf for 127.0.0.1, signed by the CA."""
+    def openssl(*args: str) -> None:
+        subprocess.run([OPENSSL, *args], cwd=folder, check=True, capture_output=True, timeout=60)
+    curve = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
+    openssl("req", "-x509", *curve, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj",
+            "/CN=key proxy test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    (folder / "leaf.ext").write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n"
+                                     "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+    openssl("req", "-new", *curve, "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=127.0.0.1")
+    openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "7", "-days", "2",
+            "-extfile", "leaf.ext", "-out", "leaf.pem")
+    return folder / "ca.pem", folder / "leaf.pem", folder / "leaf.key"
+
+
+class ModelUpstream(http.server.ThreadingHTTPServer):
+    """The route's model API: TLS on this computer's loopback with the test CA's leaf, which only the key proxy's
+    sandbox can reach. It records each request's path, its x-api-key and any Authorization."""
+
+    def __init__(self, leaf: Path, key: Path) -> None:
+        self.requests: list[dict] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.server.requests.append({"path": self.path, "key": self.headers.get("x-api-key"),
+                                             "authorization": self.headers.get("authorization")})
+                data = MODEL_BODY.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args) -> None:
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(leaf), str(key))
+        self.socket = context.wrap_socket(self.socket, server_side=True)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+@unittest.skipUnless(USABLE and OPENSSL, "bwrap cannot start a sandbox here, or no openssl CLI for the test CA")
+class BwrapKeyProxyTest(EgressProject, unittest.TestCase):
+    """[egress] keys = proxy in bwrap mode, through bin/team: the routed key only in a second proxy sandbox running
+    the project's key_proxy.py (its keys on stdin, its socket ctl/key.sock), the bot with the dummy and a relay on
+    127.0.0.1:8080; with the switch off, main's run."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        tls = Path(tempfile.mkdtemp(prefix="key-proxy-tls-"))
+        self.addCleanup(shutil.rmtree, tls, True)
+        ca, leaf, key = tls_files(tls)
+        self.model = ModelUpstream(leaf, key)
+        self.addCleanup(self.model.server_close)
+        self.addCleanup(self.model.shutdown)
+        upstream = f"127.0.0.1:{self.model.server_address[1]}"
+        # Unique to this test: the key proxy's command line names it, so its processes are told from other runs'.
+        self.prefix = f"/model-{uuid.uuid4().hex[:12]}"
+        source = KEY_PROXY.read_text(encoding="utf-8")
+        main = '\nif __name__ == "__main__":'
+        self.assertEqual(source.count(main), 1)
+        seam = KEY_SEAM.format(ca=ca.read_text(), host=MODEL_HOST, upstream=upstream)
+        (self.p.root / "tools" / "key_proxy.py").write_text(source.replace(main, "\n" + seam + main))
+        self.p.store_secret("ALPHA_KEY", ROUTED)
+        route = (f"prefix={self.prefix} host={MODEL_HOST} header=x-api-key key=ALPHA_KEY dummy=ALPHA_KEY "
+                 "base_url=MODEL_BASE_URL paths=/v1/messages")
+        self.p.set("[runner.fake]\n", f"[runner.fake]\nkey_route = {route}\n")
+        with self.p.config.open("a") as handle:
+            handle.write("key_proxy = tools/key_proxy.py\nkeys = proxy\n")
+        (self.env / "worker" / "box" / "fake-cli.sh").write_text(KEY_CLI)
+        (self.env / "worker" / "box-mode").write_text("proxy\n")  # a box made by hand: born with the switch on
+        self.key_sock = self.stage / "ctl" / "key.sock"
+
+    def brief(self, extra: str = "") -> Path:
+        return super().brief(f"Prefix: {self.prefix}\n{extra}")
+
+    def net(self) -> dict:
+        return dict(line.split(": ", 1) for line in (self.stage / "out" / "net.txt").read_text().splitlines()
+                    if ": " in line)
+
+    def key_proxies(self) -> list[int]:
+        """The processes of this test's key proxy: its sandbox names this stage's ctl/, the key proxy inside names
+        this test's route prefix, a leaked one included."""
+        found = []
+        for entry in Path("/proc").iterdir():
+            try:
+                cmdline = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            ours = (str(self.sock.parent).encode() + b"\0/run/wouf\0" in cmdline
+                    or f"{self.prefix}={MODEL_HOST},".encode() in cmdline)
+            if entry.name.isdigit() and b"/run/wouf/key_proxy.py\0" in cmdline and ours:
+                found.append(int(entry.name))
+        return found
+
+    def assert_no_key_left(self, wait: float = 5 * TIME_FACTOR) -> None:
+        """No key proxy process and no key.sock remain (waiting up to `wait` seconds), nor the egress proxy."""
+        deadline = time.monotonic() + wait
+        while (self.key_proxies() or os.path.lexists(self.key_sock)) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(self.key_proxies(), [], "no key proxy process remains")
+        self.assertFalse(os.path.lexists(self.key_sock), "no key.sock remains")
+        self.assert_nothing_left(wait)
+
+    def sandboxes(self) -> tuple[list[dict], list[dict], list[dict]]:
+        """The recorded bwrap calls: the key proxy's, the egress proxy's and the bot's."""
+        proxies, bots = self.recorded() if self.calls.exists() else ([], [])
+        keys = [c for c in proxies if "/run/wouf/key_proxy.py" in c["argv"]]
+        return keys, [c for c in proxies if c not in keys], bots
+
+    def detached_working(self) -> int:
+        """A run with SLEEP started detached, once its bot works: the supervisor's pid."""
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief("SLEEP\n")), "--detach")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        deadline = time.monotonic() + 60 * TIME_FACTOR
+        while time.monotonic() < deadline and not (self.env / "worker" / "box" / "working").exists():
+            time.sleep(0.2)
+        self.assertTrue((self.env / "worker" / "box" / "working").exists(), "the bot works")
+        return json.loads((self.stage / "result.json").read_text())["pid"]
+
+    def test_the_bot_reaches_the_model_route_with_a_dummy_and_the_upstream_sees_the_real_key(self) -> None:
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief()))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        net = self.net()
+        self.assertEqual(net.get("key"), "dummy", net)
+        self.assertEqual(net.get("base"), f"http://127.0.0.1:8080{self.prefix}", net)
+        self.assertEqual(net.get("model"), f"200 {MODEL_BODY}", net)
+        self.assertEqual(net.get("direct"), "refused 403", "the model host is not on :3128")
+        self.assertEqual(self.model.requests, [{"path": "/v1/messages", "key": ROUTED, "authorization": None}] * 2)
+        log = (self.stage / "key-proxy.log").read_text()
+        self.assertIn("key-proxy: listening on unix:/run/wouf/key.sock, 1 routes, 1 private pairs, 1 added CA", log)
+        self.assertFalse((self.stage / "egress" / "key-proxy.log").exists(), "the raw log is removed")
+        keys, proxies, bots = self.sandboxes()
+        self.assertEqual((len(keys), len(proxies), len(bots)), (1, 1, 1))
+        argv = keys[0]["argv"]
+        route = f"{self.prefix}={MODEL_HOST},x-api-key,ALPHA_KEY,/v1/messages"
+        self.assertEqual(argv[argv.index("--key-unix"):], ["--key-unix", "/run/wouf/key.sock", "--route", route])
+        self.assertNotIn("--private", argv, "team passes no test seam")
+        self.assertNotIn("--ca-file", argv, "team passes no test seam")
+        seen = [result.stdout, result.stderr, log, json.dumps(self.sandboxes()),
+                *((self.stage / name).read_text() for name in ("egress.log", "run.json", "output.log")),
+                *(path.read_text() for path in (self.stage / "out").rglob("*") if path.is_file())]
+        self.assertFalse([text for text in seen if ROUTED in text], "the routed key nowhere the bot or a log has it")
+        self.assert_no_key_left()
+
+    def test_the_key_proxy_sandbox_has_the_key_on_stdin_and_no_variable(self) -> None:
+        pid = self.detached_working()
+        running = self.key_proxies()
+        self.assertTrue(running, "the key proxy runs while the bot works")
+        read = 0
+        for process in running:
+            try:
+                environ = Path(f"/proc/{process}/environ").read_bytes()
+            except OSError:  # the key proxy makes itself not dumpable: its own report below covers it
+                continue
+            read += 1
+            self.assertNotIn(b"ALPHA_KEY", environ)
+            self.assertNotIn(ROUTED.encode(), environ)
+        self.assertGreater(read, 0, "the key proxy's sandbox was looked at from outside")
+        raw = (self.stage / "egress" / "key-proxy.log").read_text()
+        self.assertIn("key-proxy-stdin: pipe\n", raw, "its stdin is the supervisor's pipe")
+        names = [line.split(": ", 1)[1].split() for line in raw.splitlines() if line.startswith("key-proxy-environ:")]
+        self.assertEqual(len(names), 1, raw)
+        self.assertIn("PATH", names[0])
+        self.assertEqual(sorted(set(names[0]) - {"PATH", "PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"}), [])
+        keys, _, _ = self.sandboxes()
+        self.assertEqual([k for k in keys[0]["env"] if k != "LC_CTYPE"], [], "bwrap is started with no variable")
+        self.assertIn("--clearenv", keys[0]["argv"])
+        self.assertNotIn(ROUTED, json.dumps(keys) + raw)
+        os.kill(pid, signal.SIGKILL)
+        self.assert_no_key_left(wait=30)
+
+    def test_key_sock_is_0600_and_gone_after_the_run(self) -> None:
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief()))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(self.net().get("sock"), "600", "a socket of mode 0600 while the bot runs")
+        self.assertFalse(os.path.lexists(self.key_sock))
+        self.assert_no_key_left()
+
+    def test_a_timeout_and_a_killed_supervisor_leave_no_proxy_holding_a_key(self) -> None:
+        with self.subTest(end="timeout"):
+            self.short()
+            result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief("SLEEP\n")))
+            self.assertEqual(result.returncode, 124, result.stderr + result.stdout)
+            self.assertIn("key-proxy: listening", (self.stage / "key-proxy.log").read_text())
+            self.assert_no_key_left()
+            self.p.set("timeout_minutes = 0.05", "timeout_minutes = 30")
+        with self.subTest(end="killed supervisor"):
+            (self.env / "worker" / "box" / "working").unlink(missing_ok=True)
+            pid = self.detached_working()
+            self.assertTrue(self.key_proxies() and os.path.lexists(self.key_sock), "the key proxy runs")
+            os.kill(pid, signal.SIGKILL)
+            self.assert_no_key_left(wait=30)
+
+    def test_the_request_cap_reaches_the_key_proxy(self) -> None:
+        with self.p.config.open("a") as handle:
+            handle.write("\n[budget]\nrequests_per_run = 1\n")
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief()))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        argv = self.sandboxes()[0][0]["argv"]
+        self.assertEqual(argv[argv.index("--max-requests"):][:2], ["--max-requests", "1"])
+        net = self.net()
+        self.assertEqual((net.get("model"), net.get("again")), (f"200 {MODEL_BODY}", "refused 429"), net)
+        self.assertEqual(len(self.model.requests), 1, "the second request never reached the upstream")
+        self.assertIn("key-proxy: request cap 1 reached", (self.stage / "key-proxy.log").read_text())
+        self.assert_no_key_left()
+
+    def test_the_login_proxy_is_unchanged(self) -> None:
+        # team bot login with the switch on: BwrapLoginEgressTest's login, the egress proxy alone, no key proxy.
+        self.p.set("light =\nauth = ALPHA_KEY\n", NET_LOGIN_RUNNER)
+        self.p.set(f"allow = {LISTED}\n", f"allow = allowonly.example\nneeds.fake = {LISTED}\n")
+        (self.env / "worker" / "box" / "fake-login.sh").write_text(NET_LOGIN)
+        (self.env / "worker" / "box-mode").write_text("bot\n")  # a sign-in is a bot's: never on a proxy box (#247)
+        done, shown = BwrapLoginEgressTest.login(self)
+        self.assertEqual(done.returncode, 0, done.stderr + shown)
+        self.assertIn("login done", shown)
+        self.assertEqual(BwrapLoginEgressTest.net(self).get("listed"), f"200 {BODY}")
+        proxies, boxes = self.recorded()
+        self.assertEqual(len(proxies), 1, proxies)
+        argv = proxies[0]["argv"]
+        self.assertEqual(argv[argv.index("--"):argv.index("--unix")],
+                         ["--", "sh", "-c", MAIN_LIFELINE, "/run/wouf/egress_proxy.py"])
+        self.assertNotIn("key_proxy", json.dumps(proxies + boxes))
+        self.assertEqual(self.key_proxies(), [])
+
+    def test_no_proxy_names_the_key_proxy_address(self) -> None:
+        # Claude Code sends an http:// base URL through HTTP_PROXY unless NO_PROXY names its host (T-24).
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief()))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        seen = dict(line.split("=", 1) for line in (self.stage / "out" / "proxy-env.txt").read_text().splitlines())
+        for name in ("NO_PROXY", "no_proxy"):
+            hosts = seen[name].split(",")
+            self.assertIn("127.0.0.1", hosts, name)
+            self.assertEqual([h for h in "localhost,127.0.0.1,::1".split(",") if h not in hosts], [], "today's stay")
+        for name in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
+            self.assertEqual(seen[name], "http://127.0.0.1:3128", name)
+        self.assertEqual(self.net().get("model"), f"200 {MODEL_BODY}", "the base URL went to the relay, not :3128")
+        self.assertNotIn("host=127.0.0.1 ", (self.stage / "egress.log").read_text())
+        self.assert_no_key_left()
+
+    def test_with_the_switch_off_a_bwrap_egress_run_is_unchanged(self) -> None:
+        self.p.set("keys = proxy\n", "keys = bot\n")
+        (self.env / "worker" / "box-mode").write_text("bot\n")  # a box of runs with the key in the bot (#247)
+        result = self.p.team("run", "worker", "T-1", "--brief", str(self.brief()))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        keys, proxies, bots = self.sandboxes()
+        self.assertEqual((len(keys), len(proxies), len(bots)), (0, 1, 1))
+        argv = proxies[0]["argv"]
+        self.assertEqual(argv[argv.index("--"):], ["--", "sh", "-c", MAIN_LIFELINE, "/run/wouf/egress_proxy.py",
+                                                   "--unix", "/run/wouf/egress.sock", "--allow", LISTED])
+        self.assertEqual([k for k in proxies[0]["env"] if k != "LC_CTYPE"], [])
+        bot = bots[0]["argv"]
+        variables = [(bot[i + 1], bot[i + 2]) for i in range(len(bot) - 2) if bot[i] == "--setenv"]
+        main = [(name, value.replace("//proxy:", "//127.0.0.1:")) for name, value in engine.EGRESS_ENV.items()]
+        self.assertEqual(variables, [("PATH", "/opt/wouf/bin:/usr/local/bin:/usr/bin:/bin"), *main])
+        script = bot[bot.index("-c") + 1]
+        self.assertTrue(script.startswith(MAIN_RELAY), "one relay first, main's")
+        self.assertNotIn("key.sock", script)
+        self.assertNotIn("8080", script)
+        self.assertEqual(sorted(path.name for path in (self.stage / "ctl").iterdir()), ["egress_proxy.py"])
+        self.assertFalse((self.stage / "key-proxy.log").exists())
+        net = self.net()
+        self.assertEqual((net.get("key"), net.get("base"), net.get("sock")), ("other", "none", "none"),
+                         "the key in the bot, as today")
+        self.assertTrue(net.get("model", "").startswith("failed"), net)
+        self.assertEqual(self.model.requests, [])
+        self.assert_no_key_left()
+
+    def test_a_wedged_key_proxy_is_ended_through_its_sandbox(self) -> None:
+        # proxies_end closes the stdin of each proxy and waits; one still there after PROXY_END seconds is killed.
+        # Killing bwrap's process group alone leaves the sandbox, in a session of its own, running (T-27).
+        source = (self.p.root / "tools" / "key_proxy.py").read_text(encoding="utf-8")
+        main = '\nif __name__ == "__main__":'
+        (self.stage / "ctl").mkdir(parents=True)
+        (self.stage / "egress").mkdir()
+        (self.stage / "ctl" / "key_proxy.py").write_text(source.replace(main, "\n" + WEDGE + main))
+        route = {"prefix": self.prefix, "host": MODEL_HOST, "header": "x-api-key", "key": "ALPHA_KEY",
+                 "paths": ["/v1/messages"]}
+        spec = {"stage": str(self.stage), "bwrap_egress": {"allow": [LISTED]}}
+        self.addCleanup(self.kill_leaked)
+        with mock.patch.object(bwrap, "KEY_PROXY", [{"keys": {"ALPHA_KEY": ROUTED}, "routes": [route]}]), \
+                mock.patch.object(bwrap, "PROXY", []), mock.patch.object(bwrap, "PROXY_END", 1, create=True):
+            bwrap.proxy_up(spec, bwrap.KEY_PROGRAM, f"ALPHA_KEY={ROUTED}\n\n")
+            self.assertTrue(self.key_proxies() and os.path.lexists(self.key_sock), "the wedged key proxy listens")
+            started = time.monotonic()
+            bwrap.proxy_down(spec)  # proxies_end, then the sockets removed and the log kept, masked
+            took = time.monotonic() - started
+            self.assertEqual(bwrap.PROXY, [])
+        self.assert_no_key_left()
+        self.assertLess(took, 10, "ended after PROXY_END, not main's 10 s")
+        self.assertNotIn(ROUTED, (self.stage / "key-proxy.log").read_text())
+
+    def kill_leaked(self) -> None:
+        """A key proxy of this test that is still there, killed, so that a failing run leaves none behind."""
+        for process in self.key_proxies():
+            with contextlib.suppress(OSError):
+                os.kill(process, signal.SIGKILL)
+
+    def aborted(self, case: str) -> dict:
+        """A routed run aborted after the key proxy's start (ABORT_DRIVER), looked at while its supervisor's
+        process still lives: no key proxy and no key.sock are left. Returns the driver's result."""
+        self.calls.unlink(missing_ok=True)
+        out = Path(self.p.tmp.name) / f"abort-{case}.json"
+        team = str(self.p.root / ".agents" / "bin" / "team")
+        driver = subprocess.Popen([sys.executable, "-c", ABORT_DRIVER, team, str(out), case, "worker", "T-1",
+                                   "--brief", str(self.brief())], env=self.p.env, cwd=self.p.root, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(driver.wait)
+        self.addCleanup(driver.kill)
+        deadline = time.monotonic() + 120 * TIME_FACTOR
+        while not out.exists() and driver.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertTrue(out.exists(), driver.poll())
+        result = json.loads(out.read_text())
+        self.assertIsNone(driver.poll(), "the supervisor's process still lives")
+        self.assertEqual(len(self.sandboxes()[0]), 1, "the key proxy had started")
+        self.assert_no_key_left()
+        state = json.loads((self.stage / "result.json").read_text())
+        self.assertEqual(state["state"], "failed", state)
+        _, err = driver.communicate("", timeout=60)
+        self.assertNotIn(ROUTED, err + json.dumps(state))
+        return result
+
+    def test_a_refusal_after_the_key_proxy_start_stops_the_proxy(self) -> None:
+        with self.subTest(abort="refusal"):  # the egress proxy, started after the key proxy, never listens
+            proxy = self.p.root / "tools" / "egress_proxy.py"
+            kept = proxy.read_text()
+            proxy.write_text("import sys\nsys.exit('this egress proxy never listens (a test)')\n")
+            try:
+                result = self.aborted("refusal")
+            finally:
+                proxy.write_text(kept)
+            self.assertEqual(result.get("exit"), 2, result)
+            error = json.loads((self.stage / "result.json").read_text())["error"]
+            self.assertIn("the egress proxy did not start", error)
+            self.assertEqual(self.sandboxes()[2], [], "no bot started")
+        with self.subTest(abort="error"):  # the bot's sandbox fails to start once both proxies run
+            result = self.aborted("error")
+            self.assertEqual(result.get("error"), "OSError", result)
 
 
 if __name__ == "__main__":

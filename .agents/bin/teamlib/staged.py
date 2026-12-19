@@ -9,7 +9,8 @@ import tempfile
 
 from teamlib.core import *  # noqa: F401,F403
 from teamlib import run
-from teamlib.engine import keep_others, others_lines
+from teamlib.engine import keep_others
+from teamlib.others import others_lines
 from teamlib.flow import head_of
 from teamlib.run import BOT_TEXT, check_ref_conflict, check_task, reserved, shown, stage_of
 

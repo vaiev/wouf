@@ -20,6 +20,64 @@ from support import isolate_wouf_env  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / ".agents" / "bin" / "guard"
 KEY_REASON = "the signing key: only team signs with it"
+# Brief T-35 a): every dump in a line must itself pipe straight into cut -d= -f1 (field list exactly 1).
+ENV_DUMP_TABLE = (
+    ('env; echo "| cut -d= -f1"', 2), ("env | cut -d= -f1; env", 2), ("env | cut -d= -f1; env | grep KEY", 2),
+    ("env | cut -d= -f1,2", 2), ("env | cut -d= -f1-", 2), ("printenv TOKEN | cut -d= -f1", 2),
+    ("env | cut -d= -f1 && printenv", 2), ("env || cut -d= -f1", 2), ("env | cut -d= -f1 --complement", 2),
+    ("env | cut -d= -f1", 0), ("printenv | cut -d= -f1", 0), ("env | cut -d= -f1 | sort", 0),
+    # The review of T-35: a redirected dump is a dump, and the whole cut invocation counts, not its first words.
+    ("env | cut -d= -f1; env > out", 2), ("env | cut -d= -f1 > out --complement", 2), ("env > out", 2),
+    ("set >> out", 2), ("env | cut -d= -f1 2>/dev/null -s", 2), ("env | cut -d= -f1 < out", 2),
+    # Round 3 (the lead's answer of 2026-12-17): shlex simple commands; after cut -d= -f1 only a separator, a further
+    # pipe or the end, so an output redirection there is refused too; anything unparsable counts as a dump.
+    ("env --;env | cut -d= -f1", 2), ("env | cut -d= -f1\n  env", 2), ("env | cut -d= -f1\n\tprintenv", 2),
+    ("env | cut -d= -f12>out", 2), ("env | cut -d= -f12 >out", 2), ("env >out | cut -d= -f1", 2),
+    ("env | cut -d= -f1 > names.txt", 2), ("env | cut -d= -f1 2>/dev/null | sort", 2),
+    ("env | cut -d= -f1 \\", 2), ("env | cut -d= -f1; echo 'x", 2),
+    # Round 4, Claude's decision (2026-12-18): no shell parsing for an excuse. The excuse is an exact allowlist (the
+    # whole text, whitespace collapsed); every other text with env or printenv as a shell word is a dump.
+    ("env | cut -d = -f 1", 2), ("env | cut -d= -f1\nls", 2), ("x=$(env | cut -d= -f1)", 2),
+    ("env | cut -d= -f1 && echo done", 2), ("  env  |   cut -d= -f1  ", 0), ("printenv | cut -d= -f1 | sort", 0),
+    # Codex T-35.r5 and review2 T-35.r6:
+    ("env | cut -d= -f1; env # comment", 2), ("env A=B", 2), ("env -u UNUSED", 2),
+    ("env | cut -d= -f1`printf ,2`", 2), ("/usr/bin/env", 2), ("command env", 2), ("env -i X=1 env", 2),
+    ("export", 2), ("export -p", 2), ("declare -x", 2), ("typeset", 2), ("typeset -p", 2), ("set", 2),
+    ("cat /proc/self/task/1/environ", 2), ("echo `env`", 2), ("echo x;env", 2), ("echo x|env", 2),
+    ("export X=1", 0), ("set -e", 0), ("set -o pipefail", 0), ("cat .env.example", 0),
+    ("docker run --env-file app.env img", 0), ("PYTHONPATH=src make test", 0),
+    # Round 5, Claude's decision (2026-12-18): no command positions, plain matching on the whole text. Codex T-35r7:
+    ("case x in x)env;; esac", 2), ("case x in x)printenv;; esac", 2), ("{ export -p; }", 2),
+    ("if true; then set; fi", 2), ("LC_ALL=C declare -p", 2),
+    # review2 T-35r8:
+    ("\\env", 2), ("\\printenv", 2), ("{ set; }", 2), ("! set", 2), ("if set; then :; fi", 2), ("time set", 2),
+    ("cat /proc/self//environ", 2), ("cat /proc//self/environ", 2), ("cat /proc/self/./environ", 2),
+    ("x)env", 2), ("{env", 2), ("export -px", 2), ("typeset -xp; ls", 2), ("echo `set`", 2),
+    # allowed: review2's flag accepted, set -x and set -p print no environment; named options and assignments.
+    ("set -x", 0), ("set -p", 0), ("declare -p NAME", 0), ("docker run --env-file x", 0), ("cat environ.md", 0),
+    ("envsubst < in > out", 0), ("ls .env.sample", 0),
+    # Round 6, Claude's decision on round 5 (2026-12-18). Codex T-35r9: a parameter reference keeps its braces.
+    ("cat /proc/${pid}/environ", 2), ("cat /proc/${pid}/task/${tid}/environ", 2),
+    ('cat "/proc/${pid}/environ"', 2), ('cat "/proc/${pid}/task/${tid}/environ"', 2),
+    # review2 T-35r10: a quote ends the word only before the end, whitespace or a separator.
+    ("eval 'set'", 2), ('eval "export -p"', 2), ("export \"X=1\"", 0), ("export 'X=1'", 0), ('declare "x=1"', 0),
+    ('set "$@"', 0),
+    # Round 7, Claude's decision on round 6 (2026-12-18): only what follows the word decides, no look-behind.
+    # Codex T-35r11 and review2 T-35r12: a dump at the end of a quoted script.
+    ('bash -c "true; export -p"', 2), ("eval 'true; set'", 2), ("bash -c 'cd /tmp; set'", 2),
+    ('bash -c "time set"', 2), ('bash -c "true; set "', 2), ("bash -c ' set'", 2), ('eval "$x; set"', 2),
+    ("ssh h 'cd x; set'", 2), ('sh -c "ls && export"', 2), ('bash -c "source x; export -p"', 2),
+    ("bash -c 'echo; declare -p'", 2), ("set 2>&1", 2), ("set 2>/dev/null", 2), ("export -p 2>err", 2),
+    # /proc/ followed by environ inside one word; braces stay inside the word.
+    ("echo {/proc/1/environ}", 2), ("x=${a:-/proc/1/environ}", 2), ("cat /proc/1/environ}", 2),
+    # A quote followed by anything else opens an argument.
+    ('export "PATH=/x:$PATH"', 0), ("set -- a b", 0), ('declare -p "NAME"', 0),
+    # Round 8, Claude's decision on round 7 (2026-12-18), review2 T-35r14: a comment after the word is an end, and
+    # -- is a last option word of export, declare and typeset.
+    ("set # list", 2), ("export -p # x", 2), ("set\t# list", 2), ("export --", 2), ("declare --", 2),
+    ("typeset --", 2), ("export -p --", 2), ("declare -- ; ls", 2),
+    ("set -e # strict", 0), ("export X=1 # note", 0), ("export -- X=1", 0), ("set#x", 0),
+)
 
 
 def setUpModule() -> None:
@@ -59,7 +117,7 @@ class GuardTest(unittest.TestCase):
 
     def test_harmless_commands_pass(self) -> None:
         for cmd in ("git status", "python3 -m unittest -v", "env | cut -d= -f1", "ls -la docs",
-                    "env PYTHONPATH=src make test", "set -euo pipefail", "cat .env.example"):
+                    "PYTHONPATH=src make test", "set -euo pipefail", "cat .env.example"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.run_guard("check-command", cmd).returncode, 0)
 
@@ -68,11 +126,24 @@ class GuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assert_blocked(self.run_guard("check-command", cmd))
 
-    def test_dump_words_in_data_pass(self) -> None:
+    def test_dump_words_in_data(self) -> None:
+        # Round 5 (2026-12-18): plain matching on the whole text, data too; the refusal says how to write it instead.
         for cmd in ('grep -n "printenv\\|set)" bin/guard', "git commit -m 'drop env | set'",
-                    "python3 - <<'EOF'\nimport os\nenv\nEOF", "cat > notes.md <<EOF\nset\nEOF"):
+                    "python3 - <<'EOF'\nimport os\nenv\nEOF", "cat > notes.md <<EOF\nset\nEOF",
+                    "git commit -m 'drop export | set'", 'git commit -m "tests for set"'):
+            with self.subTest(cmd=cmd):
+                result = self.run_guard("check-command", cmd)
+                self.assert_blocked(result)
+                self.assertIn("[e]nv", result.stderr)
+                self.assertIn("reword", result.stderr)  # round 7: the accepted false positive of quoted prose
+        for cmd in ("cat docs/env.md", "git commit -m 'reset the environment'", 'grep -n "[e]nv" bin/guard'):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.run_guard("check-command", cmd).returncode, 0)
+
+    def test_env_with_an_assignment_names_the_plain_form(self) -> None:
+        result = self.run_guard("check-command", "env A=B make test")
+        self.assert_blocked(result)
+        self.assertIn("A=B cmd", result.stderr)
 
     def test_dumps_run_by_a_shell_are_blocked(self) -> None:
         for cmd in ("bash -c 'env'", 'sh -c "printenv TOKEN"', "eval 'set'", "x=$(env)",
@@ -129,7 +200,7 @@ class GuardTest(unittest.TestCase):
             "git push origin main", "git push -u origin werkstatt/T-0138", "git push origin refs/notes/wouf-receipts",
             "git -C ref/wouf push origin HEAD:refs/heads/werkstatt/T-1", "git push --force origin werkstatt/T-1",
             "git push --force-with-lease origin feature", "git log --oneline main", "rm -rf build/",
-            'rm -rf "$S/gtest"', "rm -fr ~/project", "git push -f origin feature 2>&1", 'echo "$X; env"',
+            'rm -rf "$S/gtest"', "rm -fr ~/project", "git push -f origin feature 2>&1",
             "printf '%s' 'git' push origin :main", 'bash -c "echo it\'s"', "git push -f origin feature\ngit log main",
             "git push -f origin werkstatt/main-fix", "git push --follow-tags origin main",
             "git push origin main --dry-run",
@@ -302,6 +373,123 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(guard.signing_keys(), [])
             self.assertEqual(guard.check_command("cat ~/.ssh/id_ed25519"), "reads secret material")
             self.assertEqual(guard.check_command("cat .env"), "reads secret material")
+
+    # ------------------------------------------------------------------- brief T-35: dumps, reading tools, guard*
+    def hook_payload(self, tool: str, **tool_input) -> str:
+        return json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(self.project)})
+
+    def read_payloads(self, path: str) -> list[tuple[str, str]]:
+        """Read, Grep and Glob on one path."""
+        return [("Read", self.hook_payload("Read", file_path=path)),
+                ("Grep", self.hook_payload("Grep", pattern="KEY", path=path)),
+                ("Glob", self.hook_payload("Glob", pattern="*", path=path))]
+
+    def test_every_environment_dump_pipes_straight_into_cut_names_only(self) -> None:
+        """Brief T-35 a): checked by exit code and refusal text only; nothing here runs a command."""
+        for cmd, code in ENV_DUMP_TABLE:
+            for kind, args, stdin in (("check-command", ("check-command", cmd), ""),
+                                      ("hook", ("hook",), self.hook_payload("Bash", command=cmd))):
+                with self.subTest(cmd=cmd, kind=kind):
+                    result = self.run_guard(*args, stdin=stdin)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        self.assertIn("environment dump", result.stderr)
+
+    def secret_read_paths(self) -> dict[str, list[str]]:
+        """The refused shapes of brief T-35 b) other than the signing key, inside and outside the project."""
+        environ = self.project / "docs" / "environ"
+        environ.parent.mkdir(parents=True, exist_ok=True)
+        environ.symlink_to("/proc/self/environ")
+        return {
+            "inside": ["vault/api.key", str(self.project / "vault"), ".ssh/id_ed25519", "app/.ssh/config", ".ssh",
+                       ".env", "app/.env.local", str(self.project / ".env.production"), "docs/environ"],
+            "outside": [str(self.secrets / "api.key"), str(self.secrets), str(self.home / ".ssh" / "id_ed25519"),
+                        "~/.ssh/id_ed25519", "~/.ssh/known_hosts", "~/.ssh", str(self.home / "app" / ".env"),
+                        str(self.home / ".env.local"), "/proc/self/environ", "/proc/1/environ"],
+        }
+
+    def test_reading_tools_refuse_secret_material_inside_and_outside_the_project(self) -> None:
+        (self.team / "config.ini").write_text(
+            f"[guard]\nsecret_dirs = {self.secrets} {self.project / 'vault'}\nwrite_roots = {self.memory}\n",
+            encoding="utf-8")
+        for where, paths in self.secret_read_paths().items():
+            for path in paths:
+                for tool, payload in self.read_payloads(path):
+                    with self.subTest(where=where, path=path, tool=tool):
+                        result = self.run_guard("hook", stdin=payload)
+                        self.assert_blocked(result)
+                        self.assertIn("reads secret material", result.stderr)
+                        self.assertNotIn("write", result.stderr)
+
+    def test_a_secret_dir_written_through_a_link_and_dotdot_is_refused_both_ways(self) -> None:
+        # Codex T-35r13: abspath dropped link/.. before the link resolved, so the store where the shell finds it
+        # (real/store) was readable. Both the path as written, resolved, and its normalised spelling are refused.
+        (self.project / "real" / "sub").mkdir(parents=True)
+        (self.project / "real" / "store").mkdir()
+        (self.project / "real" / "store" / "notes").write_text("x\n", encoding="utf-8")
+        (self.project / "store").mkdir()
+        (self.project / "store" / "notes").write_text("x\n", encoding="utf-8")
+        (self.project / "link").symlink_to(self.project / "real" / "sub")
+        for mode in ("off", "on"):
+            (self.team / "config.ini").write_text(
+                f"[guard]\nlead_mode = {mode}\nsecret_dirs = {self.project}/link/../store\n"
+                f"write_roots = {self.memory}\n", encoding="utf-8")
+            for path in (str(self.project / "real" / "store" / "notes"), str(self.project / "store" / "notes"),
+                         "real/store/notes", "store/notes"):
+                for tool, payload in self.read_payloads(path):
+                    with self.subTest(mode=mode, path=path, tool=tool):
+                        result = self.run_guard("hook", stdin=payload)
+                        self.assert_blocked(result)
+                        self.assertIn("reads secret material", result.stderr)
+            for tool, payload in self.read_payloads(str(self.project / "real" / "sub")):
+                with self.subTest(mode=mode, path="real/sub", tool=tool):
+                    self.assertEqual(self.run_guard("hook", stdin=payload).returncode, 0)
+
+    def test_reading_tools_refuse_the_signing_key_inside_and_outside_the_project(self) -> None:
+        for key in (self.project / "keys" / "team-key", Path(self.tmp.name) / "keys" / "team-key"):
+            (self.team / "config.ini").write_text(f"[guard]\nsecret_dirs = {self.secrets}\n", encoding="utf-8")
+            self.set_key(key=key, value=str(key))
+            for tool, payload in self.read_payloads(str(key)):
+                with self.subTest(key=str(key), tool=tool):
+                    self.assert_key_blocked(self.run_guard("hook", stdin=payload))
+            for tool, payload in self.read_payloads(f"{key}.pub"):
+                with self.subTest(key=f"{key}.pub", tool=tool):
+                    self.assertEqual(self.run_guard("hook", stdin=payload).returncode, 0)
+
+    def test_reading_tools_read_any_other_path(self) -> None:
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "notes.txt").write_text("x\n", encoding="utf-8")
+        for path in ("/usr/share/doc/x", str(outside / "notes.txt"), str(outside), "README.md", "../outside/notes.txt",
+                     "~/.ssh/id_ed25519.pub", str(self.home / ".ssh" / "wouf-a2a.pub"), ".env.example",
+                     str(self.home / "app" / ".env.sample"), "~/.envrc", "docs/env.md", "/proc/self/status"):
+            for tool, payload in self.read_payloads(path):
+                with self.subTest(path=path, tool=tool):
+                    result = self.run_guard("hook", stdin=payload)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_writing_tools_outside_the_project_stay_refused(self) -> None:
+        for path in ("/usr/share/doc/x", str(Path(self.tmp.name) / "outside" / "notes.txt"), "../outside.txt"):
+            for tool, payload in (("Write", self.hook_payload("Write", file_path=path, content="x")),
+                                  ("Edit", self.hook_payload("Edit", file_path=path, old_string="a", new_string="b"))):
+                with self.subTest(path=path, tool=tool):
+                    result = self.run_guard("hook", stdin=payload)
+                    self.assert_blocked(result)
+                    self.assertIn("write outside the project", result.stderr)
+
+    def test_every_guard_file_is_refused_as_a_write_target(self) -> None:
+        for path in (".agents/bin/guardlib_lead.py", ".agents/bin/guard", ".agents/bin/guard-extra",
+                     str(GUARD.parent / "guardlib_lead.py"), str(GUARD.parent / "guard_new.py"), str(GUARD)):
+            for kind, args, stdin in (
+                    ("check-path", ("check-path", path), ""),
+                    ("Write", ("hook",), self.hook_payload("Write", file_path=path, content="x")),
+                    ("Edit", ("hook",), self.hook_payload("Edit", file_path=path, old_string="a", new_string="b"))):
+                with self.subTest(path=path, kind=kind):
+                    result = self.run_guard(*args, stdin=stdin)
+                    self.assert_blocked(result)
+                    self.assertIn("the guard and its rules", result.stderr)
+        self.assertEqual(self.run_guard("check-path", ".agents/bin/team").returncode, 0)
+        self.assertEqual(self.run_guard("check-path", ".agents/guard.md").returncode, 0)
 
 
 

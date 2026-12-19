@@ -12,6 +12,7 @@ Code, comments, docs, commit messages and PRs: English.
 - Test command: `python3 scripts/test-parallel.py`
 - Small, focused commits with conventional prefixes (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
 - Work on a branch and open a PR. Never push to `main` directly. PRs merge only after Review Bot approves.
+- A change worth a changelog line adds `changelog.d/T-N.SECTION.md` (see `changelog.d/README.md`) and leaves `CHANGELOG.md` and `site/changelog.html` to the release.
 
 ## Guardrails
 

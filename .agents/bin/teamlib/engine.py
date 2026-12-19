@@ -11,6 +11,8 @@ from datetime import timedelta
 
 from teamlib import core
 from teamlib.core import *  # noqa: F401,F403
+from teamlib import others as other_branches
+from teamlib.others import others_lines, others_signal  # noqa: F401  (re-exported)
 
 # ---------------------------------------------------------------- environment
 
@@ -532,43 +534,8 @@ def others_step(task: str) -> str:
             "refs/wouf/start) >/dev/null 2>&1 || true")
 
 def keep_others(spec: dict) -> dict:
-    """The bot's commits outside its task branch, brought back as <result branch>--<name, made safe> (never
-    forced). Returns kept (the new branches), reason (set when its task branch has no new commits: then the sandbox
-    wrote no result.bundle) and error."""
-    out, at, base = Path(spec["stage"]) / "out", spec.get("repo_dir"), spec.get("branch")
-    bundle = out / "other.bundle"
-    if not base or not bundle.is_file():
-        return {"kept": [], "reason": None, "error": None}
-    heads = git("bundle", "list-heads", str(bundle), check=False, at=at).stdout.split()[1::2]
-    kept, names, failed = [], [], []
-    for ref in heads:
-        name = "detached HEAD" if ref == "refs/wouf/detached" else ref[len("refs/heads/"):]
-        safe = "detached" if ref == "refs/wouf/detached" else re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:60]
-        target = f"{base}--{safe or 'branch'}"
-        target += f"-{len(names)}" if target in kept + failed else ""
-        fetched = git("fetch", "-q", "--no-tags", str(bundle), f"{ref}:refs/heads/{target}", check=False, at=at)
-        (failed if fetched.returncode else kept).append(target)
-        names.append(name)
-    error = (f"the commits of {', '.join(names)} did not reach {', '.join(failed)}; they are in {bundle}"
-             if failed else None)
-    reason = (f"no new commits on its task branch, only on {', '.join(names)} (kept as {', '.join(kept) or 'none'})"
-              if names and not (out / "result.bundle").is_file() else None)
-    return {"kept": kept, "reason": reason, "error": error}
-
-def others_signal(member: str, branch: str | None, others: dict) -> str:
-    """The lead's receipt of a run that returned: its branch, the kept other branches, or why it needs attention."""
-    if others["reason"]:
-        return f"{member} needs attention: {others['reason']}"
-    return (f"{member} returned" + (f", branch {branch}" if branch else "")
-            + (f", also kept {', '.join(others['kept'])}" if others["kept"] else ""))
-
-def others_lines(name: str, result: dict) -> list[str]:
-    """What team run and team result say about commits kept outside the task branch."""
-    lines = [f"team: {name}'s commits outside its task branch were kept on {', '.join(result['kept'])}"
-             ] if result.get("kept") else []
-    if result.get("state") == "needs-attention":
-        lines.append(f"team: needs attention: {result.get('reason')}")
-    return lines
+    """teamlib.others.keep_others with this module's git, which team batch wraps in its lock (batch.lock_refs)."""
+    return other_branches.keep_others(spec, git)
 
 class Collision(ValueError):
     pass
@@ -749,8 +716,8 @@ def bot_command(ini, action: str, member: str, rest: list[str]) -> None:
                         pass
         lead_log("-", "done", f"stopped {member} ({stopped} running)")
         say(f"{display(ini, decl)}: stopped {stopped} running task(s)")
-    elif action in ("reset", "remove"):
-        bot_command(ini, "stop", member, [])
+    elif action in ("reset", "remove"):  # bwrap: after any run between its box check and its launch (box_reset)
+        BOX[0].box_reset(ini, member) if mode(ini) == "bwrap" else bot_command(ini, "stop", member, [])
         saved = archive(ini, member)
         if mode(ini) == "container":
             sh(ini, ["volume", "rm", "-f", volume(ini, member)], check=False)
@@ -900,16 +867,24 @@ def collect_lessons(spec: dict, store: list, record, bot_text, masks=(), skipped
 # writes them into the lead's receipt at the end of every collected run), summed; the day is the UTC day.
 RECEIPT_TOKENS = re.compile(r"tokens=([0-9]{1,12})/([0-9]{1,12})/([0-9]{1,12})/([0-9]{1,12})")
 
+BUDGET_TOKENS = (re.compile(r"[0-9]{1,15}"), "a number of tokens")
+# requests_per_run: the key proxy's cap on the model requests of one run ([egress] keys = proxy, teamlib.keyroute).
+BUDGET_SHAPES = {"requests_per_run": (re.compile(r"0*[1-9][0-9]{0,14}"),
+                                        "a positive number of requests in one run, up to 15 digits")}
+
 def budget_caps(ini) -> dict:
-    """The caps of [budget] in tokens, by key; a key left empty is no cap. Every value is checked, another bot's
-    per_day.<bot> too, before team run takes its lock: anything but digits stops the command and leaves no lock."""
-    caps = {}
+    """The caps of [budget] in tokens, by key, and requests_per_run in requests; a key left empty is no cap. Every
+    value is checked, another bot's per_day.<bot> too, before team run takes its lock: anything but digits (for
+    requests_per_run with [egress] keys = proxy, a positive number) stops the command and leaves no lock."""
+    caps, keys_proxy = {}, get(ini, "egress", "keys") == "proxy"
     for key in ini.options("budget") if ini.has_section("budget") else ():
         value = get(ini, "budget", key)
-        if value and not re.fullmatch(r"[0-9]{1,15}", value):
-            die(f"[budget] {visible(key)} = {visible(value)}: a number of tokens, or empty for no cap")
+        # requests_per_run's own rule only with [egress] keys = proxy; off, it is any key as main had it (0 included).
+        shape, what = BUDGET_SHAPES.get(key, BUDGET_TOKENS) if keys_proxy else BUDGET_TOKENS
+        if value and not shape.fullmatch(value):
+            die(f"[budget] {visible(key)} = {visible(value)}: {what}, or empty for no cap")
         if value:
-            caps[key] = int(value)
+            caps[key] = int(value.lstrip("0") or "0")  # leading zeros: int() of a long text raises
     return caps
 
 def next_midnight() -> str:
@@ -961,10 +936,17 @@ def over_run(spec: dict, tokens: str) -> str | None:
     used = sum(int(n) for n in found.groups()) if found else 0
     return f"{used}/{cap}" if isinstance(cap, int) and used > cap else None
 
+def over_unit(over: str | None) -> tuple[str, str, str]:
+    """(numbers, unit, the [budget] key) of an over_budget mark: requests_per_run for the key proxy's cap, else
+    per_run in tokens."""
+    numbers, _, rest = (over or "").partition(" ")
+    return (rest, "requests", "requests_per_run") if numbers == "requests" else (over or "", "tokens", "per_run")
+
 def budget_mark(signal: str, over: str | None) -> str:
     """A receipt's signal marked over-budget, after the bot's id (its first word, which team stats reads)."""
     member, _, rest = signal.partition(" ")
-    return f"{member} over-budget {over} tokens, {rest}" if over else signal
+    numbers, unit, _ = over_unit(over)
+    return f"{member} over-budget {numbers} {unit}, {rest}" if over else signal
 
 # ---------------------------------------------------------------- egress
 
@@ -1076,10 +1058,10 @@ def egress_up(spec: dict) -> None:
     at, egress = spec["where"], spec["egress"]
     egress_end(spec, box=True, log=False)
     tag = [*spec["run_labels"], "--label", f"wouf.egress={spec['container']}"]
-    source = Path(egress["source"])
-    if source.is_symlink() or not source.is_file():
-        die(f"the egress proxy {visible(str(source))} is not a regular file; name egress_proxy.py in [egress] proxy")
-    program = source.read_text(encoding="utf-8")
+    program = egress_proxy_text(egress["source"])  # the run's checked path, opened again only through the helper
+    if program is None:
+        die(f"the egress proxy {visible(egress['source'])} is not a regular file; name egress_proxy.py in "
+            "[egress] proxy")
     sh(at, ["network", "create", "--internal", *tag, egress["in"]])
     sh(at, ["network", "create", *tag, egress["out"]])
     allow = [arg for host in egress["allow"] for arg in ("--allow", host)]
@@ -1116,15 +1098,32 @@ def egress_end(spec: dict, box: bool = False, log: bool = True) -> None:
             sh(at, ["network", "rm", name], check=False)
 
 def egress_report(stage: Path, task: str, nonce: str, last: int = 40) -> None:
-    """The proxy's log of the run, masked and framed as data: a count, then its last lines."""
+    """The proxy's log of the run, masked and framed as data: a count, then its last lines; with [egress] keys =
+    proxy, the count of the key proxy's model calls after it, numbers only."""
     path = stage / "egress.log"
-    if not path.is_file():
-        return
-    rows = [visible(line)[:500] for line in mask_secrets(path.read_text(encoding="utf-8", errors="replace")).splitlines()]
-    refused = sum(1 for row in rows if " result=refused " in row)
-    say(f"--- egress log of {task}: {len(rows)} lines, {refused} refused; data from the proxy [{nonce}] ---")
-    say("\n".join(rows[-last:] + ([f"(earlier lines in {path})"] if len(rows) > last else [])))
-    say(f"--- end of egress log [{nonce}] ---")
+    if path.is_file():
+        text = mask_secrets(path.read_text(encoding="utf-8", errors="replace"))
+        rows = [visible(line)[:500] for line in text.splitlines()]
+        refused = sum(1 for row in rows if " result=refused " in row)
+        say(f"--- egress log of {task}: {len(rows)} lines, {refused} refused; data from the proxy [{nonce}] ---")
+        say("\n".join(rows[-last:] + ([f"(earlier lines in {path})"] if len(rows) > last else [])))
+        say(f"--- end of egress log [{nonce}] ---")
+    calls = model_calls(stage / "key-proxy.log")
+    if calls is not None:
+        say(f"team: key proxy: {calls[0]} model calls, {calls[1]} refused (key-proxy.log)")
+
+# A request line of key-proxy.log (key_proxy.py, _log_request). Passed upstream: ok, an upstream error whose body the
+# proxy replaced, or an answer the upstream cut; any other reason is the key proxy's own refusal (the cap's 429 too).
+KEY_CALL = re.compile(r"\S+ route=\S+ path=\S+ method=\S+ status=\S+ reason=(\S+) bytes_out=.*")
+KEY_PASSED = ("ok", "error-replaced", "upstream-cut")
+
+def model_calls(path: Path) -> tuple[int, int] | None:
+    """(model calls, refused ones) of a run's key-proxy.log, or None without one (or a link): counts, never a field."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    reasons = [found.group(1) for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+               if (found := KEY_CALL.fullmatch(line))]
+    return len(reasons), sum(1 for reason in reasons if reason not in KEY_PASSED)
 
 def egress_clean(at: dict, team: str) -> list[str]:
     """What killed supervisors left (labels wouf.team and wouf.egress): each dead run's proxy and networks go, a

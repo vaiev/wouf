@@ -7,7 +7,7 @@ import ipaddress
 import threading
 
 from teamlib.core import *  # noqa: F401,F403
-from teamlib import engine
+from teamlib import engine, keyroute
 from teamlib.engine import TIERS, egress_allows, egress_base, egress_hosts, egress_needs, login_check, mode, uses_login
 from teamlib.gate import GATE_LINES, evidence, flow_gate, gate_stop
 from teamlib.run import (LAUNCH, STAGED, STORE, TEAM, block_items, bot_text, check_ref_conflict, check_task,
@@ -365,16 +365,18 @@ def egress_private(ini) -> list[str]:
 
 def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     """The allowlist of a run under network = egress, before anything is staged: [egress] allow, the base of every
-    run, plus the model hosts of this run's runner ([egress] needs.<runner>, else the built-in list of its CLI), plus
-    the brief's Egress: line (or --egress, which team flow passes) for this task, each host outside that list only
-    with a recorded lead decision. Review and decide get no Egress: hosts, but their runner's needs."""
+    run, plus the model hosts of this run's runner ([egress] needs.<runner>, else the built-in list of its CLI; none
+    when its key goes through the key proxy, teamlib.keyroute), plus the brief's Egress: line (or --egress, which
+    team flow passes) for this task, each host outside that list only with a recorded lead decision. Review and
+    decide get no Egress: hosts, but their runner's needs."""
     if current not in ("container", "bwrap"):
         die("network = egress needs mode = container or bwrap: on this computer there is no sandbox to fence in; "
             "set [environment] network = bridge for host mode")
     base = egress_base(ini)
-    needs = egress_needs(ini, runner)
+    routed = keyroute.routed(ini, runner)  # [egress] keys = proxy: the model and login hosts are the key proxy's
+    needs = [] if routed else egress_needs(ini, runner)
     private = egress_private(ini)  # refused here, before any engine call, when an entry is not a literal pair
-    if not needs:
+    if not needs and not routed:
         say(f"team: egress: {runner} has no model hosts (no [egress] needs.{runner} and no built-in list for its "
             f"CLI); set [egress] needs.{runner}, or the bot cannot reach its model", err=True)
     own = base + [h for h in needs if h not in base]
@@ -1121,13 +1123,13 @@ def cmd_flow(ini, args: list[str]) -> int:
     for arg in it:
         if arg in opts:
             opts[arg] = next(it, None)
-        elif arg in ("--detach", "--status", "--retry", "--staged", "--close"):
+        elif arg in ("--detach", "--status", "--retry", "--staged", "--close", "--sync"):
             flags.add(arg)
         else:
             positional.append(arg)
     if len(positional) != 1:
         die("usage: team flow TASK [--brief FILE --repo PATH[@REF] [--bot ID] [--scout ID]] [--answer TEXT] [--retry] "
-            "[--detach] [--status] [--staged] [--close --reason TEXT]")
+            "[--detach] [--status] [--staged] [--close --reason TEXT] [--sync]")
     task = positional[0]
     check_task(task)
     if "." in task:
@@ -1142,7 +1144,7 @@ def cmd_flow(ini, args: list[str]) -> int:
         flow = read_json(state)
         if not flow:
             die(f"no flow for {task}")
-        say(flow_line(flow))
+        say(f"{flow_line(flow)}\n  base {flow.get('base') or 'unknown'}")
         for step in flow["steps"]:
             detail = step.get("verdict") or step.get("status") or step.get("why") or ""
             say(f"  {step.get('ended', '')[:19]} {step['kind']:<9} {step.get('outcome', ''):<8} "
@@ -1179,6 +1181,7 @@ def cmd_flow(ini, args: list[str]) -> int:
         if git("rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False, at=repo_dir).returncode == 0:
             die(f"branch {branch} exists already in {repo_dir}; use a new task id")
         check_ref_conflict(branch, repo_dir)
+        FLOW_END[0].record_start(task, start)  # stored before state.json, or the flow does not start (attest reads it)
         folder.mkdir(parents=True, exist_ok=True)
         put(folder / "brief.md", text)
         save_flow(folder, {"task": task, "repo": str(repo_dir), "base": start, "branch": branch,
@@ -1195,21 +1198,18 @@ def cmd_flow(ini, args: list[str]) -> int:
         flow["staged"] = True
         save_flow(folder, flow)
     if opts["--answer"]:
+        grant, why = FLOW_END[0].answer_grant(flow, class_options(ini, flow["class"]))
+        if not grant:  # Nothing runs and brief.md stays as it is: the lead must not believe a fix runs.
+            say(f"team: no round granted to the flow of {task}: {why}; the answer was not added")
+            return 1
         put(folder / "brief.md", f"\n## Answer from the lead ({now()[:10]})\n\n{opts['--answer']}\n", "a")
-        last = flow["steps"][-1] if flow["steps"] else {}
-        if flow.get("status") in ("question", "blocked") and last.get("kind") in ("worker", "bugfixer") \
-                and last.get("status") in ("questions", "blocked"):
-            # The worker runs again with the answer in its brief.
+        flow["status"] = "answered"
+        if grant == "work":  # The worker runs again with the answer in its brief.
             flow["steps"][-1]["status"] = "answered"
-            flow["status"] = "answered"
-            save_flow(folder, flow)
-        elif flow.get("status") == "blocked" and last.get("kind") == "review" and last.get("verdict") == "changes" \
-                and not flow.get("extra_round") and flow_next(flow, class_options(ini, flow["class"]), {}, now()
-                                                              ).get("end") == "blocked":
-            # Blocked by the review round limit: the lead's note grants exactly one more fix round.
+        else:  # Blocked by the review round limit: the lead's note grants exactly one more fix round.
             flow["extra_round"] = True
-            flow["status"] = "answered"
-            save_flow(folder, flow)
+        save_flow(folder, flow)
+        if grant == "round":
             lead_log(task, "started", "flow: one more review round granted by the lead")
     if "--retry" in flags and flow.get("status") == "blocked" and flow["steps"]:
         # The lead fixed what blocked it (a sandbox tool, the gate itself): the last step runs again. Over the

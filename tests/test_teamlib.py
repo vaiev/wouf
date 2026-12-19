@@ -78,7 +78,7 @@ BASE_COMMANDS = ("bot", "context", "doctor", "export", "flow", "gate", "image", 
                  "runners", "status")
 # The modules in import order: each may import only the ones before it (core <- engine <- usage <- run <- gate <-
 # flow <- status); porting and stats sit beside that chain.
-ORDER = ("core", "engine", "usage", "run", "gate", "flow", "status")
+ORDER = ("core", "others", "engine", "keyroute", "usage", "run", "gate", "flow", "status")
 # team help before the command modules left bin/team: they may change the order of its lines, never a line.
 HELP_BEFORE = '''team: run this folder's agent team. Every bot works in its own sandbox; this folder stays untouched.
 
@@ -551,8 +551,9 @@ class LauncherTest(unittest.TestCase):
                 self.assertIn(name, commands)
                 self.assertNotIn(name, team.BUILT_IN)
 
-    def test_team_has_fewer_than_150_lines(self) -> None:
-        self.assertLess(len(TEAM.read_text(encoding="utf-8").splitlines()), 150)
+    def test_team_has_fewer_than_180_lines(self) -> None:
+        # 150, and the isolated start and teamlib by its path (T-43)
+        self.assertLess(len(TEAM.read_text(encoding="utf-8").splitlines()), 180)
 
     def test_lesson_collection_helpers_live_in_engine(self) -> None:
         names = {"lesson_outputs", "collect_lessons", "event_problem"}

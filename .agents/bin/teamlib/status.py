@@ -3,6 +3,8 @@ runners, and what a new session needs to know."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import shlex
 import stat
 from datetime import timedelta
@@ -12,6 +14,7 @@ from teamlib.engine import (NEEDS_RUNNER, cli_of, connector, egress_clean, engin
                             login_check, pick_runner, runner_names, runner_tools, running, sh, tier_models, unknown,
                             uses_login, where)
 from teamlib.flow import flow_line
+from teamlib.keyroute import key_route, keys_on, where_served
 from teamlib.run import BOX, RESERVED, STORE, TEAM_SENDERS, reserved, shown
 
 # teamlib.signer plugs its doctor item in here, as teamlib.bwrap plugs into run.BOX: status imports no leaf module.
@@ -68,6 +71,11 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
         check(egress_proxy_file(ini) is not None, "egress proxy",
               "copy egress_proxy.py from the egress-proxy tool into this project and set [egress] proxy "
               "(a regular file in it: no link or .. is followed)")
+    elif network == "none" and get(ini, "egress", "proxy"):
+        check(egress_proxy_file(ini) is not None, f"egress proxy for the login: {visible(get(ini, 'egress', 'proxy'))}",
+              "team bot login in bwrap mode reaches the runner's hosts only through it, and has no network while it "
+              "is refused: copy egress_proxy.py of the catalog's egress-proxy tool into this project and set "
+              "[egress] proxy (a regular file in it: no link or .. is followed)")
     stamp = read_json(bwrap.prefix_dir() / "stamp.json")
     for line in stamp.get("skipped", []):
         check(False, f"prefix skipped {visible(line)!r}", bwrap.NEEDS_ROOT)
@@ -97,6 +105,37 @@ def bwrap_cli_doctor(ini, runner, runners, usable, check) -> None:
         check(probe([tool]), f"{tool} inside the sandbox", f"install {tool} on this computer")
 
 
+GIT_MIN = (2, 31)  # INSTALL.md: the import of a bot's task branch uses git fetch --atomic
+GIT_MIN_SHOWN = ".".join(str(n) for n in GIT_MIN)
+
+
+def git_too_old(printed) -> str | None:
+    """The doctor item for what `git --version` printed: None for git 2.31 or newer, else the version found or, when
+    it names none (a part of more than 9 digits included), what it printed: masked, then escaped, then shortened."""
+    # Only the first 200 characters are read: masking a long crafted line (key headers with no END) takes seconds.
+    text = os.fsdecode(printed or b"").strip()[:200]
+    # Each run of digits is matched once, from its first digit: a dotless run is never retried at every digit in it.
+    found = next((m for m in re.finditer(r"([0-9]+)(?:\.([0-9]+)(?:\.[0-9]+)*)?", text) if m[2] is not None), None)
+    if found and len(found[1]) <= 9 and len(found[2]) <= 9:
+        if (int(found[1]), int(found[2])) >= GIT_MIN:
+            return None
+        return f"git {found[0][:20]} is older than {GIT_MIN_SHOWN}"
+    shown = visible(mask_secrets(text, KNOWN))
+    shown = f'"{shown[:40]}…"' if len(shown) > 40 else f'"{shown}"' if shown else "no version"
+    return f"git names no version this doctor can read ({shown}); it needs {GIT_MIN_SHOWN} or newer"
+
+
+def git_doctor(check) -> None:
+    # `which` is not enough: on a new Mac, git is a stub that only offers to install the developer tools.
+    git = subprocess.run(["git", "--version"], capture_output=True) if shutil.which("git") else None
+    git_ok = git is not None and git.returncode == 0
+    check(git_ok, "git", "install git (on macOS: xcode-select --install)")
+    old = git_too_old(git.stdout) if git_ok else None
+    if old:
+        check(False, old, f"install git {GIT_MIN_SHOWN} or newer: the import of a bot's commits uses "
+                          "git fetch --atomic")
+
+
 def cmd_doctor(ini, clean: bool = False) -> int:
     """What is missing, with the fix for each item. Spends no tokens and sends no key anywhere."""
     problems = 0
@@ -110,9 +149,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
     for name in class_sections(ini)[1]:
         say(f"warning: [class.{visible(name)}] is ignored: a class name is a lowercase letter, then up to 30 of "
             "a-z, 0-9 and -", err=True)
-    # `which` is not enough: on a new Mac, git is a stub that only offers to install the developer tools.
-    git_ok = bool(shutil.which("git")) and subprocess.run(["git", "--version"], capture_output=True).returncode == 0
-    check(git_ok, "git", "install git (on macOS: xcode-select --install)")
+    git_doctor(check)
     current = get(ini, "environment", "mode", "undeclared")
     check(current in ("container", "host", "bwrap"), f"bot environment: {current}", "run .agents/skills/setup.md")
     try:
@@ -183,6 +220,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
         elif keys:
             check(bool(stored(keys)), f"key for {name} ({' or '.join(keys)})",
                   f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {keys[0]}")
+    key_doctor(ini, current, runners, check)
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
             needs = words(connector(name).get("secrets", ""))
@@ -193,6 +231,54 @@ def cmd_doctor(ini, clean: bool = False) -> int:
         item(ini, check)
     say("all good" if not problems else f"{problems} item(s) to fix")
     return 1 if problems else 0
+
+
+KEY_REFUSED = "; no run with its key in the bot while [egress] keys = proxy"  # the tail of keyroute.refuse
+
+
+def refusal(call, *args):
+    """(call's result, "") or (None, the reason it was refused with): a refusal inside keyroute (die) does not end
+    doctor, and its message goes to no stream here, doctor prints it as an item to fix."""
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return call(*args), ""
+    except SystemExit:
+        return None, LAST_ERROR[0]
+
+
+def key_doctor(ini, current: str, runners: set, check) -> None:
+    """With [egress] keys = proxy (step 6 of docs/plans/KEY-PROXY.md): the key proxy's file, and for each runner a bot
+    uses whether its runs are served by the key proxy or refused, and why, by keyroute's own rules. Names only: a
+    stored value is never shown. With the switch off (or unset) nothing."""
+    on, why = refusal(keys_on, ini)
+    if why:
+        check(False, why, "set [egress] keys = proxy, or leave it empty for the key in the bot")
+    if not on:
+        return
+    check(key_proxy_file(ini) is not None, "key proxy",
+          "copy key_proxy.py from the egress-proxy tool into this project and set [egress] key_proxy "
+          "(a regular file in it: no link or .. is followed)")
+    for name in sorted(runners):
+        route, why = refusal(lambda: where_served(ini, current, name) or key_route(ini, name))
+        why = why.replace(f"key proxy: {name} ", "", 1).replace(KEY_REFUSED, "")
+        fix = f"set [runner.{name}] key_route or fix the reason, or leave [egress] keys empty for the key in the bot"
+        if not why and route is None:
+            why = "no key route"
+        elif not why:
+            why = key_missing(ini, name, route["key"])
+            fix = f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {route['key']}"
+        check(not why, f"{name}: " + (why + "; its runs are refused while [egress] keys = proxy" if why
+                                      else f"key proxy (route {route['prefix']})"), fix)
+
+
+def key_missing(ini, runner: str, key: str) -> str:
+    """Why a routed runner's key is not there (as keyroute.key_plan says it), or "": names only, never a value."""
+    found = list(stored(words(get(ini, f"runner.{runner}", "auth"))))  # the names only
+    if key in found:
+        return ""
+    others = ", ".join(found)
+    return (f"has only {others} stored, not {key}, the API key of its route" if others
+            else f"has {key}, the key of its route, not stored")
 
 
 def cmd_status(ini) -> None:

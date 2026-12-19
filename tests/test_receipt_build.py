@@ -187,6 +187,8 @@ class Records(unittest.TestCase):
         state_json = {"task": TASK, "repo": str(self.repo), "base": self.base, "branch": f"werkstatt/{TASK}",
                       "class": "security", "steps": self.steps, "status": "ready", "head": self.reviewed, **extra}
         (self.folder / "state.json").write_text(json.dumps(state_json))
+        if "closed" in extra:  # the lead's own close event, which team flow TASK --close writes with the object
+            state.store().event_append("flow.step", "lead", TASK, {"kind": "end", "status": "closed"})
 
     def happy(self) -> None:
         """worker, green gate, two approving reviews in the flow."""
@@ -348,6 +350,8 @@ class GateTest(Records):
         self.review(1)
         self.review(2)
         self.flow()
+        # The flow's start event (team flow writes it), so the flow is the lead's and its gate step is what is judged.
+        state.store().event_append("flow.step", "lead", TASK, {"kind": "start", "status": "running", "base": self.base})
         self.gate_json({**result, "head": self.base})
         self.refused(self.squash(), held)
         self.gate_json(None)

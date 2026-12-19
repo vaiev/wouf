@@ -69,10 +69,14 @@ def register_secrets():
 
 # Bootstrap the new pack's actual `team doctor` in a fresh interpreter. It may predate this updater;
 # patch only store housekeeping, leaving its own startup, registry and doctor checks in control.
-DOCTOR = """import os, runpy, sys
+# It runs isolated (python3 -I) and loads teamlib by its path: .agents/bin is never on sys.path (T-43).
+DOCTOR = """import importlib.util, os, runpy, sys
 from pathlib import Path
-team = Path(sys.argv[1])
-sys.path.insert(0, str(team.parent))
+team = Path(sys.argv[1]).resolve()
+lib = team.parent / 'teamlib'
+spec = importlib.util.spec_from_file_location('teamlib', lib / '__init__.py', submodule_search_locations=[str(lib)])
+sys.modules['teamlib'] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sys.modules['teamlib'])
 from teamlib import core
 original = core.secrets_module
 def readonly():
@@ -373,7 +377,7 @@ def apply_plan(saved_manifest, owned, plan):
 def doctor(plan):
     say('Running team doctor:')
     try:
-        result = subprocess.run([sys.executable, '-B', '-c', DOCTOR, str(PROJECT / '.agents/bin/team')],
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', DOCTOR, str(PROJECT / '.agents/bin/team')],
                                 cwd=PROJECT, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, errors='replace')
     except OSError:
@@ -397,7 +401,7 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
 print(hashlib.sha256(text.encode('utf-8')).hexdigest())
 """
     try:
-        result = subprocess.run([sys.executable, '-B', '-c', code, str(PROJECT / '.agents/bin/team')],
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(PROJECT / '.agents/bin/team')],
                                 cwd=PROJECT, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=30)
         if result.returncode == 0 and re.fullmatch(r'[0-9a-f]{64}\n', result.stdout):

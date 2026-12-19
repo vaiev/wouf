@@ -518,15 +518,223 @@ def egress_proxy_file(ini) -> Path | None:
     """The file [egress] proxy names, which the setup copies into this project: a regular file read below the
     project's own folder, the name relative to it (an absolute name only where it is written below it), with no ..
     and no link at any step. None for anything else, so no link and nothing outside the project is ever followed,
-    for a run, the prefix build, a login and doctor."""
-    name, root = get(ini, "egress", "proxy"), PROJECT.resolve()
-    written = Path(name)
+    for a run, the prefix build, a login and doctor. Each step is looked up with lstat, never following, and only
+    once the step before it is a folder; a lookup error (a name too long, say) is a refusal, not an error. It names
+    the file (messages, doctor, a run's spec); its text is read only through egress_proxy_text."""
+    return egress_proxy_path(get(ini, "egress", "proxy"))
+
+
+def key_proxy_file(ini) -> Path | None:
+    """The file [egress] key_proxy names (the key proxy, docs/plans/KEY-PROXY.md), by egress_proxy_file's rule: a
+    regular file below the project's own folder, no .. and no link at any step; None for anything else."""
+    return egress_proxy_path(get(ini, "egress", "key_proxy"))
+
+def egress_proxy_way(name: str) -> tuple[Path, tuple] | None:
+    """(the project's folder, the steps below it) of an [egress] proxy name, as written; None for an empty name,
+    a .. or an absolute name not below the project."""
+    root, written = PROJECT.resolve(), Path(name)
     if written.is_absolute():
         written = next((written.relative_to(top) for top in (root, PROJECT) if written.is_relative_to(top)), Path(".."))
     if not name or ".." in written.parts or not written.parts:
         return None
-    way = [root.joinpath(*written.parts[:i + 1]) for i in range(len(written.parts))]
-    return way[-1] if way[-1].is_file() and not any(step.is_symlink() for step in way) else None
+    return root, written.parts
+
+
+def egress_proxy_path(name: str) -> Path | None:
+    """egress_proxy_file for a name: each step looked up with lstat, never following."""
+    way = egress_proxy_way(name)
+    steps = [way[0].joinpath(*way[1][:i + 1]) for i in range(len(way[1]))] if way else []
+    for step in steps:
+        try:
+            mode = os.lstat(step).st_mode
+        except (OSError, ValueError):
+            return None
+        if stat.S_ISLNK(mode) or not (stat.S_ISREG if step == steps[-1] else stat.S_ISDIR)(mode):
+            return None
+    return steps[-1] if steps else None
+
+
+def egress_proxy_text(name: str) -> str | None:
+    """The text of the egress proxy, for every reader that copies or runs it: name is [egress] proxy as written or
+    the path egress_proxy_file gave (a run's spec carries it). Each folder is opened from the one before it, from the
+    project's own folder on, and the file from the last, never following a link (O_NOFOLLOW) and without waiting on
+    a FIFO (O_NONBLOCK); the file is checked regular before it is opened (egress_proxy_entry) and read from that
+    descriptor, so a link swapped in for it or for a folder on its way after a check is never followed. None for
+    anything egress_proxy_file refuses, any OSError or ValueError (not UTF-8, say) included; every descriptor is
+    closed."""
+    way = egress_proxy_way(name)
+    if way is None:
+        return None
+    flags = all(hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK"))
+    with_dir_fd = {getattr(f, "__name__", "") for f in os.supports_dir_fd}
+    if not (flags and {"open", "stat"} <= with_dir_fd):  # os.open and os.stat take dir_fd
+        # A known limit where os.open takes no dir_fd or the flags are missing (Windows): checked, then read by name.
+        found = egress_proxy_path(name)
+        try:
+            return found.read_text(encoding="utf-8") if found else None
+        except (OSError, ValueError):
+            return None
+    folder, last = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fds: list = []
+    try:
+        fds.append(os.open(way[0], os.O_RDONLY | os.O_DIRECTORY))
+        for step in way[1][:-1]:
+            fds.append(os.open(step, folder, dir_fd=fds[-1]))
+        fds.append(egress_proxy_entry(way[1][-1], fds[-1], last | getattr(os, "O_NOCTTY", 0)))
+        chunks = []
+        while True:
+            chunk = os.read(fds[-1], 1 << 16)
+            if not chunk:
+                return b"".join(chunks).decode("utf-8")
+            chunks.append(chunk)
+    except (OSError, ValueError):
+        return None
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def egress_proxy_entry(name: str, folder: int, flags: int) -> int:
+    """A descriptor for reading the regular file name in the folder open as folder, pinned and checked before it is
+    opened, so no device driver or FIFO is ever opened: on Linux an O_PATH descriptor (it opens nothing), fstat, then
+    that same file opened again through /proc/self/fd; elsewhere, or without /proc, lstat, then an open by name that
+    must give the same file (st_dev, st_ino), and a device swapped in between those two stays a known limit there."""
+    pin = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=folder) if hasattr(os, "O_PATH") else None
+    try:
+        pinned = os.fstat(pin) if pin is not None else os.stat(name, dir_fd=folder, follow_symlinks=False)
+        if not stat.S_ISREG(pinned.st_mode):
+            raise OSError("not a regular file")
+        fd = None
+        if pin is not None and os.path.isdir("/proc/self/fd"):
+            fd = os.open(f"/proc/self/fd/{pin}", flags & ~os.O_NOFOLLOW)
+        fd = os.open(name, flags, dir_fd=folder) if fd is None else fd
+    finally:
+        if pin is not None:
+            os.close(pin)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (pinned.st_dev, pinned.st_ino):
+            raise OSError("not the file checked")
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def walk_below() -> bool:
+    """Whether open_below works here: os.open and os.mkdir take dir_fd and O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK
+    exist. Where they do not (Windows), read_below and put_below go by name as before: a known limit there."""
+    with_dir_fd = {getattr(f, "__name__", "") for f in os.supports_dir_fd}
+    flags = all(hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK"))
+    return flags and {"open", "mkdir"} <= with_dir_fd
+
+
+def folder_below(root: Path, parts, create: bool, mode: int = 0o777) -> int:
+    """A descriptor for the folder root/parts, each folder opened from the one before with O_DIRECTORY | O_NOFOLLOW
+    and dir_fd; with create a missing one is made first with os.mkdir(dir_fd=...), the last with mode (a link, or
+    anything, already there makes nothing). A link, a .. or a / in a name is an OSError; no descriptor left open."""
+    if any(part in ("", ".", "..") or "/" in part for part in parts):
+        raise OSError("not a name below the root")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for i, part in enumerate(parts):
+            try:
+                if create:
+                    os.mkdir(part, mode if i == len(parts) - 1 else 0o777, dir_fd=fd)
+            except FileExistsError:
+                pass
+            fd, up = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
+            os.close(up)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def mkdir_below(root: Path, parts, mode: int | None = None) -> None:
+    """The folder root/parts and the missing ones on its way, made through folder_below (no link followed); with
+    mode, the last is made with it and set to it with fchmod. Where walk_below says no, by name as before (a known
+    limit)."""
+    if not walk_below():
+        path = root.joinpath(*parts)
+        path.mkdir(0o777 if mode is None else mode, parents=True, exist_ok=True)
+        if mode is not None:
+            path.chmod(mode)
+        return
+    fd = folder_below(root, parts, True, 0o777 if mode is None else mode)
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
+def open_below(root: Path, parts, flags: int) -> int:
+    """A descriptor for the regular file root/parts, reached without following a link at any step, as
+    egress_proxy_text reads: the trusted root opened as a folder, each folder below it from the one before
+    (O_DIRECTORY | O_NOFOLLOW, dir_fd; with O_CREAT a missing one is made with os.mkdir(dir_fd=...)), the file from the
+    last with flags | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY (0o644 when created), then checked with fstat as a regular
+    file. A link, a FIFO, a .. or anything not a regular file there is an OSError; no descriptor is left open."""
+    if not parts or parts[-1] in ("", ".", "..") or "/" in parts[-1]:
+        raise OSError("not a name below the root")
+    fd = folder_below(root, parts[:-1], bool(flags & os.O_CREAT))
+    try:
+        last = flags | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0)
+        file = os.open(parts[-1], last, 0o644, dir_fd=fd)
+    finally:
+        os.close(fd)
+    try:
+        if not stat.S_ISREG(os.fstat(file).st_mode):
+            raise OSError("not a regular file")
+    except OSError:
+        os.close(file)
+        raise
+    return file
+
+
+def read_below(root: Path, parts) -> str | None:
+    """The text of root/parts through open_below (undecodable bytes replaced); None when it or a folder on its way
+    is missing. Where walk_below says no, read by name as before (a known limit)."""
+    if not walk_below():
+        path = root.joinpath(*parts)
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    try:
+        fd = open_below(root, parts, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def put_below(root: Path, parts, text: str, mode: str = "w") -> None:
+    """put for the file root/parts below a trusted root, through open_below: a missing folder or file is created,
+    "a" appends (O_APPEND), "w" replaces (O_TRUNC), and the text goes through sink, masked. Where walk_below says
+    no, put by name as before (a known limit)."""
+    if not walk_below():
+        root.joinpath(*parts[:-1]).mkdir(parents=True, exist_ok=True)
+        put(root.joinpath(*parts), text, mode)
+        return
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "a" else os.O_TRUNC)
+    with os.fdopen(open_below(root, parts, flags), mode, encoding="utf-8") as handle:
+        sink(handle, text)
+
+
+def merge_below(dst: Path, lines) -> None:
+    """Append to the log dst the lines (masked already) it does not have yet, read and written with read_below and
+    put_below from the team folder down (from dst's own folder when it is not below it). A link, a FIFO or anything
+    else not a regular file on the way: one line on stderr, and nothing is read or written there."""
+    root = team_dir()
+    try:
+        parts = dst.relative_to(root).parts
+    except ValueError:
+        root, parts = dst.parent, (dst.name,)
+    try:
+        have = set((read_below(root, parts) or "").splitlines())
+        new = [line for line in lines if line.strip() and line not in have]
+        if new:
+            put_below(root, parts, "\n".join(new) + "\n", "a")
+    except OSError as error:
+        say(visible(f"{dst} not merged: {error.strerror or error}"), err=True)
 
 
 def team_name(ini) -> str:
@@ -937,7 +1145,8 @@ CONFIG_ROOTS = (".claude/", ".codex/", ".cursor/", ".gemini/", ".vscode/", ".ide
                 ".roomodes", ".roorules", ".cline/", ".clinerules", ".kiro/", ".zed/", ".rules", ".amazonq/",
                 "AmazonQ.md", ".junie/", ".goose/", ".goosehints", ".qwen/", "QWEN.md", ".lsp.json", ".github/hooks/",
                 ".github/copilot/", ".github/agents/", ".github/mcp.json", ".github/skills/", ".github/instructions/",
-                ".github/prompts/", "AGENT.md", "AGENTS.local.md")
+                ".github/prompts/", "AGENT.md", "AGENTS.local.md", ".amp/", ".ratchet/", ".grok/", ".agent/",
+                ".factory/", ".kilocode/", ".kilo/", "kilo.jsonc", "WARP.md")
 
 
 def outside_paths(changed: list[str], allowed: list[str]) -> list[str]:

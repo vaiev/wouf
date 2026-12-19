@@ -38,6 +38,9 @@ ROOTS = (".claude/", ".codex/", ".cursor/", ".gemini/", ".vscode/", ".idea/", ".
          ".kiro/", ".zed/", ".rules", ".amazonq/", "AmazonQ.md", ".junie/", ".goose/", ".goosehints", ".qwen/",
          "QWEN.md", ".lsp.json", ".github/hooks/", ".github/copilot/", ".github/agents/", ".github/mcp.json",
          ".github/skills/", ".github/instructions/", ".github/prompts/", "AGENT.md", "AGENTS.local.md")
+# T-41: Amp, ratchet, Grok Build, Antigravity's older .agent/, Factory Droid, Kilo Code, Warp (checked 2026-12-18).
+NEW_ROOTS = (".amp/", ".ratchet/", ".grok/", ".agent/", ".factory/", ".kilocode/", ".kilo/", "kilo.jsonc", "WARP.md")
+ROOTS += NEW_ROOTS
 CONFIG_INI = Path(__file__).resolve().parents[1] / ".agents" / "team" / "config.ini"
 BRIEF_SKILL = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "brief.md"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -77,7 +80,14 @@ class RootsTest(unittest.TestCase):
                      ".qwen/settings.json", "QWEN.md", ".lsp.json", ".github/hooks/h.json",
                      ".github/copilot/settings.json", ".github/agents/a.agent.md", ".github/mcp.json",
                      ".github/skills/s/SKILL.md", ".github/instructions/a.instructions.md",
-                     ".github/prompts/p.prompt.md", "AGENT.md", "docs/agent.md", "AGENTS.local.md"):
+                     ".github/prompts/p.prompt.md", "AGENT.md", "docs/agent.md", "AGENTS.local.md",
+                     ".amp", ".amp/settings.json", ".amp/plugins/ratchet.ts", "sub/.AMP/Settings.json", ".ratchet",
+                     ".ratchet/checks.yaml", "sub/.RATCHET/checks.yaml", ".ratchet/models.yaml", ".grok/hooks/pre.json",
+                     ".grok/plugins/p/x.js", "a/b/.Grok/skills/s/SKILL.md", ".agent", ".agent/rules/a.md",
+                     ".agent/workflows/b.md", "pkg/.AGENT/rules/c.md", ".factory/mcp.json",
+                     ".factory/settings.local.json", "x/.Factory/droids/d.md", ".kilo/rules/x.md", "kilo.jsonc",
+                     "sub/KILO.JSONC", ".kilocode/rules/y.md", "a/.KiloCode/rules/z.md", "WARP.md", "docs/WARP.md",
+                     "pkg/warp.md"):
             with self.subTest(path=path):
                 self.assertTrue(leaf.under_root(path, ROOTS), path)
         for path in ("README.md", ".claudex/settings.json", "x.claude/settings.json", "docs/AGENTS.md.txt",
@@ -86,7 +96,11 @@ class RootsTest(unittest.TestCase):
                      ".github/dependabot.yml", "actions/x.yml", "opencode.json.bak", "my.rules", "rules", ".rules.md",
                      ".github/hook/x.json", ".github/agent/x.md", ".github/prompt/p.md", "github/prompts/p.md",
                      ".zedx/settings.json", ".kirox/hooks/a.json", ".rooignore", ".clineignore", "AGENT.mdx",
-                     "MY-AGENT.md", "QWEN.md.bak", "lsp.json"):
+                     "MY-AGENT.md", "QWEN.md.bak", "lsp.json", ".agentx/a", "amp.md", "src/ratchet.py",
+                     "grok/notes.md", "factory.py", "warp.md.bak", "amp/settings.json", ".ampx/settings.json",
+                     "ratchet/checks.yaml", ".grokx/hooks/a.json", ".agents.bak/x", "agent/rules/a.md",
+                     "factory/mcp.json", ".kilox/rules/x.md", "kilo/rules/x.md", "kilo.json", "kilocode/rules/y.md",
+                     "MY-WARP.md", "WARP.mdx"):
             with self.subTest(path=path):
                 self.assertFalse(leaf.under_root(path, ROOTS), path)
 
@@ -154,6 +168,14 @@ class RootsTest(unittest.TestCase):
                 self.assertIn(file, leaf.command_files(command))
         self.assertEqual(leaf.command_files(""), set())
         self.assertFalse(hasattr(leaf, "command_file"), "one guessed script is no longer the rule")
+
+    def test_config_ini_lists_the_new_roots_in_the_order_of_core(self) -> None:
+        comments = " ".join(line.lstrip("# ") for line in CONFIG_INI.read_text(encoding="utf-8").splitlines()
+                            if line.startswith("#"))
+        start = comments.index("AGENTS.local.md")
+        found = [comments.find(root, start) for root in NEW_ROOTS]
+        self.assertNotIn(-1, found, comments[start:start + 400])
+        self.assertEqual(found, sorted(found), "config.ini names the new roots in the order of core.CONFIG_ROOTS")
 
     def test_config_ini_documents_config_paths_commented_out(self) -> None:
         text = CONFIG_INI.read_text(encoding="utf-8")

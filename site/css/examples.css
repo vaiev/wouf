@@ -4,26 +4,20 @@
 
 .examples-note { margin-top: var(--space-4); color: var(--on-surface-variant); max-width: 60ch; }
 
-/* the jump row: the four examples in order; js/examples.js marks the one in view. From 860px it stays in reach
-   under the bar while you read; on phones it is a plain row at the top and the bar at the bottom does the rest. */
+/* the row of the four examples, in order. With js/examples.js it chooses the one that shows (aria-current); without
+   the script it jumps to them. */
 .example-nav { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-8); }
 .example-nav .chip { height: 40px; padding: 0 var(--space-4); color: var(--on-surface); text-decoration: none; }
-.example-nav .chip[aria-current="location"] { background: var(--indicator); color: var(--on-indicator); }
-@media (min-width: 860px) {
-  .example-nav { position: sticky; top: 100px; z-index: 10; width: fit-content; padding: var(--space-2); border-radius: var(--shape-full);
-    background: color-mix(in oklch, var(--surface-container) 86%, transparent); border: 1px solid var(--outline-variant);
-    -webkit-backdrop-filter: blur(var(--lens-blur)) saturate(var(--lens-sat)); backdrop-filter: blur(var(--lens-blur)) saturate(var(--lens-sat)); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .example-nav { background: var(--surface-container); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
+.example-nav .chip[aria-current] { background: var(--indicator); color: var(--on-indicator); }
+/* an example the row did not choose is out of the page; the band's own display must not bring it back */
+.example[hidden] { display: none; }
 
 /* the examples: a calm column of bands with the index's air between them */
 .examples { display: grid; gap: var(--space-16); margin-top: var(--space-10); }
 @media (min-width: 860px) { .examples { gap: var(--space-24); } }
 .example { min-width: 0; overflow-wrap: break-word; }
-/* a jump lands below the bar and the jump row */
-@media (min-width: 860px) { .example { scroll-margin-top: 176px; } }
+/* a jump lands below the bar */
+@media (min-width: 860px) { .example { scroll-margin-top: 116px; } }
 
 .example-head { display: grid; gap: var(--space-4); max-width: 60ch; margin-bottom: var(--space-10); }
 .example-head h2 { max-width: 22ch; }

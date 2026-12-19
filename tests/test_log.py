@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -35,11 +39,13 @@ def helper(path: Path):
 
 
 def pattern_block(path: Path, first: str = BLOCK_START, last: str = BLOCK_END) -> str:
+    """The block, its quoted annotations unquoted: log quotes those Python 3.9 cannot evaluate ("str | None") since
+    it has no from __future__ import (T-43), teamlib/core.py keeps that import and writes them plain."""
     text = path.read_text(encoding="utf-8")
     start = text.find(first)
     end = text.find(last, start)
     assert start >= 0 and end > start, f"{path.name}: no {first} block"
-    return text[start:end]
+    return re.sub(r'(->\s*|: )"([^"\n]*\|[^"\n]*)"', r"\1\2", text[start:end])
 
 
 # Built from parts so this file holds no contiguous key. Each value has the shape of a real key, nothing more.
@@ -778,6 +784,81 @@ class ReceiptEventTest(unittest.TestCase):
             handle.write(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n")
         events, bad = self.log.event_read(path)
         self.assertEqual((len(events), bad), (4, 1))
+
+    def test_a_flow_sync_event_holds_exactly_task_old_new_and_merge(self) -> None:
+        # team flow TASK --sync (T-32): attest reads the lead's newest one as the flow's moved base.
+        data = {"task": "T-1", "old": "a" * 40, "new": "b" * 40, "merge": "c" * 40}
+        self.assertEqual(self.log.EVENT_DATA_KEYS["flow.sync"], {"task", "old", "new", "merge"})
+        self.assertEqual(self.log.event_append("flow.sync", "lead", "T-1", data)["data"], data)
+        hexless = [{**data, key: value} for key in ("old", "new", "merge")
+                   for value in ("bad", "a" * 12, "A" * 40, "a" * 64, None)]
+        for wrong in ({k: v for k, v in data.items() if k != "merge"}, {**data, "head": "d" * 40}, {}, *hexless):
+            with self.subTest(data=wrong), self.assertRaises(SystemExit):
+                self.log.event_append("flow.sync", "lead", "T-1", wrong)
+        self.assertEqual(len(self.lines()), 1)
+
+
+class StateWaitTest(unittest.TestCase):
+    """log state wait (T-39): each tick compares the sources (the set of files, each one's size, mtime_ns and inode)
+    and refreshes the state cache only when one changed; what it prints and when it returns stay as they were."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("WOUF_")}
+        env.update(WOUF_EVENTS_DIR=str(self.root / "events"), WOUF_LOG_DIR=str(self.root / "logs"),
+                   WOUF_STATE_DB=str(self.root / "env" / "state.sqlite"), WOUF_MASK="[]",
+                   WOUF_SECRET_DIR=str(self.root / "store"), WOUF_SECRET_BACKEND="file")
+        patcher = patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.module = helper(LOG)
+        self.module.event_append("task.created", "lead", "T-1", {"title": "Example"})
+
+    def wait_apart(self, since: int, timeout: float) -> subprocess.Popen:
+        command = [sys.executable, str(LOG), "state", "wait", "--since", str(since), "--timeout", str(timeout)]
+        proc = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+        time.sleep(.5)
+        return proc
+
+    def returned(self, proc: subprocess.Popen) -> str:
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual((proc.returncode, err), (0, ""))
+        return out
+
+    def test_a_wait_with_no_change_refreshes_once_and_returns_at_its_timeout(self) -> None:
+        out = io.StringIO()
+        with patch.object(self.module, "state_refresh", wraps=self.module.state_refresh) as refresh, \
+                contextlib.redirect_stdout(out):
+            start = time.monotonic()
+            self.module.cmd_state(["wait", "--since", "1", "--timeout", "0.8"])
+            took = time.monotonic() - start
+        self.assertEqual(out.getvalue(), "1\n")
+        self.assertGreaterEqual(took, .8)
+        self.assertEqual(refresh.call_count, 1, "a wait with no change refreshed after its first")
+
+    def test_a_wait_returns_when_an_event_is_appended(self) -> None:
+        proc = self.wait_apart(1, 30)
+        self.assertIsNone(proc.poll())
+        self.module.event_append("task.state", "lead", "T-1", {"state": "done"})
+        self.assertEqual(self.returned(proc), "2\n")
+
+    def test_a_wait_returns_when_a_file_is_replaced_with_the_same_size_and_time(self) -> None:
+        logs = self.root / "logs"
+        logs.mkdir(exist_ok=True)
+        receipt = dict(t="2026-12-17T09:00:00Z", who="lead", task="T-1", outcome="done", signal="first")
+        (logs / "lead.jsonl").write_text(json.dumps(receipt) + "\n")
+        before = (logs / "lead.jsonl").stat()
+        proc = self.wait_apart(1, 30)
+        self.assertIsNone(proc.poll())
+        (logs / "new.tmp").write_text(json.dumps(dict(receipt, signal="other")) + "\n")
+        os.utime(logs / "new.tmp", ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(logs / "new.tmp", logs / "lead.jsonl")
+        after = (logs / "lead.jsonl").stat()
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
+        self.assertEqual(self.returned(proc), "1\n")
 
 
 if __name__ == "__main__":

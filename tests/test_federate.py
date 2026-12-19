@@ -684,6 +684,66 @@ class FederateTest(unittest.TestCase):
             self.assertEqual(env["seq"], n)
         self.assertEqual((self.a.dir / "federation" / "team-b" / "sent-seq").read_text().strip(), "3")
 
+    # ------------------------------------------------------------ the pack lock (T-38)
+
+    def pack_lock(self) -> Path:
+        """team/env/federation/pack.lock of team-a, its folder made as a pack would."""
+        folder = self.a.dir / "env" / "federation"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / "pack.lock"
+
+    def start_pack(self) -> subprocess.Popen:
+        return subprocess.Popen([sys.executable, str(FEDERATE), "pack", "spec_sync", "--file",
+                                 str(self.file("api.md", "# API\n")), "--to", "team-b"], env=self.a.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def test_a_pack_waits_while_the_pack_lock_is_held(self) -> None:
+        import fcntl
+        counter = self.a.dir / "federation" / "team-b" / "sent-seq"
+        counter.parent.mkdir(parents=True)
+        counter.write_text("5\n")
+        with self.pack_lock().open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            packs = [self.start_pack(), self.start_pack()]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                packs[0].wait(timeout=2)
+            self.assertEqual([p.poll() for p in packs], [None, None])
+            self.assertEqual(counter.read_text(), "5\n")
+            self.assertFalse((self.a.dir / "env" / "federation" / "outbox" / "team-b.jsonl").exists())
+        done = [p.communicate(timeout=60) for p in packs]
+        self.assertEqual([p.returncode for p in packs], [0, 0], [err for _, err in done])
+        self.assertEqual(sorted(json.loads(out)["seq"] for out, _ in done), [6, 7])
+        self.assertEqual(counter.read_text(), "7\n")
+        outbox = self.a.dir / "env" / "federation" / "outbox" / "team-b.jsonl"
+        self.assertEqual([json.loads(line)["seq"] for line in outbox.read_text().splitlines()], [6, 7])
+
+    def test_two_packs_in_a_row_count_on(self) -> None:
+        counter = self.a.dir / "federation" / "team-b" / "sent-seq"
+        counter.parent.mkdir(parents=True)
+        counter.write_text("41\n")
+        seqs = [json.loads(self.pack("spec_sync", "--file", str(self.file("api.md", "# API\n"))))["seq"]
+                for _ in range(2)]
+        self.assertEqual(seqs, [42, 43])
+        self.assertEqual(counter.read_text(), "43\n")
+
+    def test_the_pack_lock_is_never_a_link(self) -> None:
+        outside = self.outside()
+        self.pack_lock().symlink_to(outside / "keep.txt")
+        done = self.a.run("pack", "spec_sync", "--file", str(self.file("api.md", "# API\n")), "--to", "team-b")
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertIn("pack.lock", done.stderr)
+        self.assertIn("link", done.stderr)
+        self.assert_untouched(outside)
+        self.assertFalse((self.a.dir / "federation" / "team-b" / "sent-seq").exists())
+        self.assertFalse((self.a.dir / "env" / "federation" / "outbox" / "team-b.jsonl").exists())
+
+    @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "needs /proc to list a process's descriptors")
+    def test_the_signer_does_not_inherit_the_pack_lock(self) -> None:
+        folder = self.tmp / "planted"
+        done = self.pack_fails(self.planted(folder, f'ls -l /proc/$$/fd > "{folder}/fds"\nexit 1\n'))
+        self.assertTrue(self.pack_lock().is_file(), done.stderr)
+        self.assertNotIn("pack.lock", (folder / "fds").read_text())
+
     def test_the_applied_list_lives_in_git_so_a_reset_cannot_reopen_a_replay(self) -> None:
         inbox = self.deliver("spec_sync", "--file", str(self.file("api.md", "# API\n")))
         env = json.loads(inbox.read_text())

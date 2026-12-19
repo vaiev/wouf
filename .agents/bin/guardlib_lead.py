@@ -5,10 +5,11 @@ Lead mode is an allowlist for the lead's own tool calls. The session may write o
 path or the command and says "brief a bot".
 
 - file tools: the path of Write, Edit, MultiEdit, NotebookEdit, of every file in an apply_patch patch, and of any tool
-  not known here as a reading one (READ_TOOLS) that has a file_path, path or notebook_path, a relative one resolved
-  against the tool's cwd, the hook payload's (tool_path_reason); a relative path in a payload without cwd, or a ~
-  that does not expand, is "cannot tell where this writes", and guard check-path resolves against the project; a
-  reading tool keeps guard's base path rules, as with lead_mode off;
+  not known as a reading one (guard's READ_TOOLS) that has a file_path, path or notebook_path, a relative one
+  resolved against the tool's cwd, the hook payload's (tool_path_reason); a relative path in a payload without cwd,
+  or a ~ that does not expand, is "cannot tell where this writes", and guard check-path resolves against the
+  project; a reading tool meets guard's read rule (read_reason, the signing key and secret material only), as with
+  lead_mode off;
 - shell commands: the line is split into simple commands (through ;, &&, ||, |, newlines, ( ) and { }), and every one
   must match a shape of Boundary.shapes with only the options listed there. A construct this module does not parse
   refuses the whole line with "cannot tell where this writes": eval, exec, xargs, bash -c, sh -c and any shell of
@@ -54,6 +55,8 @@ What this is not: a sandbox. It is a tripwire on the lead's tool calls. The trus
 pack's tools run unseen: the guard does not look inside them. The host's restricted account or an OS sandbox is the
 stronger boundary.
 """
+# Harmless here, unlike in the guard: the guard loads this file by its path only after its -I re-exec, when
+# .agents/bin is not on sys.path, so __future__ comes from the standard library.
 from __future__ import annotations
 
 import fnmatch
@@ -71,8 +74,6 @@ NOT_LISTED = "not on the lead's list: brief a bot"
 SESSION_LINK = "a .. from a session folder reached through a symlink"
 CODE_SUFFIXES = frozenset(".py .pyw .sh .bash .zsh .fish .ps1 .bat .cmd .js .mjs .cjs .ts .tsx .jsx .rb .pl .pm .php "
                           ".lua .go .rs .c .h .cc .cpp .hpp .java .kt .swift .cs .ipynb".split())
-READ_TOOLS = frozenset("Read Grep Glob LS NotebookRead WebFetch WebSearch read_file read_many_files list_directory "
-                       "glob search_file_content view_image".split())
 PATH_KEYS = ("file_path", "path", "notebook_path")
 PATCH_TARGET = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
 ENV_FILE = re.compile(r"\.env(\.[\w-]+)?")
@@ -866,11 +867,12 @@ class Boundary:
     secrets: list
     lead_write: str
     base_command: object
-    base_path: object
+    base_read: object
     lead_run: str = ""
     lead_env: str = ""
     keys: tuple = ()  # the team's signing key, as written and resolved: no path of the lead's, whatever lead_write says
     key_reason: str = ""
+    read_tools: frozenset = frozenset()  # guard's READ_TOOLS: their paths meet base_read, in both modes alike
 
     def __post_init__(self) -> None:
         self.patterns = self.globs(self.lead_write)
@@ -928,15 +930,24 @@ class Boundary:
             return "is outside lead_write"
         return "has another hard link, which may be code" if hard_linked(path) else None
 
+    def named_reason(self, named: Path) -> str | None:
+        """The path as named (normalised, its folder resolved, its own name kept): below a secret_dirs folder as
+        written, or a guard file by its name (a .agents/bin/guard* link to an ordinary file)."""
+        if any(named == store or store in named.parents for store in self.secrets):
+            return "is in the secret store"
+        protected = self.protected(named.parent.resolve() / named.name)
+        return "switches the guard or the CLI, which only the human changes" if protected else None
+
     def place_reason(self, path: Path, shown: str, follow: bool = True) -> str | None:
         """Why a write to path (absolute, not yet resolved) is refused; follow=False: the name itself (mv replaces a
         symlink, it does not write through it)."""
         resolved = path.resolve() if follow else path.parent.resolve() / path.name
-        if resolved in self.keys or Path(os.path.normpath(path)) in self.keys:
+        named = Path(os.path.normpath(path))
+        if resolved in self.keys or named in self.keys:
             return self.key_reason
         where = self.display(resolved)
         note = "" if where == os.path.normpath(shown) else f" (resolves to {where})"
-        why = self.why_refused(resolved)
+        why = self.named_reason(named) or self.why_refused(resolved)
         return None if why is None else f"lead mode: {shown}{note} {why}; {BRIEF}"
 
     def check_path(self, raw: str) -> str | None:
@@ -988,8 +999,8 @@ class Boundary:
         if why:
             return why
         paths = hook_paths(tool_input)
-        if payload.get("tool_name") in READ_TOOLS:
-            return next((why for why in map(self.base_path, paths) if why), None)
+        if payload.get("tool_name") in self.read_tools:
+            return next((why for why in (self.base_read(path, cwd) for path in paths) if why), None)
         return next((why for why in (self.tool_path_reason(path, cwd) for path in paths) if why), None)
 
     def tool_path_reason(self, raw: str, cwd) -> str | None:

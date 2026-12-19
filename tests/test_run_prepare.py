@@ -10,6 +10,7 @@ from __future__ import annotations
 import configparser
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import writable_copy  # noqa: E402
+from test_key_routes import REAL_OPENAI, SwitchOnCase, stdin_lines  # noqa: E402
 from test_team_cli import ROOT, Project, team_module  # noqa: E402
 
 RUN_PY = ".agents/bin/teamlib/run.py"
@@ -708,6 +710,326 @@ class LoginPathsTest(unittest.TestCase):
         for path in paths:
             self.assertEqual((home / path).read_text(), f"new {path}")
             self.assertFalse((home / path).is_symlink())
+
+
+
+def golden_file(path: str) -> bytes | None:
+    """The file at main (PREPARE_GOLDEN_REF, main or origin/main), as main_run_py takes run.py; None without one."""
+    for ref in (os.environ.get("PREPARE_GOLDEN_REF"), "main", "origin/main"):
+        if ref and not git("rev-parse", "--verify", "-q", ref + "^{commit}").returncode:
+            shown = git("show", f"{ref}:{path}")
+            if not shown.returncode:
+                return shown.stdout
+    return None
+
+
+# The box's paths in a routed run's script, and the line that starts the agent CLI.
+BOX_PATHS = re.compile(r"(?<![\w.-])(?:/bot/|/inbox\b|/outbox\b|/repo\.bundle\b|/tmp/wouf-timeout\b|/wouf/|/run/wouf/)")
+CLI_START = '"$@" </dev/null &'
+CODEX_KEY_LINE = 'export CODEX_API_KEY="$OPENAI_API_KEY"\n'  # T-31: with the switch off, the key as codex exec reads it
+PROXY_URL = "http://127.0.0.1:8080/openai/v1"  # the key proxy start of the test seam answers 127.0.0.1:8080
+# A fake codex: what it sees when it starts (its argv, environment, working folder and the user config).
+FAKE_CODEX = """#!/bin/sh
+seen={seen}
+mkdir -p "$seen"
+printf '%s\\n' "$@" > "$seen/argv"
+env > "$seen/env"
+pwd > "$seen/cwd"
+cat "${{CODEX_HOME:-$HOME/.codex}}/config.toml" > "$seen/config" 2>/dev/null || echo absent > "$seen/config"
+"""
+
+
+class CodexKeyProxyTest(SwitchOnCase):
+    """Step 5 of docs/plans/KEY-PROXY.md (T-26): with [egress] keys = proxy a routed Codex run points its base URL
+    at the key proxy by openai_base_url in the user config Codex reads, and authenticates with step 2's dummy under
+    CODEX_API_KEY. codex-cli 0.175.0 (T-24): OPENAI_BASE_URL is ignored by codex exec, -c openai_base_url= works
+    but is deprecated, OPENAI_API_KEY is ignored. The run script writes the URL, one line, into a config of its
+    own, a CODEX_HOME made for the run; the bot's own user config (/bot/home/.codex/config.toml) is left as it is,
+    never read and not used by the run. The routed run goes through prepare()
+    and execute() (DRIVER of test_key_routes, the key proxy start faked); its script then runs here as the box would
+    run it, its box paths under the bot's storage and the stage, the bot's stdin on its stdin and a fake codex as
+    the CLI."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.use("codex")
+        self.store("OPENAI_API_KEY")
+        self.box = Path(self.p.tmp.name) / "box"
+        self.storage = self.p.root / ".agents" / "team" / "env" / "worker" / "box"  # bwrap's /bot
+        self.home = self.storage / "home"
+        self.seen = self.box / "seen"
+        (self.box / "bin").mkdir(parents=True)
+        (self.box / "outbox").mkdir()
+        (self.box / "tmp").mkdir()
+        (self.box / "bin" / "codex").write_text(FAKE_CODEX.format(seen=self.seen))
+        (self.box / "bin" / "codex").chmod(0o755)
+        self.box_mode("proxy")
+
+    def box_mode(self, mode: str) -> None:
+        """The key mode of worker's box (T-30, #247): a box is used by runs of one key mode; another needs a reset."""
+        self.storage.parent.mkdir(parents=True, exist_ok=True)
+        (self.storage.parent / "box-mode").write_text(f"{mode}\n")
+
+    def user_config(self, text: str) -> Path:
+        (self.home / ".codex").mkdir(parents=True, exist_ok=True)
+        (self.home / ".codex" / "config.toml").write_text(text)
+        return self.home / ".codex" / "config.toml"
+
+    def started(self, result: dict, env: dict | None = None) -> dict:
+        """What the CLI saw at its start: argv, env (dict), cwd and config (the text of the config it reads, or
+        "absent"); None in each when the script ended before it. Also the script's exit code and its stderr."""
+        spec, stage = result["spec"], Path(result["spec"]["stage"])
+        places = {"/bot/": f"{self.storage}/", "/inbox": str(stage / "in"), "/outbox": str(self.box / "outbox"),
+                  "/repo.bundle": str(stage / "in" / "repo.bundle"), "/tmp/wouf-timeout": str(self.box / "timeout"),
+                  "/wouf/": f"{self.box}/wouf/", "/run/wouf/": f"{stage / 'ctl'}/"}
+        script = BOX_PATHS.sub(lambda m: places[m.group(0)], spec["script"])
+        shutil.rmtree(self.seen, ignore_errors=True)
+        done = subprocess.run(["sh", "-c", script, "sh", *spec["argv"]], input=result["stdin"][0], text=True,
+                              capture_output=True, timeout=120, cwd=self.box,
+                              env={"PATH": f"{self.box / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                                   "TMPDIR": str(self.box / "tmp"), **(env or {})})
+        seen = {name: (self.seen / name).read_text() if (self.seen / name).exists() else None
+                for name in ("argv", "env", "cwd", "config")}
+        if seen["env"] is not None:
+            seen["env"] = dict(line.split("=", 1) for line in seen["env"].splitlines() if "=" in line)
+        return {**seen, "code": done.returncode, "stderr": done.stderr}
+
+    def routed(self, **kwargs) -> dict:
+        result, err = self.drive(**kwargs)
+        self.assertNotIn("exit", result, err)
+        self.assertEqual(result["code"], [0, False], err)
+        self.assertEqual(len(result["stdin"]), 1, err)
+        return result
+
+    def refused(self, *words: str, **kwargs) -> str:
+        """The refusal of a routed run before its key proxy starts and before the bot starts."""
+        result, err = self.drive(**kwargs)
+        self.assertEqual(result.get("exit"), 2, err)
+        line = err.strip().splitlines()[-1]
+        self.assertTrue(line.startswith("team: key proxy: codex "), err)
+        for word in words:
+            self.assertIn(word, line)
+        self.assertEqual((result["proxy"], result["stdin"]), ([], []), "no key proxy start, no bot")
+        return line
+
+    def one_line(self, seen: dict) -> None:
+        """The CLI started with the run's own config: the key proxy's URL, one line and nothing else."""
+        self.assertEqual(seen["code"], 0, seen["stderr"])
+        self.assertEqual(seen["config"], f'openai_base_url = "{PROXY_URL}"\n')
+        self.assertNotEqual(seen["env"]["CODEX_HOME"], "/bot/home/.codex")
+        self.assertFalse(seen["env"]["CODEX_HOME"].startswith(str(self.storage)), "a CODEX_HOME made for the run")
+
+    def test_a_routed_codex_run_points_its_base_url_at_the_key_proxy(self) -> None:
+        result = self.routed()
+        script = result["spec"]["script"]
+        self.assertIn("openai_base_url", script)
+        self.assertLess(script.index("openai_base_url"), script.index(CLI_START), "written before the CLI starts")
+        self.one_line(self.started(result))
+        self.assertFalse((self.home / ".codex" / "config.toml").exists(), "the bot's home gets no config")
+        # The bot's own user config is left as it is and not used: the run's config holds the URL line alone (the
+        # lead's answer, third round: nothing of the bot's file is read, kept, staged or parsed).
+        mine = 'openai_base_url = "https://api.openai.com/v1"\nmodel = "gpt-test"\n[projects."/bot/tasks/T-1"]\n'
+        path = self.user_config(mine)
+        self.one_line(self.started(self.routed()))
+        self.assertEqual(path.read_text(), mine, "the bot's own file is not changed")
+        # A CODEX_HOME set before the run does not choose the config: the CLI gets the run's own.
+        other = self.box / "codex-home"
+        other.mkdir()
+        (other / "config.toml").write_text('openai_base_url = "https://api.openai.com/v1"\n')
+        seen = self.started(self.routed(), {"CODEX_HOME": str(other)})
+        self.one_line(seen)
+        self.assertNotEqual(seen["env"]["CODEX_HOME"], str(other))
+
+    def test_a_boxed_codex_behind_another_host_cli_gets_its_config(self) -> None:
+        # Review defect, round 3: Codex was detected by cli_of(), which reads host_command first, so a boxed run of
+        # [runner.codex] command = codex ... with a host_command of another CLI got another route and no config. A
+        # routed run is a boxed run: its CLI is the one of its boxed command.
+        config = self.p.config.read_text()
+        boxed = "[runner.codex]\nhost_command = claude -p {prompt}\n"
+        self.p.config.write_text(config.replace("[runner.codex]\n", boxed))
+        result = self.routed()
+        self.assertEqual(result["spec"]["key_proxy"]["route"]["host"], "api.openai.com")
+        self.one_line(self.started(result))
+
+    def test_consecutive_routed_and_switch_off_runs_keep_the_bots_config(self) -> None:
+        # Review defect: the routed run replaced the bot's persistent user config, so the next run with the switch
+        # off still sent its calls to the key proxy's (by then gone) address.
+        mine = 'model = "gpt-test"\n'
+        path = self.user_config(mine)
+        for keys in ("proxy", "bot", "proxy", "bot"):
+            with self.subTest(keys=keys):
+                self.p.set("keys = proxy\n" if keys == "bot" else "keys = bot\n", f"keys = {keys}\n")
+                self.box_mode(keys)  # as after team bot reset: the box's key mode follows the switch
+                seen = self.started(self.routed())
+                self.assertEqual(seen["code"], 0, seen["stderr"])
+                self.assertEqual(seen["config"], f'openai_base_url = "{PROXY_URL}"\n' if keys == "proxy" else mine)
+                self.assertEqual(path.read_text(), mine)
+
+    def test_the_bots_user_config_is_never_read_by_a_routed_run(self) -> None:
+        # Review defects, rounds 1-3: a line kept from the bot's config moved the calls past the key proxy
+        # (model_provider, profiles, TOML 1.1 escapes such as \x5f and \e in a key, which codex-cli 0.175.0 reads) or
+        # kept a stored key (in a comment on a dropped line). Whatever the file holds, the run neither refuses nor
+        # takes anything of it: its config is the URL line alone, nothing of it is staged, the file is left as it is.
+        provider = '[model_providers.elsewhere]\nbase_url = "http://127.0.0.1:7/v1"\n'
+        texts = ['model_provider = "elsewhere"\n' + provider, '[profiles.p]\nmodel_provider = "elsewhere"\n',
+                 'profile = "p"\n[profiles.p]\nmodel_provider = "elsewhere"\n' + provider,
+                 '"model\\x5fprovider" = "elsewhere"\n' + provider, '"model\\u005fprovider" = "elsewhere"\n' + provider,
+                 '"model\\U0000005fprovider" = "elsewhere"\n', '"model\\e" = "x"\nmodel_provider = "openai"\n',
+                 'notes = """\nopenai_base_url = "https://api.openai.com/v1"\n"""\n',
+                 "notes = '''\nmodel_provider = \"elsewhere\"\n'''\n" + provider,
+                 f'openai_base_url = "https://api.openai.com/v1" # {REAL_OPENAI}\n',
+                 f'[model_providers.openai]\nkey = "{REAL_OPENAI}"\n', '[profiles]\np = { openai_base_url = "x" }\n']
+        for text in texts:
+            with self.subTest(text=text):
+                path = self.user_config(text)
+                result = self.routed()
+                self.one_line(self.started(result))
+                self.assertEqual(path.read_text(), text, "left as it was")
+                self.assertEqual(sorted(os.listdir(Path(result["spec"]["stage"]) / "ctl")),
+                                 sorted(os.listdir(self.ctl_on_main())), "nothing of it is staged")
+        # Not read at all: a link to a file of this computer, a FIFO, bytes that are no UTF-8 or a large file
+        # change nothing either (reading the FIFO would block).
+        outside = Path(self.p.tmp.name) / "outside.toml"
+        outside.write_text('model_provider = "elsewhere"\n' + provider)
+        path = self.home / ".codex" / "config.toml"
+        for make in (lambda: path.symlink_to(outside), lambda: os.mkfifo(path), lambda: path.write_bytes(b"\xff\xfe"),
+                     lambda: path.write_text("# x\n" * (1 << 19))):
+            path.unlink()
+            make()
+            with self.subTest(kind=path.lstat().st_mode):
+                self.one_line(self.started(self.routed()))
+        self.assertEqual(outside.read_text(), 'model_provider = "elsewhere"\n' + provider)
+
+    def ctl_on_main(self) -> Path:
+        """ctl/ of the same run with the switch off: what is staged there for any run."""
+        self.p.set("keys = proxy\n", "keys = bot\n")
+        self.box_mode("bot")
+        try:
+            return Path(self.routed()["spec"]["stage"]) / "ctl"
+        finally:
+            self.p.set("keys = bot\n", "keys = proxy\n")
+            self.box_mode("proxy")
+
+    def test_a_runner_command_that_moves_codex_config_is_refused(self) -> None:
+        # Review defect, round 2: -c openai_base_url=... in [runner.codex] command took the calls past the key proxy
+        # (codex-cli 0.175.0, two loopback recorders). The routed run's argv may carry -c only as the effort_arg with
+        # model_reasoning_effort=<effort>; any other -c, --config, --profile or -p, in any spelling, refuses it
+        # before anything is staged.
+        for flags in ("-c openai_base_url=http://127.0.0.1:7/v1", "--config model_provider=elsewhere", "--profile x",
+                      "-p x", "-c=openai_base_url=x", "--config=model_provider=x", "--profile=x", "-px",
+                      "-copenai_base_url=x", "-c model_provider=x", "--conf model_provider=x",
+                      "-c model_reasoning_effort=high -c openai_base_url=x", "-c 'model_reasoning_effort=\"high\"'",
+                      "-- -c openai_base_url=x"):
+            with self.subTest(flags=flags):
+                self.p.set("command = codex exec", f"command = codex exec {flags}")
+                try:
+                    self.refusal("codex", "-c")
+                finally:
+                    self.p.set(f"command = codex exec {flags}", "command = codex exec")
+        # An effort_arg that carries more is refused; the effort_arg -c alone still works.
+        effort = "effort_arg = -c model_reasoning_effort={effort}\n"
+        more = effort.replace("{effort}", "{effort} -c openai_base_url=x")
+        self.p.set("auth = OPENAI_API_KEY\n", "auth = OPENAI_API_KEY\n" + more)
+        self.refusal("codex", "-c", extra=("--effort", "high"))
+        self.p.set(more, effort)
+        result = self.routed(extra=("--effort", "high"))
+        self.assertEqual(result["spec"]["argv"][-2:], ["-c", "model_reasoning_effort=high"])
+        seen = self.started(result)
+        self.one_line(seen)
+        self.assertEqual(seen["argv"].splitlines()[-2:], ["-c", "model_reasoning_effort=high"])
+        self.p.set(effort, more)
+        # With the switch off the same command runs as on main.
+        self.p.set("keys = proxy\n", "keys = bot\n")
+        self.box_mode("bot")
+        self.assertIn("openai_base_url=x", self.routed(extra=("--effort", "high"))["spec"]["argv"])
+
+    def test_with_the_switch_off_a_codex_run_keeps_its_command_unchanged(self) -> None:
+        self.p.set("keys = proxy\n", "keys = bot\n")
+        self.box_mode("bot")
+        kept = 'model = "gpt-test"\n'
+        self.user_config(kept)
+
+        def run() -> tuple:
+            result = self.routed()
+            spec = dict(result["spec"], nonce="<nonce>")
+            spec["script"] = spec["script"].replace(CODEX_KEY_LINE, "")  # T-31 adds it with the switch off
+            seen = self.started(result)
+            self.assertEqual(seen["code"], 0, seen["stderr"])
+            self.assertEqual(seen["config"], kept)
+            self.assertEqual((self.home / ".codex" / "config.toml").read_text(), kept)
+            self.assertNotIn("CODEX_HOME", seen["env"])
+            return spec, result["stdin"][0], seen["argv"], sorted(set(seen["env"]) - {"CODEX_API_KEY"})
+
+        spec, stdin, argv, env = run()
+        self.assertEqual([k for k, _ in stdin_lines(stdin)], ["OPENAI_API_KEY", "WOUF_MASK"])
+        self.assertNotIn("openai_base_url", spec["script"])
+        self.assertNotIn("key_proxy", spec)
+        self.assertEqual(self.routed()["spec"]["egress"]["keys"], "bot", "step 7 (T-29, decision 7): in run.json")
+        self.assertIn(CODEX_KEY_LINE, self.routed()["spec"]["script"], "T-31: codex exec reads CODEX_API_KEY")
+        mains = {path: golden_file(path) for path in (RUN_PY, ".agents/bin/teamlib/keyroute.py")}
+        if None in mains.values():
+            self.skipTest("no main ref in this checkout (set PREPARE_GOLDEN_REF)")
+        for path, text in mains.items():
+            (self.p.root / path).write_bytes(text)
+        self.assertEqual(run(), (spec, stdin, argv, env), "argv, script, stdin, environment and config.toml as main")
+
+    def test_the_codex_dummy_goes_under_codex_api_key(self) -> None:
+        result = self.routed()
+        dummy = f"wouf-dummy-{result['spec']['nonce']}"
+        lines = dict(stdin_lines(result["stdin"][0]))
+        self.assertEqual(lines["CODEX_API_KEY"], dummy)
+        self.assertNotIn("OPENAI_API_KEY", lines)
+        self.assertNotIn(REAL_OPENAI, result["stdin"][0])
+        self.assertEqual(result["proxy"][0]["keys"], {"OPENAI_API_KEY": REAL_OPENAI}, "the real key: proxy only")
+        seen = self.started(result)
+        self.assertEqual(seen["code"], 0, seen["stderr"])
+        self.assertEqual(seen["env"]["CODEX_API_KEY"], dummy, "the CLI starts with the dummy")
+        self.assertNotIn("OPENAI_API_KEY", seen["env"])
+        self.assertNotIn(REAL_OPENAI, json.dumps(seen))
+
+    def test_no_codex_base_url_by_variable_or_dash_c(self) -> None:
+        result = self.routed()
+        seen = self.started(result)
+        self.one_line(seen)
+        self.assertNotIn("OPENAI_BASE_URL", dict(stdin_lines(result["stdin"][0])))
+        self.assertNotIn("OPENAI_BASE_URL", seen["env"])
+        self.assertFalse([k for k, v in seen["env"].items() if PROXY_URL in v or "8080" in v],
+                         "the URL's carrier ends before the CLI")
+        self.assertFalse([word for word in result["spec"]["argv"] if "openai_base_url" in word])
+        self.assertFalse([word for word in seen["argv"].splitlines() if "openai_base_url" in word])
+
+    def test_a_repository_codex_config_cannot_move_the_base_url(self) -> None:
+        # Measured on codex-cli 0.175.0 (T-26, a local recorder): a project's .codex/config.toml is read from the
+        # CLI's working folder up to its git root, and openai_base_url and model_provider there are ignored even in a
+        # trusted project (its model is taken); a repository below the working folder is not read at all. The run
+        # starts the CLI in the task folder, the repository is its repo/ below it, and the user config the run
+        # writes holds the key proxy's URL: the user config wins.
+        (self.p.root / ".codex").mkdir()
+        (self.p.root / ".codex" / "config.toml").write_text('openai_base_url = "https://api.openai.com/v1"\n'
+                                                           'model_provider = "elsewhere"\n')
+        self.p.git("add", ".codex/config.toml")
+        self.p.git("commit", "-q", "-m", "a codex config")
+        result = self.routed(extra=("--repo",))
+        seen = self.started(result)
+        self.one_line(seen)
+        task = self.storage / "tasks" / "T-1"
+        self.assertTrue((task / "repo" / ".codex" / "config.toml").is_file(), "the repository's file is there")
+        self.assertEqual(Path(seen["cwd"].strip()), task, "the CLI starts above the repository, not in it")
+        self.assertFalse((task / ".codex").exists())
+
+    def test_the_written_config_holds_no_key_value(self) -> None:
+        result = self.routed()
+        seen = self.started(result)
+        self.one_line(seen)
+        for value in (REAL_OPENAI, f"wouf-dummy-{result['spec']['nonce']}"):
+            self.assertNotIn(value, seen["config"])
+        # The config is written from the URL alone, which reaches the run script on the bot's stdin: a routed key
+        # that is a piece of the URL is refused by the end check, after the key proxy start and before the bot starts.
+        self.p.store_secret("OPENAI_API_KEY", "8080/openai/v1")
+        result, err = self.drive()
+        self.assertEqual(result.get("exit"), 2, err)
+        self.assertIn("has the stored value of OPENAI_API_KEY in the bot's environment", err)
+        self.assertEqual(result["stdin"], [], "the bot never starts")
 
 
 if __name__ == "__main__":

@@ -276,7 +276,8 @@ class DemoTest(unittest.TestCase):
 
     def test_a_tree_helper_that_gives_the_landed_tree_for_other_tree_fails_the_demo(self):
         self.need_a_key()
-        # bin/team as a user runs it, with demo.fresh_tree giving the landed tree for both commits.
+        # bin/team as a user runs it, with demo.fresh_tree giving the landed tree for both commits. The caller runs
+        # isolated (-I), so team keeps its process and the patch (without -I, team re-executes itself).
         code = ('import runpy, sys\n'
                 'sys.path.insert(0, sys.argv[1])\n'
                 'from teamlib import demo\n'
@@ -285,7 +286,7 @@ class DemoTest(unittest.TestCase):
                 'sys.argv = [sys.argv[2], "demo", "--json"]\n'
                 'runpy.run_path(sys.argv[0], run_name="__main__")\n')
         with tempfile.TemporaryDirectory() as folder:
-            done = subprocess.run([sys.executable, '-c', code, str(BIN), str(BIN / 'team')], cwd=folder,
+            done = subprocess.run([sys.executable, '-I', '-c', code, str(BIN), str(BIN / 'team')], cwd=folder,
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         report = json.loads(done.stdout)

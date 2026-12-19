@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import configparser
+import importlib
 import io
 import json
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from support import isolate_wouf_env, wouf_env
 from test_flow_parts import HEAD, NOW, SOURCE, gate, review, run, team_module
@@ -306,6 +309,105 @@ class RefusedImportTest(unittest.TestCase):
         self.assertEqual((step["status"], step["head"]), ("ready", HEAD))
         self.assertNotIn("why", step)
         self.assertEqual(self.next([run("scout"), step]), {"do": "gate"})
+
+
+class AnswerTest(unittest.TestCase):
+    """T-7: --answer grants the extra fix round whatever order the parallel reviews were recorded in, and an answer
+    that grants nothing exits 1 with its reason, starts nothing and leaves brief.md as it was."""
+
+    LIMIT = "2 review rounds without APPROVE"
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SOURCE / "bin"))
+        self.flow = importlib.import_module("teamlib.flow")
+        importlib.import_module("teamlib.flowend")
+        team = tempfile.TemporaryDirectory()
+        self.addCleanup(team.cleanup)
+        env = wouf_env(WOUF_TEAM_DIR=team.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.folder = Path(team.name) / "flows" / "T-1"
+        self.folder.mkdir(parents=True)
+        self.started = []
+        for name, stub in (("run_flow", lambda ini, task: self.started.append("run") or 0),
+                           ("lead_log", lambda *a: None)):
+            patcher = mock.patch.object(self.flow, name, stub)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        popen = mock.patch.object(self.flow.subprocess, "Popen", lambda *a, **k: self.started.append("detach")
+                                  or mock.Mock())
+        popen.start()
+        self.addCleanup(popen.stop)
+
+    def seed(self, cls: str, status: str, steps: list, **extra) -> None:
+        (self.folder / "state.json").write_text(json.dumps({"task": "T-1", "class": cls, "status": status,
+                                                            "steps": steps, "branch": "wouf/T-1", **extra}))
+        (self.folder / "brief.md").write_text(f"Class: {cls}\nObjective: x\n")
+
+    def answer(self, *flags: str) -> tuple:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.flow.cmd_flow(ini_of(), ["T-1", "--answer", "ANSWERNOTE", *flags])
+        return code, out.getvalue(), json.loads((self.folder / "state.json").read_text())
+
+    def parallel(self, *last: dict) -> list:
+        first = [review("changes", 1, parallel=True), review("changes", 2, parallel=True, bot="review2")]
+        return [run("scout"), run("worker"), gate("green"), *first, run("worker"), gate("green"), *last]
+
+    def test_a_round_limit_with_parallel_reviews_gets_the_extra_round_in_either_order(self) -> None:
+        changes, approve = review("changes", 1, parallel=True), review("approve", 2, parallel=True, bot="review2")
+        for last in ((changes, approve), (approve, changes)):
+            with self.subTest(order=[st["verdict"] for st in last]):
+                self.started.clear()
+                self.seed("security", "blocked", self.parallel(*last), why=self.LIMIT)
+                code, _, state = self.answer()
+                self.assertEqual((code, state["status"], state.get("extra_round")), (0, "answered", True))
+                self.assertEqual(self.started, ["run"])
+                self.assertIn("ANSWERNOTE", (self.folder / "brief.md").read_text())
+
+    def test_a_single_review_round_with_changes_still_gets_the_extra_round(self) -> None:
+        steps = [run("worker"), gate("green"), review("changes"), run("worker"), gate("green"), review("changes")]
+        self.seed("standard", "blocked", steps, why=self.LIMIT)
+        code, _, state = self.answer()
+        self.assertEqual((code, state["status"], state.get("extra_round")), (0, "answered", True))
+        self.assertEqual(self.started, ["run"])
+
+    def test_an_answer_that_grants_nothing_exits_1_says_why_and_starts_nothing(self) -> None:
+        rounds = [run("worker"), gate("green"), review("changes")] * 3
+        cases = {"no changes": ("standard", "blocked", [run("worker"), gate("green"), review(None), review(None)],
+                                {"why": "the review gave no verdict on the head twice"}),
+                 "parallel approve": ("security", "blocked", self.parallel(
+                     review("approve", 1, parallel=True, head="a"), review("approve", 2, parallel=True, head="b")),
+                     {"why": "the reviews approved different heads"}),
+                 "ready": ("standard", "ready", [run("worker"), gate("green"), review("approve")], {"head": HEAD}),
+                 "extra used": ("standard", "blocked", rounds, {"why": "3 review rounds without APPROVE",
+                                                               "extra_round": True})}
+        for name, (cls, status, steps, extra) in cases.items():
+            for flags in ((), ("--detach",)):
+                with self.subTest(case=name, flags=flags):
+                    self.started.clear()
+                    self.seed(cls, status, steps, **extra)
+                    before = (self.folder / "state.json").read_bytes(), (self.folder / "brief.md").read_bytes()
+                    code, out, _ = self.answer(*flags)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(len(out.strip().splitlines()), 1, out)
+                    self.assertIn("no round", out)
+                    self.assertNotIn("runs in the background", out)
+                    self.assertEqual(self.started, [])
+                    after = (self.folder / "state.json").read_bytes(), (self.folder / "brief.md").read_bytes()
+                    self.assertEqual(after, before)
+
+    def test_a_work_step_with_questions_or_blocked_runs_again_with_the_answer(self) -> None:
+        for kind, status, flow_status in (("worker", "questions", "question"), ("worker", "blocked", "blocked"),
+                                          ("bugfixer", "blocked", "blocked")):
+            with self.subTest(kind=kind, status=status):
+                self.started.clear()
+                self.seed("standard", flow_status, [run("worker"), run(kind, status=status)], why="which file?")
+                code, _, state = self.answer()
+                self.assertEqual((code, state["status"], state["steps"][-1]["status"]), (0, "answered", "answered"))
+                self.assertNotIn("extra_round", state)
+                self.assertEqual(self.started, ["run"])
+                self.assertIn("ANSWERNOTE", (self.folder / "brief.md").read_text())
 
 
 if __name__ == "__main__":

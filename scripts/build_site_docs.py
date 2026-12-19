@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build the three static docs pages with Python 3.9+ and no dependencies.
+"""Build the static docs pages with Python 3.9+ and no dependencies: one page for each guide part, the changelog and
+the contribute page, a Markdown copy of each page for AI tools, and llms.txt / llms-full.txt.
 
 Run from any directory; --check compares bytes without writing. --root selects a
 fixture checkout for tests. The supported Markdown subset is ATX headings,
@@ -11,6 +12,10 @@ source locations. Add syntax deliberately, with a failing fixture first.
 
 The page shell comes from index.html, so header/footer and security metadata
 follow the site. Guide inputs are read-only. examples.html belongs to T-0115.
+
+docs.html was one combined page until the guide got one page for each part. Its old anchors
+(docs.html#method-one-lead, docs.html#quickstart) still arrive: every part keeps its ids, and
+docs.html carries the map from an id's part to the page that now holds it (js/docs.js).
 """
 import argparse
 from collections import Counter
@@ -23,15 +28,42 @@ import sys
 import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 
-PARTS = ('overview.md', 'method.md', 'safety.md', 'getting-started.md', 'limits.md', 'SOURCES.md')
-# Guide sources outside the combined page: contribute.md has its own page, examples.md belongs to examples.html,
-# first-ten-minutes.md and hermes.md are read on GitHub (hermes.md cites hosts the site does not link to).
-GUIDES = set(PARTS) | {'examples.md', 'contribute.md', 'first-ten-minutes.md', 'hermes.md'}
-DESTINATIONS = {**{'docs/guide/' + n: 'docs.html' for n in PARTS},
+# The guide, one page for each part, in reading order: source in docs/guide, page, name in the navigation, name in
+# the title (`WOUF: <name>`), group in the navigation, and the one plain sentence under the page's heading.
+PAGES = (
+    ('overview.md', 'docs.html', 'Overview', 'Guide', 'Start',
+     'What WOUF is, in plain words, and where to go next.'),
+    ('getting-started.md', 'docs-getting-started.html', 'Getting started', 'Getting started', 'Start',
+     'What you need, the one sentence that sets the team up, and your first steps.'),
+    ('first-ten-minutes.md', 'docs-first-ten-minutes.html', 'The first ten minutes', 'The first ten minutes', 'Start',
+     'A guided first try: the demo without a model, then a first task.'),
+    ('method.md', 'docs-method.html', 'Method', 'Method', 'Understand',
+     'How the team works: one lead, a brief, a fresh review, and your yes where it counts.'),
+    ('safety.md', 'docs-safety.html', 'Safety', 'Safety', 'Understand',
+     'Where the bots run, what they can reach, and where your data goes.'),
+    ('limits.md', 'docs-limits.html', 'Limits', 'Limits', 'Understand',
+     'The known gaps, one by one.'),
+    ('SOURCES.md', 'docs-sources.html', 'Sources', 'Sources', 'Reference',
+     'Each claim in this guide, with the file that backs it and, where there is one, the test that checks it.'),
+)
+PARTS = tuple(page[0] for page in PAGES)
+# Pages of their own in the same navigation; examples.html is hand-written (T-0115).
+EXTRA = (('Start', 'examples.html', 'Examples', 3), ('Reference', 'changelog.html', 'Changelog', None),
+         ('Reference', 'contribute.html', 'Contribute', None))
+OTHER = {'changelog.html': ('CHANGELOG.md', 'Changelog', 'Reference', 'What changed in each release.'),
+         'contribute.html': ('docs/guide/contribute.md', 'Contribute', 'Reference',
+                             'How to report a problem or send a change.')}
+# Guide sources outside the pages: examples.md belongs to examples.html, hermes.md is read on GitHub (it cites hosts
+# the site does not link to).
+GUIDES = set(PARTS) | {'examples.md', 'contribute.md', 'hermes.md'}
+DESTINATIONS = {**{'docs/guide/' + page[0]: page[1] for page in PAGES},
                 'docs/guide/contribute.md': 'contribute.html', 'CHANGELOG.md': 'changelog.html'}
+SITE_URL = 'https://wouf.dev/'
+SUMMARY = 'Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.'
 REPOSITORY = 'https://github.com/vaiev/wouf/blob/main/'
 HEADING = re.compile(r'^(#{1,6}) (.+?)(?: +#+)?$')
 LIST = re.compile(r'^( *)([-+*]|\d+\.) (.+)$')
+# Old anchors of the guide, kept on the heading that took over (and so on that heading's page).
 ALIASES = {'overview-what-wouf-is': ('what',), 'method': ('how',),
            'safety-sandbox-modes': ('where',), 'getting-started': ('quickstart',),
            'getting-started-set-it-up': ('setup',), 'getting-started-first-steps': ('use',),
@@ -339,7 +371,7 @@ class Document:
         if sum(h.level == 1 for h in headings) != 1:
             error(name, next(h.line for h in headings[1:] if h.level == 1), 'source must have exactly one level-one heading')
         self.title = self.blocks[0].text
-        self.combined = DESTINATIONS[name] == 'docs.html'
+        self.combined = name.startswith('docs/guide/') and Path(name).name in PARTS
         self.anchors = assign_ids(self.blocks, slug(Path(name).stem) if self.combined else '')
 
 
@@ -388,11 +420,13 @@ def page_shell(root, name, title, description, content):
     prefix = re.sub(r'(<meta (?:name="twitter:title"|property="og:title") content=")[^"]*',
                     lambda m: m[1] + escape(title, quote=True), prefix)
     prefix = prefix.replace('https://wouf.dev/"', 'https://wouf.dev/' + name + '"')
-    prefix = prefix.replace('<body data-page="home">', '<body>').replace('<div class="sky" aria-hidden="true"></div>\n', '')
+    prefix = prefix.replace('<body data-page="home">', '<body>')
+    # the home page's own sheet and script stay on the home page
+    prefix = prefix.replace('<link rel="stylesheet" href="css/home.css">\n', '').replace('<script src="js/home.js" defer></script>\n', '')
     prefix = prefix.replace('href="#top">Skip', 'href="#doc">Skip')
     prefix = prefix.replace(' aria-current="page"', '')
-    if name == 'docs.html':
-        prefix = prefix.replace('href="docs.html">Docs', 'href="docs.html" aria-current="page">Docs')
+    # every page of the guide's navigation is in the Docs section of the site
+    prefix = prefix.replace('href="docs.html">Docs', 'href="docs.html" aria-current="page">Docs')
     prefix = prefix.replace('<link rel="expect"', '<link rel="stylesheet" href="css/docs.css">\n<link rel="expect"')
     prefix = prefix.replace('</head>', '<script src="js/docs.js" defer></script>\n</head>')
     footer = '<footer class="site-foot">' + home.split('<footer class="site-foot">', 1)[1]
@@ -405,8 +439,8 @@ def page_shell(root, name, title, description, content):
 
 def fork():
     return ('<div class="docs-fork" aria-label="Choose your path">'
-            '<a class="btn btn-filled press" href="#quickstart">Just get started</a>'
-            '<a class="btn btn-tonal press" href="#how">Understand and adapt</a></div>')
+            '<a class="btn btn-filled press" href="docs-getting-started.html">Just get started</a>'
+            '<a class="btn btn-tonal press" href="docs-method.html">Understand and adapt</a></div>')
 
 
 def glossary():
@@ -417,7 +451,7 @@ def glossary():
 def privacy():
     # F19: bounded explanatory copy, matching the qualified data-flow claims in in/CLAIMS.md.
     return ('<section class="docs-privacy" aria-labelledby="privacy-data">'
-            '<h3 id="privacy-data">Privacy and where your data goes</h3>'
+            '<h2 id="privacy-data">Privacy and where your data goes</h2>'
             '<p>You choose where the team and model run. WOUF does not require its own cloud or server.</p>'
             '<ul><li><strong>Cloud model:</strong> the agent CLI sends the content it uses to its model provider. '
             'An allowed network destination can receive data.</li>'
@@ -427,7 +461,7 @@ def privacy():
             '<p>Docker, Podman and bubblewrap stage inputs and a repository copy into a separate workspace. '
             'Host mode runs under your user permissions without a sandbox. Choose what inputs, keys and connectors to provide.</p>'
             '<p><a href="#safety-network-and-egress">Read the network settings and their limits</a>; '
-            '<a href="#limits">read the limits before using real data</a>.</p></section>')
+            '<a href="docs-limits.html">read the limits before using real data</a>.</p></section>')
 
 
 def compatibility_anchors(doc):
@@ -442,16 +476,29 @@ def compatibility_anchors(doc):
     return anchors
 
 
-def decorate(doc, root, documents):
+def page_head(doc, block, resolve, anchors, group, lead, markdown):
+    """A page's top: its group, its heading, one plain sentence, and the Markdown copy for AI tools."""
+    heading = render_blocks([block], doc.name, resolve)
+    aliases = ''.join(f'<span class="docs-anchor" id="{alias}"></span>' for alias in anchors.get(block.id, ()))
+    return ('<p class="docs-crumb">' + escape(group) + '</p>\n' + heading.replace('>', '>' + aliases, 1) + '\n'
+            '<p class="docs-lead">' + escape(lead) + '</p>\n'
+            '<div class="docs-tools"><button class="btn btn-tonal press" type="button" data-copy-md="' + markdown + '" hidden>'
+            'Copy page as Markdown</button><a class="btn btn-text press" href="' + markdown + '">View as Markdown</a>'
+            '<p id="md-status" role="status" aria-live="polite"></p></div>')
+
+
+def decorate(doc, root, documents, group, lead):
     resolve = lambda url, line: resolve_link(root, documents, doc, url, line)
     anchors = compatibility_anchors(doc)
     out, details, setup_quote = [], False, False
     for block in doc.blocks:
-        if block.kind == 'heading':
+        if block.kind == 'heading' and block.level == 1:
+            out.append(page_head(doc, block, resolve, anchors, group, lead, markdown_name(DESTINATIONS[doc.name])))
+        elif block.kind == 'heading':
             if details:
                 out.append('</details>')
                 details = False
-            heading = render_blocks([block], doc.name, resolve, 1)
+            heading = render_blocks([block], doc.name, resolve)
             aliases = ''.join(f'<span class="docs-anchor" id="{alias}"></span>' for alias in anchors.get(block.id, ()))
             heading = heading.replace('>', '>' + aliases, 1)
             if block.id == 'overview-a-plain-folder':
@@ -476,7 +523,7 @@ def decorate(doc, root, documents):
                        '<p id="copy-status" role="status" aria-live="polite"></p></div>')
             setup_quote = False
         else:
-            out.append(render_blocks([block], doc.name, resolve, 1))
+            out.append(render_blocks([block], doc.name, resolve))
         if block.kind == 'heading' and block.id == 'overview':
             out.append(glossary())
     if details:
@@ -487,24 +534,146 @@ def decorate(doc, root, documents):
     return html
 
 
-def navigation_group(doc, filename):
-    links = [b for b in doc.blocks if b.kind == 'heading' and b.level <= 2]
-    if filename == 'SOURCES.md':
-        links = links[:1]
-    anchors = ''.join(f'<a href="#{b.id}">' + inline(b.text, doc.name, b.line) + '</a>' for b in links)
-    if filename == 'safety.md':
-        anchors += '<a href="#privacy-data">Privacy and where your data goes</a>'
-    return '<div class="docs-nav-group"><p class="docs-group">' + escape(doc.title) + '</p>' + anchors + '</div>'
+def markdown_name(page):
+    return page[:-len('.html')] + '.md'
 
 
-def guide(root, documents):
-    nav, content = [], ['<h1>WOUF guide</h1>']
-    for filename in PARTS:
-        doc = documents['docs/guide/' + filename]
-        nav.append(navigation_group(doc, filename))
-        content.append(decorate(doc, root, documents))
-    return ('<div class="docs docs-generated"><nav class="docs-nav" aria-label="Guide sections">' + '\n'.join(nav) +
-            '</nav><article class="prose" id="doc" tabindex="-1">\n' + '\n'.join(content) + '\n</article></div>')
+def pages_nav(current):
+    """The guide's pages in their groups; the same list on every page, with the page it is on marked."""
+    entries = {}
+    for _, page, label, _, group, _ in PAGES:
+        entries.setdefault(group, []).append((page, label))
+    for group, page, label, at in EXTRA:
+        entries[group].insert(len(entries[group]) if at is None else at, (page, label))
+    here = next((label for links in entries.values() for page, label in links if page == current), 'Guide')
+    groups = []
+    for group, links in entries.items():
+        anchors = ''.join('<a href="' + page + '"' + (' aria-current="page"' if page == current else '') + '>' +
+                          escape(label) + '</a>' for page, label in links)
+        groups.append('<div class="docs-nav-group"><p class="docs-group">' + escape(group) + '</p>' + anchors + '</div>')
+    return ('<details class="docs-menu" open><summary><span class="docs-menu-label">Guide</span>' + escape(here) +
+            '</summary><nav class="docs-pages" aria-label="Guide pages">' + '\n'.join(groups) + '</nav></details>')
+
+
+def section_nav(doc, extra=''):
+    """"On this page": the page's second-level headings, the ones js/site.js follows while you read."""
+    links = [b for b in doc.blocks if b.kind == 'heading' and b.level == 2]
+    anchors = ''.join(f'<a href="#{b.id}">' + inline(b.text, doc.name, b.line) + '</a>' for b in links) + extra
+    if not anchors:
+        return ''
+    return '<nav class="docs-nav" aria-label="On this page"><p class="docs-group">On this page</p>' + anchors + '</nav>'
+
+
+def neighbours(current):
+    order = [page[1:3] for page in PAGES]
+    at = next((i for i, (page, _) in enumerate(order) if page == current), None)
+    if at is None:
+        return ''
+    before = ('<a class="docs-prev" href="%s"><span>Previous</span>%s</a>' % (order[at - 1][0], escape(order[at - 1][1]))
+              if at else '<span></span>')
+    after = ('<a class="docs-next" href="%s"><span>Next</span>%s</a>' % (order[at + 1][0], escape(order[at + 1][1]))
+             if at + 1 < len(order) else '<span></span>')
+    return '\n<nav class="docs-neighbours" aria-label="Previous and next page">' + before + after + '</nav>'
+
+
+def moved(documents):
+    """For docs.html, once the whole guide: which page holds an id now. A part's ids start with the part's own id, so
+    the map names each part once, and each old alias that lives on another page."""
+    parts, ids = {}, {}
+    for source, page, *_ in PAGES[1:]:
+        doc = documents['docs/guide/' + source]
+        parts[doc.blocks[0].id] = page
+        for aliases in compatibility_anchors(doc).values():
+            ids.update((alias, page) for alias in aliases)
+    ids['privacy-data'] = DESTINATIONS['docs/guide/safety.md']
+    return ';'.join(f'{k}={v}' for k, v in sorted(parts.items())), ';'.join(f'{k}={v}' for k, v in sorted(ids.items()))
+
+
+def layout(page, article, toc, extra=''):
+    return ('<div class="docs docs-generated docs-paged"' + extra + '>' + pages_nav(page) + toc +
+            '<article class="prose" id="doc" tabindex="-1">\n' + article + neighbours(page) + '\n</article></div>')
+
+
+def guide_page(root, documents, entry):
+    source, page, _, _, group, lead = entry
+    doc = documents['docs/guide/' + source]
+    extra = ''
+    if page == 'docs.html':
+        parts, ids = moved(documents)
+        extra = ' data-moved-parts="' + escape(parts, quote=True) + '" data-moved-ids="' + escape(ids, quote=True) + '"'
+    toc = section_nav(doc, '<a href="#privacy-data">Privacy and where your data goes</a>' if source == 'safety.md' else '')
+    return layout(page, decorate(doc, root, documents, group, lead), toc, extra)
+
+
+def other_page(root, documents, page):
+    name, _, group, lead = OTHER[page]
+    doc = documents[name]
+    resolve = lambda url, line: resolve_link(root, documents, doc, url, line)
+    head = page_head(doc, doc.blocks[0], resolve, {}, group, lead, markdown_name(page))
+    return layout(page, head + '\n' + render_blocks(doc.blocks[1:], name, resolve), section_nav(doc))
+
+
+def markdown_link(root, documents, source, url, line):
+    """A relative link of a source, as an absolute one: a Markdown copy is read away from the repository."""
+    parts = urlsplit(url)
+    if parts.scheme:
+        return url
+    path, name = source_target(root, source, parts, line)
+    if not parts.path:
+        return url
+    if name in documents:
+        # the copy keeps the source's headings, so a fragment of the source still names one of them
+        return SITE_URL + markdown_name(DESTINATIONS[name]) + ('#' + parts.fragment if parts.fragment else '')
+    if name == 'docs/guide/examples.md':
+        return SITE_URL + 'examples.html'
+    if name.startswith('site/'):
+        return SITE_URL + name[len('site/'):] + ('#' + parts.fragment if parts.fragment else '')
+    return REPOSITORY + quote(name, safe='/') + ('#' + parts.fragment if parts.fragment else '')
+
+
+def markdown_copy(root, documents, doc):
+    """The source as it is, with its relative links made absolute; code spans and fences are left alone."""
+    out, fence = [], None
+    for number, line in enumerate(doc.raw.splitlines(), 1):
+        opening = re.match(r'\s*(`{3,})', line)
+        if opening and (fence is None or line.strip() == fence):
+            fence = None if fence else opening[1]
+            out.append(line)
+            continue
+        if fence:
+            out.append(line)
+            continue
+        text, at = [], 0
+        while at < len(line):
+            if line[at] == '`':
+                run = re.match(r'`+', line[at:])[0]
+                end = line.find(run, at + len(run))
+                end = len(line) if end == -1 else end + len(run)
+                text.append(line[at:end])
+                at = end
+            elif line.startswith('](', at):
+                stop = link_end(line, at + 2, doc.name, number)
+                text.append('](' + markdown_link(root, documents, doc, line[at + 2:stop], number) + ')')
+                at = stop + 1
+            else:
+                text.append(line[at])
+                at += 1
+        out.append(''.join(text))
+    return '\n'.join(out) + '\n'
+
+
+def llms(copies):
+    """llms.txt: the guide's pages as Markdown, for AI tools. llms-full.txt: the guide in one file, without Sources."""
+    index = ['# WOUF', '', '> ' + SUMMARY, '']
+    for group in dict.fromkeys(page[4] for page in PAGES):
+        index += ['## ' + group, '']
+        index += [f'- [{label}]({SITE_URL}{markdown_name(page)}): {lead}' for _, page, label, _, g, lead in PAGES if g == group]
+        index += [f'- [{OTHER[page][1]}]({SITE_URL}{markdown_name(page)}): {OTHER[page][3]}' for page in OTHER if OTHER[page][2] == group]
+        index.append('')
+    index += ['## Optional', '', f'- [The guide in one file]({SITE_URL}llms-full.txt): every page above except Sources, the changelog and Contribute.',
+              f'- [Source repository]({REPOSITORY.rsplit("/blob/", 1)[0]})', '']
+    full = '\n'.join(copies[markdown_name(page)] for source, page, *_ in PAGES if source != 'SOURCES.md')
+    return '\n'.join(index), full
 
 
 def outputs(root):
@@ -516,20 +685,25 @@ def outputs(root):
         if not (directory / filename).is_file():
             error('docs/guide/' + filename, 1, 'required guide source is missing')
     documents = {name: Document(root, name) for name in DESTINATIONS}
-    contents = {'docs.html': guide(root, documents)}
-    for name in ('docs/guide/contribute.md', 'CHANGELOG.md'):
-        doc = documents[name]
-        resolve = lambda url, line: resolve_link(root, documents, doc, url, line)
-        contents[DESTINATIONS[name]] = '<div class="page-body"><article class="prose" id="doc" tabindex="-1">\n' + render_blocks(doc.blocks, name, resolve) + '\n</article></div>'
-    result = {}
+    contents, meta = {}, {}
+    for entry in PAGES:
+        contents[entry[1]] = guide_page(root, documents, entry)
+        meta[entry[1]] = (entry[3], entry[5])
+    for page, (_, title, _, lead) in OTHER.items():
+        contents[page] = other_page(root, documents, page)
+        meta[page] = (title, lead)
+    result, copies = {}, {}
     for name, content in contents.items():
-        sources = [d for d in documents.values() if DESTINATIONS[d.name] == name]
-        digest = hashlib.sha256(''.join(d.name + '\0' + d.raw for d in sources).encode()).hexdigest()
-        title, lead = {'docs.html': ('Guide', 'WOUF guide'), 'changelog.html': ('Changelog', 'Changelog'),
-                       'contribute.html': ('Contribute', 'Contribute')}[name]
-        html = page_shell(root, name, 'WOUF: ' + title, lead + ': the guide, evidence and next steps for WOUF.',
+        source = next(d for d in documents.values() if DESTINATIONS[d.name] == name)
+        digest = hashlib.sha256((source.name + '\0' + source.raw).encode()).hexdigest()
+        title, lead = meta[name]
+        html = page_shell(root, name, 'WOUF: ' + title, lead,
                           f'<!-- Generated by scripts/build_site_docs.py; source SHA-256 {digest}. -->\n' + content)
         result[name] = html.encode('utf-8')
+        copies[markdown_name(name)] = markdown_copy(root, documents, source)
+    index, full = llms(copies)
+    for name, text in {**copies, 'llms.txt': index, 'llms-full.txt': full}.items():
+        result[name] = text.encode('utf-8')
     return result
 
 

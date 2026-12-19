@@ -31,14 +31,15 @@
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/patterns.css">
 <link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/home.css">
 <link rel="expect" href="#end" blocking="render">
 <script src="js/vt.js"></script>
 <script src="js/vaiev.js" defer></script>
 <script src="js/site.js" defer></script>
+<script src="js/home.js" defer></script>
 </head>
 <body data-page="home">
 <div class="field" aria-hidden="true"></div>
-<div class="sky" aria-hidden="true"></div>
 <a class="skip" href="#top">Skip to content</a>
 <header class="site-bar lens" data-collapsible>
   <a class="lockup brand-word" href="index.html" aria-label="WOUF, home"><svg class="logo" aria-hidden="true"><use href="icons.svg#wouf-word"/></svg></a>
@@ -46,78 +47,48 @@
   <a class="icon-btn press gh" href="https://github.com/vaiev/wouf" aria-label="WOUF on GitHub"><svg class="icon" aria-hidden="true"><use href="icons.svg#github"/></svg></a>
 </header>
 <main class="page site wide" id="top">
-  <section class="hero home-hero" aria-labelledby="hero-h">
-    <div class="hero-copy">
-      <span class="emblem lens" aria-hidden="true"><img src="brand/wouf-icon.svg" alt="" width="40" height="40"></span>
-      <hgroup class="hero-title">
-        <h1 class="display-m" id="hero-h">Verifiable, contained agent work.</h1>
-        <p class="hero-sub">Say what you need. An AI team does the work and asks when it needs you.</p>
-      </hgroup>
-      <a class="hero-cue" href="#how">See how it works<svg class="icon" aria-hidden="true"><use href="icons.svg#chevron-down"/></svg></a>
+  <section class="lp-hero" aria-labelledby="hero-h">
+    <div class="lp-grid" aria-hidden="true"><canvas></canvas></div>
+    <div class="lp-copy">
+      <p class="lp-eyebrow"><img src="brand/wouf-icon.svg" alt="" width="28" height="28">An agent team in a folder</p>
+      <h1 id="hero-h">Verifiable, contained agent work.</h1>
+      <p class="lp-sub">Say what you need. An AI team does the work and asks when it needs you.</p>
+      <div class="lp-cta"><a class="btn btn-filled press" href="#start">Get started</a><a href="#how">See how it works</a></div>
+      <ul class="lp-clis" role="list" aria-label="Agent CLIs"><li>Claude Code</li><li>Codex CLI</li><li>Antigravity (agy)</li><li>Grok Build</li><li>any CLI that reads AGENTS.md</li></ul>
     </div>
-
-    <figure class="demo" data-demo aria-labelledby="demo-cap">
-      <div class="demo-bar">
-        <div class="demo-chips" role="group" aria-label="Choose an example">
-          <button class="chip" type="button" data-scenario="code" aria-pressed="true">Code</button>
-          <button class="chip" type="button" data-scenario="project" aria-pressed="false">Project</button>
-          <button class="chip" type="button" data-scenario="team" aria-pressed="false">Team</button>
-        </div>
-        <div class="demo-controls">
-          <button class="demo-btn" type="button" data-demo-toggle>Pause</button>
-          <button class="demo-btn" type="button" data-demo-restart>Restart</button>
-        </div>
-      </div>
-      <div class="demo-panes">
-        <ol class="demo-dialog" data-scenario="code" data-active aria-label="Code example">
-          <li class="msg msg-you"><span class="who">You</span><p>Add a check for missing titles.</p></li>
-          <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll brief worker and ask review to check the change.</p></li>
-          <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>Should an empty title be rejected?</p></li>
-          <li class="msg msg-you"><span class="who">You</span><p>Yes.</p></li>
-          <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed change and its test are ready on the task branch for your decision.</p></li>
+    <div class="lp-stage">
+      <figure class="lp-run" data-run aria-labelledby="run-cap">
+        <p class="lp-run-top"><span><b>T-1</b> · code</span><button class="demo-btn" type="button" data-run-again hidden>Play again</button></p>
+        <p class="lp-msg you" data-step><small>You</small>Add a check for missing titles.</p>
+        <p class="lp-msg lead" data-step><small>Lead</small>I'll brief the worker and ask review to check the change.</p>
+        <ol class="lp-steps">
+          <li data-step><span class="lp-dot"></span><b>brief</b><span>what to change, and which files</span></li>
+          <li data-step><span class="lp-dot"></span><b>worker</b><span>in its own workspace</span></li>
+          <li data-step><span class="lp-dot"></span><b>gate</b><span>files match the brief, tests pass</span></li>
+          <li data-step><span class="lp-dot"></span><b>review</b><span>approves this exact commit</span></li>
+          <li data-step class="later"><span class="lp-dot"></span><b>attest</b><span>signed once the change lands</span></li>
         </ol>
-        <ol class="demo-dialog" data-scenario="project" aria-label="Project example">
-          <li class="msg msg-you"><span class="who">You</span><p>Help me plan our community event.</p></li>
-          <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll ask the worker to draft a plan and the review bot to check it.</p></li>
-          <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>What date should the plan use?</p></li>
-          <li class="msg msg-you"><span class="who">You</span><p>June 12.</p></li>
-          <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed draft is ready for you: a plan and decision notes in the task files.</p></li>
-        </ol>
-        <ol class="demo-dialog" data-scenario="team" aria-label="Team example">
-          <li class="msg msg-you"><span class="who">You</span><p>Organize our volunteer tasks.</p></li>
-          <li class="msg msg-lead"><span class="who">WOUF · lead</span><p>I'll have the worker prepare a task list and review check it.</p></li>
-          <li class="msg msg-lead msg-ask"><span class="who">WOUF · a question from the worker</span><p>Who should own the welcome desk?</p></li>
-          <li class="msg msg-you"><span class="who">You</span><p>Sam.</p></li>
-          <li class="msg msg-done"><span class="who">Done · worker and review</span><p>The reviewed task list is ready in the task files, with Sam as owner.</p></li>
-        </ol>
-      </div>
-      <p class="demo-compose" aria-hidden="true"><span class="demo-prompt">›</span><span class="demo-typed" data-demo-typed></span><span class="demo-send"><svg class="icon icon-s"><use href="icons.svg#send"/></svg></span></p>
-      <figcaption class="demo-note" id="demo-cap">An illustrative scenario, not a transcript: what the bots say depends on the model, your setup and your answers. <a href="examples.html">See the examples</a></figcaption>
-    </figure>
+        <p class="lp-msg lead" data-step><small>Lead</small>Reviewed and ready on the task branch. What happens with it is your call.</p>
+      </figure>
+      <dl class="lp-factlist">
+        <div class="lp-fact"><dt>Workspace</dt><dd>one per bot</dd></div>
+        <div class="lp-fact"><dt>Signing key in a sandbox</dt><dd>never</dd></div>
+        <div class="lp-fact"><dt>Model calls for the gate</dt><dd>0</dd></div>
+        <div class="lp-fact"><dt>Checking an attestation</dt><dd>offline</dd></div>
+      </dl>
+      <p class="lp-note" id="run-cap">An illustrative scenario with a sandboxed setup, not a transcript. <a href="examples.html">See the examples</a></p>
+    </div>
   </section>
 
-  <div class="deck">
-  <section class="band" id="how" aria-labelledby="how-h">
-    <div class="band-head"><p class="band-kicker"><span>How it works</span></p><h2 class="display-s" id="how-h">Like a small company works with a team.</h2>
-      <p class="lead">You talk to one lead. The lead does not do the work itself: it hands each task to a worker, has a review bot check the result and brings the questions to you.</p></div>
-    <ol class="path">
-      <li><h3 class="title-m">You say what you need</h3><p>In plain words, in the AI assistant you already use, in one folder.</p></li>
-      <li><h3 class="title-m">The lead hands it on</h3><p>It writes a short brief for the worker and passes questions back to you.</p></li>
-      <li><h3 class="title-m">The worker does it</h3><p>With a sandboxed setup each bot works in its own workspace, separate from your project and home folders.</p></li>
-      <li><h3 class="title-m">Review checks, you decide</h3><p>A second bot checks the result before it comes to you. What happens with it is your call.</p></li>
-    </ol>
+  <section class="lp-say" id="how" aria-labelledby="how-h">
+    <p class="lp-kicker">How it works</p>
+    <div class="lp-big" data-words><h2 id="how-h">Like a small company works with a team.</h2> <p>You talk to one lead. The lead does not do the work itself: it hands each task to a worker, has a review bot check the result and brings the questions to you.</p></div>
   </section>
 
-  <section class="band" id="strengths" aria-labelledby="strengths-h">
-    <div class="band-head"><p class="band-kicker"><span>What it does for you</span></p><h2 class="display-s" id="strengths-h">Six things built in.</h2></div>
-    <ul class="strengths" role="list">
-      <li><h3 class="title-l">Evidence you can check yourself</h3><p>Each landed change gets a signed landing attestation that anyone with the team's public key can check offline, without WOUF code. The check without WOUF shows that this key signed these bytes for this team.</p></li>
-      <li><h3 class="title-l">Each bot in its own workspace</h3><p>Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders. With <code class="mono">network = egress</code> a bot reaches only the hosts on its list.</p></li>
-      <li><h3 class="title-l">A check before review</h3><p>Before any review, a check without a model compares the changed files with the brief and runs your tests. The gate refuses a change to configuration your computer would execute unless the brief names that file.</p></li>
-      <li><h3 class="title-l">No sandbox gets the signing key</h3><p>No sandbox receives the signing key. Once the team has a signing key, the lead runs <code class="mono">team attest make</code> after each change lands: it stores a landing attestation, a small file signed with the team's SSH key.</p></li>
-      <li><h3 class="title-l">What the lead recorded: who decided, who reviewed</h3><p>An approval counts only for the exact commit it names. <code class="mono">team attest verify</code> checks that the files that landed are the files that were tested and reviewed, which bots approved that exact commit, and that the gate passed on it. A person can countersign the stored bytes with their own SSH key; <code class="mono">team attest verify --human-signers FILE</code> then shows that a key holder countersigned.</p></li>
-      <li><h3 class="title-l">Work you can follow</h3><p>Team events and readable summaries can live in your Git repository, so you can follow the work over time. The fingerprint of the key that signs WOUF's own attestations is <code class="mono">SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w</code> (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag.</p></li>
-    </ul>
+  <section class="lp-sec" id="strengths" aria-labelledby="strengths-h">
+    <header data-rise><p class="lp-kicker">What it does for you</p><h2 id="strengths-h">Six things built in.</h2></header>
+    <ul class="lp-tiles" role="list">
+      <li class="lp-tile wide" data-rise><span class="lp-tag">Evidence</span><h3>Evidence you can check yourself</h3><p>Each landed change gets a signed landing attestation that anyone with the team's public key can check offline, without WOUF code.</p>
     <figure class="log plane"><figcaption>Shortened <code class="mono">team demo</code> output, signed with a throwaway key</figcaption>
       <p><span class="log-hash">$</span>python3 .agents/bin/team demo</p>
       <p>verified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)</p>
@@ -125,9 +96,22 @@
       <p>verified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)</p>
       <p>refused: subject: tree binding</p>
     </figure>
+      </li>
+      <li class="lp-tile" data-rise><span class="lp-tag">Containment</span><h3>Each bot in its own workspace</h3><p>Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders.</p>
+        <figure class="lp-ex"><figcaption>For example, in .agents/team/config.ini</figcaption><p class="dim">[environment]</p><p>mode = <span class="pr">container</span></p><p>network = <span class="pr">egress</span></p></figure></li>
+      <li class="lp-tile" data-rise data-late><span class="lp-tag">Gate</span><h3>A check before review</h3><p>Before any review, a check without a model compares the changed files with the brief and runs your tests.</p>
+        <figure class="lp-ex"><figcaption><code class="mono">team demo</code>, part 1</figcaption><p class="dim">1. Gate stops work outside Paths before review</p><p>team: gate T-1 <span class="no">red</span>: outside Paths: outside.txt</p></figure></li>
+      <li class="lp-tile" data-rise><span class="lp-tag">Signing key</span><h3>No sandbox gets the signing key</h3><p>Once the team has a signing key, the lead runs <code class="mono">team attest make</code> after each change lands.</p>
+        <figure class="lp-ex"><figcaption>Who holds the key</figcaption><div class="lp-boxes"><p><b>worker</b><span>sandbox, no key</span></p><p><b>review</b><span>sandbox, no key</span></p><p class="key"><b>lead</b><span>signs</span></p></div></figure></li>
+      <li class="lp-tile" data-rise data-late><span class="lp-tag">Approval</span><h3>What the lead recorded: who decided, who reviewed</h3><p>An approval counts only for the exact commit it names.</p>
+        <figure class="lp-ex"><figcaption><code class="mono">team demo</code>, parts 2 and 3</figcaption><p class="dim">2. Approval on A does not cover B</p><p>Review parser: <span class="no">stale</span></p><p>T-1 proposed: demo 264b665381cd, review <span class="ok">approve</span>; nothing merged</p></figure></li>
+      <li class="lp-tile wide" data-rise><span class="lp-tag">History</span><h3>Work you can follow</h3><p>Team events and readable summaries can live in your Git repository, so you can follow the work over time.</p>
+        <figure class="lp-ex"><figcaption>WOUF's own signing key</figcaption><p class="lp-plain">The fingerprint of the key that signs WOUF's own attestations is <code class="mono">SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w</code> (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag.</p></figure></li>
+    </ul>
   </section>
 
-  <section class="band" id="start" aria-labelledby="start-h">
+  <div class="deck">
+  <section class="band" id="start" data-rise aria-labelledby="start-h">
     <div class="band-head"><p class="band-kicker"><span>Get started</span></p><h2 class="display-s" id="start-h">Three steps, then you just talk.</h2>
       <p class="lead">You choose where to run your team and which available model service to use; WOUF does not require its own cloud or server.</p></div>
     <ol class="path path-steps">
@@ -151,7 +135,7 @@
     </div>
   </section>
 
-  <section class="band" id="limits" aria-labelledby="limits-h">
+  <section class="band" id="limits" data-rise aria-labelledby="limits-h">
     <div class="band-head"><p class="band-kicker"><span>Limits</span></p><h2 class="display-s" id="limits-h">Honest about the edges.</h2></div>
     <ul class="limits" role="list">
       <li><h3 class="title-m">Host mode has no sandbox</h3><p>Docker, Podman and bubblewrap runs give a bot a separate workspace. Host mode runs without a sandbox and can reach your computer with your permissions.</p></li>
@@ -162,10 +146,10 @@
       <li><h3 class="title-m">Legal rules are yours to check</h3><p>Whether a setup meets the law where you work depends on the model and how you run it. WOUF does not settle that for you.</p></li>
       <li><h3 class="title-m">An attestation is not a proof of quality</h3><p>An attestation shows what the team recorded and signed, not that the code is right.</p></li>
     </ul>
-    <p class="band-more"><a href="docs.html#limits">All limits in the docs</a></p>
+    <p class="band-more"><a href="docs-limits.html">All limits in the docs</a></p>
   </section>
 
-  <section class="band" id="built" aria-labelledby="built-h">
+  <section class="band" id="built" data-rise aria-labelledby="built-h">
     <div class="band-head"><p class="band-kicker"><span>Built with WOUF</span></p><h2 class="display-s" id="built-h">It builds itself.</h2>
       <p class="lead">WOUF's own work is planned as tasks. In its development repository, more than half of the commits name the task they came from.</p></div>
     <figure class="log plane"><figcaption class="sr-only">Three of those commits</figcaption>

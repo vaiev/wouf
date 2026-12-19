@@ -15,17 +15,23 @@ DOC_SECTIONS = ['overview', 'method', 'safety', 'getting-started', 'limits', 'so
 W5 = ('Evidence you can check yourself', 'Each bot in its own workspace', 'A check before review',
       'No sandbox gets the signing key', 'What the lead recorded: who decided, who reviewed', 'Work you can follow')
 W6 = ('A review bot is not a second person', 'An attestation is not a proof of quality')
-# The strengths and the limits of index.html byte for byte; each sentence is a sentence of README.md, and site/README.md
-# names the heading it stands under (test_every_strength_names_its_readme_source).
+# The six strengths of index.html byte for byte (owner-approved 2026-12-18: one sentence each, with one example):
+# each sentence is a sentence, or a whole part of one, of the text approved for 0.2.2, and site/README.md names the
+# README heading it stands under (test_every_strength_names_its_readme_source). The limits stay as they were, word for word.
 STRENGTHS = (
-    '    <ul class="strengths" role="list">\n'
-    '      <li><h3 class="title-l">Evidence you can check yourself</h3><p>Each landed change gets a signed landing attestation that anyone with the team\'s public key can check offline, without WOUF code. The check without WOUF shows that this key signed these bytes for this team.</p></li>\n'
-    '      <li><h3 class="title-l">Each bot in its own workspace</h3><p>Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders. With <code class="mono">network = egress</code> a bot reaches only the hosts on its list.</p></li>\n'
-    '      <li><h3 class="title-l">A check before review</h3><p>Before any review, a check without a model compares the changed files with the brief and runs your tests. The gate refuses a change to configuration your computer would execute unless the brief names that file.</p></li>\n'
-    '      <li><h3 class="title-l">No sandbox gets the signing key</h3><p>No sandbox receives the signing key. Once the team has a signing key, the lead runs <code class="mono">team attest make</code> after each change lands: it stores a landing attestation, a small file signed with the team\'s SSH key.</p></li>\n'
-    '      <li><h3 class="title-l">What the lead recorded: who decided, who reviewed</h3><p>An approval counts only for the exact commit it names. <code class="mono">team attest verify</code> checks that the files that landed are the files that were tested and reviewed, which bots approved that exact commit, and that the gate passed on it. A person can countersign the stored bytes with their own SSH key; <code class="mono">team attest verify --human-signers FILE</code> then shows that a key holder countersigned.</p></li>\n'
-    '      <li><h3 class="title-l">Work you can follow</h3><p>Team events and readable summaries can live in your Git repository, so you can follow the work over time. The fingerprint of the key that signs WOUF\'s own attestations is <code class="mono">SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w</code> (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag.</p></li>\n'
-    '    </ul>\n')
+    '      <li class="lp-tile wide" data-rise><span class="lp-tag">Evidence</span><h3>Evidence you can check yourself</h3><p>Each landed change gets a signed landing attestation that anyone with the team\'s public key can check offline, without WOUF code.</p>\n'
+    '      <li class="lp-tile" data-rise><span class="lp-tag">Containment</span><h3>Each bot in its own workspace</h3><p>Choose a sandboxed setup to give each bot its own workspace, separate from your project and home folders.</p>\n'
+    '      <li class="lp-tile" data-rise data-late><span class="lp-tag">Gate</span><h3>A check before review</h3><p>Before any review, a check without a model compares the changed files with the brief and runs your tests.</p>\n'
+    '      <li class="lp-tile" data-rise><span class="lp-tag">Signing key</span><h3>No sandbox gets the signing key</h3><p>Once the team has a signing key, the lead runs <code class="mono">team attest make</code> after each change lands.</p>\n'
+    '      <li class="lp-tile" data-rise data-late><span class="lp-tag">Approval</span><h3>What the lead recorded: who decided, who reviewed</h3><p>An approval counts only for the exact commit it names.</p>\n'
+    '      <li class="lp-tile wide" data-rise><span class="lp-tag">History</span><h3>Work you can follow</h3><p>Team events and readable summaries can live in your Git repository, so you can follow the work over time.</p>\n')
+# What each tile shows beside its sentence. The first tile shows tests/test_site.py::DEMO_FIGURE; these are the others.
+EXHIBITS = (
+    '        <figure class="lp-ex"><figcaption>For example, in .agents/team/config.ini</figcaption><p class="dim">[environment]</p><p>mode = <span class="pr">container</span></p><p>network = <span class="pr">egress</span></p></figure></li>\n'
+    '        <figure class="lp-ex"><figcaption><code class="mono">team demo</code>, part 1</figcaption><p class="dim">1. Gate stops work outside Paths before review</p><p>team: gate T-1 <span class="no">red</span>: outside Paths: outside.txt</p></figure></li>\n'
+    '        <figure class="lp-ex"><figcaption>Who holds the key</figcaption><div class="lp-boxes"><p><b>worker</b><span>sandbox, no key</span></p><p><b>review</b><span>sandbox, no key</span></p><p class="key"><b>lead</b><span>signs</span></p></div></figure></li>\n'
+    '        <figure class="lp-ex"><figcaption><code class="mono">team demo</code>, parts 2 and 3</figcaption><p class="dim">2. Approval on A does not cover B</p><p>Review parser: <span class="no">stale</span></p><p>T-1 proposed: demo 264b665381cd, review <span class="ok">approve</span>; nothing merged</p></figure></li>\n'
+    '        <figure class="lp-ex"><figcaption>WOUF\'s own signing key</figcaption><p class="lp-plain">The fingerprint of the key that signs WOUF\'s own attestations is <code class="mono">SHA256:kQfxHJ5w0JRzMT4JIburS5E0zGHlwk47+Zvauk5Ac1w</code> (key type ED25519); take it from a source other than the clone you check, for example wouf.dev or the release note of the tag.</p></figure></li>\n')
 LIMITS = (
     '    <ul class="limits" role="list">\n'
     '      <li><h3 class="title-m">Host mode has no sandbox</h3><p>Docker, Podman and bubblewrap runs give a bot a separate workspace. Host mode runs without a sandbox and can reach your computer with your permissions.</p></li>\n'
@@ -86,6 +92,10 @@ def css():
     return (SITE / 'css/site.css').read_text(encoding='utf-8')
 
 
+def home_css():
+    return (SITE / 'css/home.css').read_text(encoding='utf-8')
+
+
 def blocks(text, opener):
     """The bodies of every block whose prelude starts with `opener` (brace-matched)."""
     found, at = [], 0
@@ -108,14 +118,16 @@ class SiteRedesignTest(unittest.TestCase):
         parser = LandingParser()
         html = (SITE / 'index.html').read_text(encoding='utf-8')
         parser.feed(html)
-        # F16: demo, how it works, six strengths, get started, limits, it builds itself (with the sentence)
-        # final round: five bands, none numbered (no section index, no step counter)
-        self.assertEqual(len(parser.bands), 5)
-        self.assertEqual([b['labels'] for b in parser.bands], [[] for _ in range(5)])
+        # the hero, how it works, six strengths, then three bands: get started, limits, it builds itself (with the
+        # sentence); none numbered (no section index, no step counter)
+        self.assertEqual(re.findall(r'<section class="[^"]*" id="([\w-]+)"', html), ['how', 'strengths', 'start', 'limits', 'built'])
+        self.assertEqual(len(parser.bands), 3)
+        self.assertEqual([b['labels'] for b in parser.bands], [[] for _ in range(3)])
         self.assertNotIn('band-index', html)
-        for kicker in re.findall(r'<p class="band-kicker">(.*?)</p>', html):
+        for kicker in re.findall(r'<p class="(?:band|lp)-kicker">(.*?)</p>', html):
             self.assertNotRegex(re.sub(r'<[^>]+>', '', kicker), r'\d')
-        self.assertNotRegex(css(), r'counter-(?:reset|increment)\s*:\s*step|counter\(step')
+        self.assertNotRegex(css() + home_css(), r'counter-(?:reset|increment)\s*:\s*step|counter\(step')
+        self.assertEqual(len(re.findall(r'<h2\b', html)), 5)
         self.assertTrue(all(len(b['headings']) == 1 for b in parser.bands))
         self.assertTrue({'how', 'strengths', 'start', 'limits', 'built', 'setup-line'} <= parser.ids)
         self.assertEqual(parser.copy_targets, ['#setup-line', '#setup-line'])
@@ -125,9 +137,17 @@ class SiteRedesignTest(unittest.TestCase):
             self.assertIn(phrase, text)
         self.assertEqual(parser.card_icons, [])
         # T-R: the six strengths (CLAIMS.md W5) and the limits (W6) byte for byte; every sentence is README.md's
-        self.assertIn(STRENGTHS, html)
+        from test_site import DEMO_FIGURE
+        at = 0
+        for tile in STRENGTHS:
+            at = html.index(tile, at) + 1
+        at = html.index(DEMO_FIGURE)
+        for exhibit in EXHIBITS:
+            at = html.index(exhibit, at) + 1
+        self.assertEqual(html.count('<li class="lp-tile'), 6)
+        self.assertEqual(html.count('<figure class="lp-ex">'), 5)
         self.assertIn(LIMITS, html)
-        self.assertEqual(re.findall(r'<h3 class="title-l">(.*?)</h3>', STRENGTHS), list(W5))
+        self.assertEqual(re.findall(r'<h3>(.*?)</h3>', ''.join(STRENGTHS)), list(W5))
         for title in W6:
             self.assertIn(f'<h3 class="title-m">{title}</h3>', LIMITS)
         self.assertNotIn('receipt', html.lower())
@@ -138,9 +158,10 @@ class SiteRedesignTest(unittest.TestCase):
                            'guarantees quality', 'cannot conflict', 'permanently recorded', 'almost no other',
                            'masterstroke', 'compliant', 'ensures compliance', 'cloud act prohibits') + BANNED + NEVER:
                 self.assertNotIn(banned, low, page)
-        # F13: no cards in the bands; F12: no v8 plate (gradient, light edge) and no lip
+        # F13: no v8 cards in the bands; F12: no v8 plate (gradient, light edge) and no lip. The six strengths are the
+        # home page's own tiles (css/home.css), outside the bands.
         self.assertNotRegex(html, r'class="[^"]*\b(?:card|plate|band-plate|band-lip|node)\b')
-        self.assertEqual(len(re.findall(r'</section>\s*<section class="band', html)), 4)
+        self.assertEqual(len(re.findall(r'</section>\s*<section class="band', html)), 2)
         # "It builds itself" without hashes or counts of the development history: the public export has a fresh one
         for private in ('e838ca4', 'f968367', '75e55ad', '73 of the 134', 'git log'):
             self.assertNotIn(private, html)
@@ -167,7 +188,10 @@ class SiteRedesignTest(unittest.TestCase):
         sheet = re.sub(r'/\*.*?\*/', '', css(), flags=re.S)
         # F6: the home hero fills the first screen; every other section takes the height of its content
         for rule in re.findall(r'([^{}]+)\{[^{}]*\d+d?s?l?vh[^{}]*\}', sheet):
-            self.assertIn(rule.strip(), ('.home-hero', '.sky'))
+            self.fail(rule.strip())
+        home = re.sub(r'/\*.*?\*/', '', home_css(), flags=re.S)
+        self.assertEqual([r.strip() for r in re.findall(r'([^{}]+)\{[^{}]*\d+d?s?l?vh[^{}]*\}', home)], ['.lp-hero'])
+        self.assertNotRegex(home, r'scroll-snap|position:\s*(?:fixed|sticky)')
         self.assertRegex(re.search(r'\.hero\s*\{([^}]*)\}', sheet).group(1), r'min-height:\s*0')
         self.assertNotRegex(sheet, r'scroll-snap|position:\s*fixed')
 
@@ -181,56 +205,41 @@ class SiteRedesignTest(unittest.TestCase):
         self.assertGreaterEqual(int(gap), 12)
         self.assertNotRegex(sheet, r'\.band \+ \.band\s*\{[^}]*margin-top:\s*calc')
 
-    def test_the_lock_sticks_whole_bands_only_where_it_is_safe(self):
-        sheet = css()
-        stuck = re.findall(r'([^{}]+)\{[^{}]*position:\s*sticky[^{}]*\}', sheet)
-        self.assertEqual([s.strip() for s in stuck], ['.deck[data-lock] > .band:not(:last-child)'])
-        motion = ''.join(blocks(sheet, LOCK))
-        supports = blocks(motion, '@supports (animation-timeline: view())')
-        self.assertEqual(len(supports), 1)
-        self.assertIn('position: sticky', supports[0])
-        self.assertIn('top: var(--lock-top, 100px)', supports[0])
-        # keyboard focus in the deck releases the lock
-        self.assertRegex(supports[0], r'\.deck\[data-lock\]:has\(:focus-visible\) > \.band\s*\{[^}]*position:\s*relative')
-        # earlier bands recede: higher index for later bands, scale and a soft blur, nothing more
-        for i in range(1, 6):
-            self.assertRegex(sheet, rf'\.deck > \.band:nth-child\({i}\) \{{ z-index: {i};')
-        frames = blocks(sheet, '@keyframes band-recede')[0]
-        for scale in re.findall(r'scale\(([\d.]+)\)', frames):
-            self.assertGreaterEqual(float(scale), 0.9)
-        for px in re.findall(r'blur\((\d+)px\)', frames):
-            self.assertLessEqual(int(px), 4)
-        self.assertEqual(int(re.search(r'\.site\s*\{[^}]*padding-top:\s*(\d+)px', sheet).group(1)), 100)
-
-    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the lock behaviour test')
-    def test_a_band_taller_than_the_window_sticks_only_once_its_end_is_in_view(self):
-        script = r"""
-const assert = require('assert');
-const mk = h => ({classList: {contains: c => c === 'band'}, offsetHeight: h, props: {}, style: {setProperty(n, v) { this.owner.props[n] = v; }}});
-const bands = [mk(600), mk(1800), mk(500)];
-bands.forEach(b => { b.style.owner = b; });
-const deck = {children: bands, attrs: {}, addEventListener() {}, hasAttribute(n) { return n in this.attrs; },
-  toggleAttribute(n, on) { if (on) this.attrs[n] = ''; else delete this.attrs[n]; }};
-let phone = false, reduce = false;
-const bar = {getBoundingClientRect: () => ({top: 844 - 16 - 60}), querySelector: () => ({querySelectorAll: () => []}), contains: () => false, addEventListener() {}};
-global.document = {documentElement: {dataset: {}, hasAttribute: () => false}, querySelector: s => s === '.deck' ? deck : s === '.site-bar' ? bar : null,
-  querySelectorAll: () => [], getElementById: () => null, addEventListener() {}};
-global.matchMedia = q => ({get matches() { return q.includes('reduce') ? reduce : q.includes('max-width') ? phone : false; }, addEventListener() {}});
-global.CSS = {supports: () => true};
-global.addEventListener = () => {};
-global.requestAnimationFrame = f => f();
-global.innerHeight = 900; global.scrollY = 0;
-require(process.argv[1]);
-assert.ok(deck.hasAttribute('data-lock'));
-assert.strictEqual(bands[0].props['--lock-top'], '100px');       // short: right under the bar
-assert.strictEqual(bands[1].props['--lock-top'], (900 - 16 - 1800) + 'px');  // tall: its end 16px above the bottom
-"""
-        subprocess.run([shutil.which('node'), '-e', script, str(SITE / 'js/site.js')], check=True, capture_output=True, text=True)
-        # with reduced motion or without scroll timelines there is no lock at all
-        for setup in ("reduce = true;", "global.CSS = {supports: () => false};"):
-            calm = script.replace("require(process.argv[1]);", setup + "\nrequire(process.argv[1]);").split('assert.ok(')[0]
-            calm += "assert.ok(!deck.hasAttribute('data-lock'));\n"
-            subprocess.run([shutil.which('node'), '-e', calm, str(SITE / 'js/site.js')], check=True, capture_output=True, text=True)
+    def test_nothing_sticks_and_the_home_page_is_whole_without_its_script(self):
+        # the section lock is gone (2026-12-18): bands scroll as a plain column and rise in once
+        self.assertNotRegex(css(), r'position:\s*sticky|data-lock|band-recede')
+        self.assertNotIn('data-lock', (SITE / 'js/site.js').read_text(encoding='utf-8'))
+        self.assertNotIn('class="deck" data-lock', (SITE / 'index.html').read_text(encoding='utf-8'))
+        self.assertEqual(home_css().count('{'), home_css().count('}'))
+        # css/home.css hides or dims something only under a mark that js/home.js sets: [data-rise-on] on the root
+        # for what rises in, [data-play] on the run. Without the script, and with reduced motion, all of it shows.
+        sheet = re.sub(r'/\*.*?\*/', '', home_css(), flags=re.S)
+        for selector, body in re.findall(r'([^{}@]+)\{([^{}]*)\}', sheet):
+            if re.search(r'opacity:\s*(?:0|\.\d+)\s*[;}]', body + '}'):
+                for one in selector.split(','):
+                    one = one.strip()
+                    self.assertTrue(one.startswith(('[data-rise-on] ', '.lp-run[data-play] ')) 
+                                    or one.endswith('.lp-dot::after'), one)
+        # the lights behind the hero drift only under the same mark, so reduced motion leaves them still
+        for selector, body in re.findall(r'([^{}@]+)\{([^{}]*)\}', sheet):
+            if re.search(r'animation:', body):
+                for one in selector.split(','):
+                    self.assertTrue(one.strip().startswith('[data-rise-on] '), one)
+        # on a phone the guide's row of sections scrolls with the page: no bar that sticks, no ground of its own
+        docs = (SITE / 'css/docs.css').read_text(encoding='utf-8')
+        narrow = docs.split('@media (min-width: 960px)')[0]
+        self.assertNotRegex(narrow, r'position:\s*sticky')
+        self.assertNotRegex(narrow, r'\.docs-nav\s*\{[^}]*background')
+        script = (SITE / 'js/home.js').read_text(encoding='utf-8')
+        self.assertIn("matchMedia('(prefers-reduced-motion: reduce)')", script)
+        for mark in ("setAttribute('data-rise-on', '')", "setAttribute('data-play', '')"):
+            at = script.index(mark)
+            self.assertRegex(script[:at], r'!still')  # set only where motion is welcome
+        # the home page's sheet and script load on the home page only
+        for page in SITE.glob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            self.assertEqual('css/home.css' in text, page.name == 'index.html', page.name)
+            self.assertEqual('js/home.js' in text, page.name == 'index.html', page.name)
 
     def test_site_animations_run_only_without_reduced_motion(self):
         sheet = css()
@@ -245,29 +254,23 @@ assert.strictEqual(bands[1].props['--lock-top'], (900 - 16 - 1800) + 'px');  // 
         sheet = css()
         self.assertNotIn('uppercase', sheet)
         self.assertNotRegex(sheet, r'--fs-(?:label-s|label-m|body-s)\b|font-size:\s*1[0-3]px')
+        # the home page's sheet sets short labels in capitals (owner-approved 2026-12-18), still never under 14px
+        self.assertNotRegex(home_css(), r'--fs-(?:label-s|label-m|body-s)\b|font-size:\s*1[0-3]px|font:\s*\d+\s+1[0-3]px')
         for page in SITE.glob('*.html'):
             self.assertNotRegex(page.read_text(encoding='utf-8'), r'class="[^"]*\bcaps\b', page.name)
 
     def test_docs_nav_is_grouped_and_follows_the_article(self):
-        from test_site import tree
-        root = tree('docs.html')
-        nav = next(root.all('nav', 'docs-nav'))
-        groups = list(nav.all('div', 'docs-nav-group'))
-        self.assertEqual([next(g.all('a')).attrs['href'] for g in groups], ['#' + id for id in DOC_SECTIONS])
-        self.assertEqual([next(g.all('p', 'docs-group')).text() for g in groups],
-                         ['Overview', 'Method', 'Safety', 'Getting started', 'Limits', 'Sources'])
-        article = next(root.all('article'))
-        self.assertEqual([n.attrs['id'] for n in article.all('h2')], DOC_SECTIONS)
-        # Each group follows its part's headings in reading order; Sources has only its top-level link.
-        expected, part = {}, None
-        for heading in article.all():
-            if heading.tag == 'h2':
-                part = heading.attrs['id']
-                expected[part] = [part]
-            elif heading.tag == 'h3' and part != 'sources':
-                expected[part].append(heading.attrs['id'])
-        for group, part in zip(groups, DOC_SECTIONS):
-            self.assertEqual([a.attrs['href'] for a in group.all('a')], ['#' + id for id in expected[part]])
+        # The guide is one page for each part: the pages are grouped beside the article (tests/test_site_docs.py pins
+        # the groups), and "On this page" follows the article's sections in reading order.
+        from test_site import GUIDE_PAGES, tree
+        for name in GUIDE_PAGES:
+            with self.subTest(page=name):
+                root = tree(name)
+                groups = list(next(root.all('nav', 'docs-pages')).all('div', 'docs-nav-group'))
+                self.assertEqual([next(g.all('p', 'docs-group')).text() for g in groups], ['Start', 'Understand', 'Reference'])
+                article = next(root.all('article'))
+                self.assertEqual([a.attrs['href'] for a in next(root.all('nav', 'docs-nav')).all('a')],
+                                 ['#' + n.attrs['id'] for n in article.all('h2')])
         self.assertRegex(css(), r'\.docs-nav a\[aria-current="location"\]')
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the docs behaviour test')

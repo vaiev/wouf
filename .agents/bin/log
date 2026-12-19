@@ -27,25 +27,42 @@ Shared snapshots contain only team/knowledge Markdown, never events or configure
 JSON display returns null when the requested document conflicts with the secret check.
 Configured sources (config.ini [knowledge] sources) are local Markdown or UTF-8 text; a skipped one is named on stderr.
 WOUF_LOG_DIR overrides the directory (default: the team folder's logs, WOUF_TEAM_DIR or .agents/team).
+It runs isolated: started without -I, it re-executes itself with python3 -I before it imports anything, and
+its own folder is not on sys.path: it loads its companions by their path.
 """
 
-from __future__ import annotations
-
-import contextlib
-import hmac
-import stat
-import importlib.util
-import errno
-import json
 import os
-import re
-import secrets
-import sqlite3
 import sys
-import traceback
-from datetime import datetime, timezone
-from importlib.machinery import SourceFileLoader
-from pathlib import Path
+
+
+def _isolate() -> None:
+    """Run as a script without -I, re-execute this file with the same interpreter, -I (-B too without bytecode writes)
+    and the same arguments: stdin, output and exit code are the new process's. Only sys and os are used before."""
+    if __name__ != "__main__" or sys.flags.isolated:
+        return
+    flags = ["-I", "-B"] if sys.flags.dont_write_bytecode else ["-I"]
+    try:
+        os.execv(sys.executable, [sys.executable, *flags, os.path.realpath(__file__), *sys.argv[1:]])
+    except Exception as error:  # noqa: BLE001 - whatever stops the re-exec stops the helper, never run unisolated
+        sys.exit(f"log: cannot run isolated ({type(error).__name__})")
+
+
+_isolate()
+
+import contextlib  # noqa: E402 - only after the helper runs isolated
+import hmac  # noqa: E402
+import stat  # noqa: E402
+import importlib.util  # noqa: E402
+import errno  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import secrets  # noqa: E402
+import sqlite3  # noqa: E402
+import traceback  # noqa: E402
+import urllib.parse  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from importlib.machinery import SourceFileLoader  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 OUTCOMES = ("started", "done", "blocked", "asked", "approve", "changes", "decided", "no-change", "failed",
             "limited")
@@ -79,7 +96,7 @@ SECRET_PATTERNS = tuple((kind, re.compile(pattern)) for kind, pattern in (
 MASK = "***"
 
 
-def secret_in(text: str) -> str | None:
+def secret_in(text: str) -> "str | None":
     """The kind of the first key found in text, or None; never the value."""
     return next((kind for kind, pattern in SECRET_PATTERNS if pattern.search(text)), None)
 
@@ -166,7 +183,7 @@ TASK = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,39}")
 DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.IGNORECASE)
 
 
-def task_problem(task: str) -> str | None:
+def task_problem(task: str) -> "str | None":
     """Why task cannot name a folder on every host and one component of a git ref, or None. A task id that
     looks like a key is refused without repeating it."""
     kind = secret_in(task)
@@ -181,7 +198,7 @@ def task_problem(task: str) -> str | None:
     return None
 
 
-def case_twin(task: str, known) -> str | None:
+def case_twin(task: str, known) -> "str | None":
     """A known task id that differs from task only in case: T-1 and t-1 are one folder on a case-insensitive disk."""
     return next((n for n in sorted(set(known)) if n != task and n.lower() == task.lower() and TASK.fullmatch(n)), None)
 
@@ -189,7 +206,7 @@ def case_twin(task: str, known) -> str | None:
 MEMBER_ID = re.compile(r"[a-z][a-z0-9-]{1,30}")
 
 
-def member_problem(member: str) -> str | None:
+def member_problem(member: str) -> "str | None":
     """Why member cannot be a bot id (a folder, a branch part and a log file name on every host), or None. An id
     that looks like a key is refused without repeating it."""
     kind = secret_in(member)
@@ -208,7 +225,7 @@ def say(text: str = "", err: bool = False) -> None:
     (sys.stderr if err else sys.stdout).write(mask(text) + "\n")
 
 
-def put(handle, text: str | dict | bytes) -> None:
+def put(handle, text: "str | dict | bytes") -> None:
     """The file sink: mask text; write checked event lines or the binary installation salt to an integer fd."""
     if isinstance(handle, int):
         # The stored event line, already serialized and checked: written as given, never masked or re-serialized
@@ -237,6 +254,37 @@ def log_dir() -> Path:
     return path
 
 
+# The files log creates, locks, appends to or opens as a cache are never a link at their last step. The folders above
+# them are the team folder (or the folder a WOUF_*_DIR names) and trusted: they are opened as they are.
+def own_open(path, flags: int, mode: int = 0o600) -> int:
+    """os.open of one of log's own files without following a link at the file itself: a link there stops the command
+    with one line that names the file, and its target is not created, changed or read."""
+    try:
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), mode)
+    except OSError as error:
+        if error.errno == errno.ELOOP or os.path.islink(path):
+            die(f"{path} is a link; log never opens its own files through one")
+        raise
+
+
+def own_read(path) -> tuple[bytes, os.stat_result]:
+    """The bytes of one of log's own files (a member log, an event file) and their stat, read through own_open."""
+    with os.fdopen(own_open(path, os.O_RDONLY), 'rb') as handle:
+        return handle.read(), os.fstat(handle.fileno())
+
+
+@contextlib.contextmanager
+def folder_lock(directory: Path):
+    """An exclusive flock on the folder itself (knowledge_lock takes one on a lock file): no file appears in it."""
+    import fcntl
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 # The installation salt, read or made once per process for each team folder (a changed folder needs a new process).
 SALTS = {}
 
@@ -262,7 +310,7 @@ def installation_salt() -> bytes:
     return SALTS[directory]
 
 
-def read_salt(directory_fd: int) -> bytes | None:
+def read_salt(directory_fd: int) -> "bytes | None":
     """The stored salt if '.salt' is a private 32-byte regular file; any other entry, or any error on it, is broken."""
     try:
         fd = os.open('.salt', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
@@ -346,13 +394,13 @@ def log_files() -> list[Path]:
     return files
 
 
-def entries(member: str | None = None):
+def entries(member: "str | None" = None):
     for path in log_files():
         if member and path.stem != member:
             continue
         # A bot's own log may only speak for that bot.
         owner = path.stem if path.parent.parent.parent.name == "env" else None
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in own_read(path)[0].decode("utf-8").splitlines():
             if line.strip():
                 try:
                     entry = json.loads(line)
@@ -502,6 +550,8 @@ EVENT_DATA_KEYS = {
     'run.started': {'bot', 'runner', 'tier', 'model', 'effort', 'outcome', 'verdict', 'ref', 'tokens'},
     'run.finished': {'bot', 'runner', 'tier', 'model', 'effort', 'outcome', 'verdict', 'ref', 'tokens'},
     'flow.step': {'kind', 'status', 'until', 'head', 'base'},
+    # team flow TASK --sync: main merged into the flow's branch, its base moved (attest checks the commit ids).
+    'flow.sync': {'task', 'old', 'new', 'merge'},
     'question.asked': {'id', 'text', 'from'},
     'question.answered': {'id', 'text', 'from'},
     'decision.recorded': {'number', 'title', 'options', 'why', 'risk', 'authority', 'next', 'status', 'decided_by',
@@ -536,6 +586,7 @@ MERGE_AUTHORIZED_SHAPES = {'head': r'[0-9a-f]{40}', 'decision': r'D-[0-9]{1,9}',
 # receipt.countersigned (REL022 T-M): a person's signature was added to the stored file; the sha256 is the new file's.
 RECEIPT_EVENTS = ('receipt.signed', 'receipt.resigned', 'receipt.countersigned')
 RECEIPT_EVENT_HEX = {'landed': 40, 'reviewed': 40, 'sha256': 64}
+EXACT_EVENTS = ('flow.sync',)  # kinds of EVENT_DATA_KEYS that hold all of their keys, never a subset
 EVENT_ORIGIN = re.compile(r'[0-9a-f]{12}')
 EVENT_CONTROL = re.compile(r'[\x00-\x09\x0b-\x1f\x7f-\x9f]')
 EVENT_FIELDS = {'v', 'id', 'seq', 't', 'origin', 'actor', 'kind', 'task', 'scope', 'data'}
@@ -598,7 +649,8 @@ def event_keys_check(kind, data) -> None:
     """The data keys of a known kind: a receipt kind holds exactly task and its hex fields, any other kind a subset
     of its EVENT_DATA_KEYS."""
     if kind not in RECEIPT_EVENTS:
-        if not isinstance(data, dict) or any(k not in EVENT_DATA_KEYS[kind] for k in data):
+        if not isinstance(data, dict) or any(k not in EVENT_DATA_KEYS[kind] for k in data) or \
+                (kind in EXACT_EVENTS and set(data) != EVENT_DATA_KEYS[kind]):
             raise ValueError('event data keys must match the kind allowlist')
         return
     if not isinstance(data, dict) or set(data) != {'task', *RECEIPT_EVENT_HEX}:
@@ -625,6 +677,17 @@ def merge_authorized_check(task, data) -> None:
         raise ValueError('merge.authorized takes a 40-hex head, a D-<n> decision with its sha256, or a handle')
 
 
+def flow_hex_check(kind, data) -> None:
+    """The commit ids of the flow kinds: flow.step head and base 40 or 64 hex when present, flow.sync old, new and
+    merge 40 hex each."""
+    if kind == 'flow.step' and not all(isinstance(data[k], str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', data[k])
+                                       for k in ('head', 'base') if k in data):
+        raise ValueError('flow.step head and base must be 40 or 64 lowercase hex characters')
+    if kind == 'flow.sync' and not all(isinstance(data[k], str) and re.fullmatch(r'[0-9a-f]{40}', data[k])
+                                       for k in ('old', 'new', 'merge')):
+        raise ValueError('flow.sync old, new and merge must be 40 lowercase hex characters')
+
+
 def event_validate(kind, actor, task, data, scope) -> None:
     if not isinstance(kind, str) or (kind not in EVENT_DATA_KEYS and kind not in RECEIPT_EVENTS):
         raise ValueError('unknown event kind')
@@ -647,9 +710,7 @@ def event_validate(kind, actor, task, data, scope) -> None:
     if kind.startswith('question.') and 'id' in data and not (
             isinstance(data['id'], str) and re.fullmatch(r'Q-[0-9]{1,9}', data['id'])):
         raise ValueError('question id must look like Q-<n>')
-    if kind == 'flow.step' and not all(isinstance(data[k], str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', data[k])
-                                       for k in ('head', 'base') if k in data):
-        raise ValueError('flow.step head and base must be 40 or 64 lowercase hex characters')
+    flow_hex_check(kind, data)
     if kind.startswith('merge.') and not (
             isinstance(data.get('head'), str) and re.fullmatch(r'[0-9a-f]{7,40}', data['head'])):
         raise ValueError('merge head must be 7 to 40 lowercase hex characters')
@@ -696,7 +757,7 @@ def event_line(event: dict) -> str:
     return json_text(event)
 
 
-def event_text_problem(line: str) -> str | None:
+def event_text_problem(line: str) -> "str | None":
     """The final-line boundary: the serialized line must come out of mask(), secret_in() and token_like() unchanged.
     A masked line would not be valid JSON, so such an event is refused, not masked."""
     if mask(line) != line or secret_in(line) or token_like(line):
@@ -708,7 +769,7 @@ def event_read(path: Path) -> tuple[list[dict], int]:
     """Read every record independently: a broken line cannot hide later events. A record counts only if the line
     list prints for it passes the final check, so list and check agree on what is malformed."""
     events, bad = [], 0
-    with path.open('rb') as handle:
+    with os.fdopen(own_open(path, os.O_RDONLY), 'rb') as handle:
         for raw in handle:
             try:
                 if not EVENT_ORIGIN.fullmatch(path.stem):
@@ -741,64 +802,13 @@ def event_append(kind, actor, task, data, scope='local') -> dict:
         die('invalid event: check kind, actor, task, scope, data keys and string limits')
     directory = events_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / '.lock').open('a+b') as lock:
+    with os.fdopen(own_open(directory / '.lock', os.O_CREAT | os.O_RDWR, 0o666), 'a+b') as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        origin_path = directory / 'ORIGIN'
-        if origin_path.exists():
-            try:
-                raw = origin_path.read_bytes()
-                origin = raw.decode('ascii').removesuffix('\n')
-            except (OSError, ValueError, UnicodeError):
-                die('invalid events ORIGIN file')
-            if not EVENT_ORIGIN.fullmatch(origin):
-                die('invalid events ORIGIN file')
-        else:
-            origin = secrets.token_hex(6)
-            if mask(origin) != origin:
-                die('generated event origin conflicts with a registered secret')
-            # Creation is serialized by .lock; fchmod makes the contract independent of umask.
-            fd = os.open(origin_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            with os.fdopen(fd, 'w', encoding='ascii') as handle:
-                os.fchmod(handle.fileno(), 0o644)
-                put(handle, origin + '\n')
-                handle.flush()
-                os.fsync(handle.fileno())
+        origin = event_origin(directory / 'ORIGIN')
         if mask(origin) != origin:
             die('event origin conflicts with a registered secret')
         path = directory / f'{origin}.jsonl'
-        seq = 1
-        if path.exists():
-            with path.open('rb') as handle:
-                handle.seek(0, os.SEEK_END)
-                end = handle.tell()
-                if end:
-                    handle.seek(end - 1)
-                    if handle.read(1) != b'\n':
-                        die('local event file has a torn tail; repair before appending')
-                # Look backwards in bounded chunks, parsing only the last valid own
-                # event. Normal append cost does not grow with the event history.
-                pending = b''
-                found = False
-                while end and not found:
-                    start = max(0, end - 4096)
-                    handle.seek(start)
-                    chunk = handle.read(end - start) + pending
-                    lines = chunk.split(b'\n')
-                    pending = lines[0]
-                    complete = lines[1:]
-                    if start == 0:
-                        complete.insert(0, pending)
-                    for raw in reversed(complete):
-                        if not raw:
-                            continue
-                        try:
-                            previous = event_parse(raw + b'\n', origin, masked=False)
-                        except (ValueError, TypeError, RecursionError, UnicodeError):
-                            continue
-                        seq = previous['seq'] + 1
-                        found = True
-                        break
-                    end = start
+        seq = event_next_seq(path, origin)
         event = {'v': 1, 'id': f'{origin}-{seq}', 'seq': seq,
                  't': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                  'origin': origin, 'actor': actor, 'kind': kind, 'task': task,
@@ -812,7 +822,7 @@ def event_append(kind, actor, task, data, scope='local') -> dict:
             die(problem)
         if len((line + '\n').encode('utf-8')) > 4096:
             die('event exceeds 4096 bytes')
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        fd = own_open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         try:
             # put's fd path uses one syscall to preserve the record boundary.
             put(fd, line + '\n')
@@ -820,6 +830,72 @@ def event_append(kind, actor, task, data, scope='local') -> dict:
         finally:
             os.close(fd)
     return event
+
+
+def event_origin(origin_path: Path) -> str:
+    """The installation's event origin: read from ORIGIN, or made there on the first write (under events/.lock)."""
+    try:
+        fd = own_open(origin_path, os.O_RDONLY)
+    except FileNotFoundError:
+        fd = None
+    except OSError:
+        die('invalid events ORIGIN file')
+    if fd is not None:
+        try:
+            with os.fdopen(fd, 'rb') as handle:
+                origin = handle.read().decode('ascii').removesuffix('\n')
+        except (OSError, ValueError, UnicodeError):
+            die('invalid events ORIGIN file')
+        if not EVENT_ORIGIN.fullmatch(origin):
+            die('invalid events ORIGIN file')
+        return origin
+    origin = secrets.token_hex(6)
+    if mask(origin) != origin:
+        die('generated event origin conflicts with a registered secret')
+    # Creation is serialized by .lock; fchmod makes the contract independent of umask.
+    fd = own_open(origin_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, 'w', encoding='ascii') as handle:
+        os.fchmod(handle.fileno(), 0o644)
+        put(handle, origin + '\n')
+        handle.flush()
+        os.fsync(handle.fileno())
+    return origin
+
+
+def event_next_seq(path: Path, origin: str) -> int:
+    """The sequence number after the last valid own event in path; 1 when there is none."""
+    try:
+        fd = own_open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return 1
+    with os.fdopen(fd, 'rb') as handle:
+        handle.seek(0, os.SEEK_END)
+        end = handle.tell()
+        if end:
+            handle.seek(end - 1)
+            if handle.read(1) != b'\n':
+                die('local event file has a torn tail; repair before appending')
+        # Look backwards in bounded chunks, parsing only the last valid own
+        # event. Normal append cost does not grow with the event history.
+        pending = b''
+        while end:
+            start = max(0, end - 4096)
+            handle.seek(start)
+            chunk = handle.read(end - start) + pending
+            lines = chunk.split(b'\n')
+            pending = lines[0]
+            complete = lines[1:]
+            if start == 0:
+                complete.insert(0, pending)
+            for raw in reversed(complete):
+                if not raw:
+                    continue
+                try:
+                    return event_parse(raw + b'\n', origin, masked=False)['seq'] + 1
+                except (ValueError, TypeError, RecursionError, UnicodeError):
+                    continue
+            end = start
+    return 1
 
 
 def cmd_event(args: list[str]) -> None:
@@ -955,7 +1031,7 @@ def state_masked(value):
     return value
 
 
-def safe_json(obj) -> str | None:
+def safe_json(obj) -> "str | None":
     """Mask raw strings, serialize once, and refuse unsafe serialized JSON."""
     text = json.dumps(state_masked(obj), ensure_ascii=True, separators=(',', ':'), allow_nan=False)
     if mask(text) != text or secret_in(text) or token_like(text):
@@ -981,7 +1057,7 @@ def say_json(obj) -> None:
     say(text)
 
 
-def state_text(value) -> str | None:
+def state_text(value) -> "str | None":
     """The text a row keeps for value. The serialized text must come out of mask(), secret_in() and token_like()
     unchanged; otherwise ValueError, and the row is skipped and counted."""
     if value is None:
@@ -1016,12 +1092,11 @@ def state_path():
 
 
 def state_connect(path):
-    if str(path) != ':memory:':
+    if str(path) == ':memory:':
+        db = sqlite3.connect(':memory:', timeout=30)
+    else:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        os.fchmod(fd, 0o600)
-        os.close(fd)
-    db = sqlite3.connect(str(path), timeout=30)
+        db = own_connect(path, 0o600, private=True, timeout=30)
     db.execute('PRAGMA busy_timeout=30000')
     db.execute('PRAGMA secure_delete=ON')
     db.execute('PRAGMA journal_mode=WAL')
@@ -1041,7 +1116,7 @@ def state_db(rebuild=False):
     import fcntl
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path.with_name(path.name + '.lock'), os.O_CREAT | os.O_RDWR, 0o600)
+    fd = own_open(path.with_name(path.name + '.lock'), os.O_CREAT | os.O_RDWR)
     with os.fdopen(fd, 'a+b') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return state_refresh(path, rebuild)
@@ -1054,8 +1129,7 @@ def state_refresh(path, rebuild):
     sources += [(p, False) for p in log_files()]
     snapshots = []
     for p, event in sources:
-        raw = p.read_bytes()
-        st = p.stat()
+        raw, st = own_read(p)
         snapshots.append((cache_hash(str(p).encode()), p, event, raw, st.st_mtime_ns))
     db, old = None, {}
     corruption = False
@@ -1165,9 +1239,63 @@ def state_refresh(path, rebuild):
     return db
 
 
+def state_sources() -> list:
+    """What a refresh reads, without reading it: the set of event and log files, each one's size, mtime_ns and
+    inode."""
+    found = []
+    for p in [*sorted(events_dir().glob('*.jsonl')), *log_files()]:
+        try:
+            st = p.stat()
+        except OSError:
+            found.append((str(p), None))
+            continue
+        found.append((str(p), st.st_size, st.st_mtime_ns, st.st_ino))
+    return found
+
+
+def state_inode():
+    """The state cache's inode (a rebuild replaces it); None in memory or when it is gone."""
+    try:
+        return None if PASSED else state_path().stat().st_ino
+    except OSError:
+        return None
+
+
+def state_wait(db, sources, since, timeout):
+    """Print the highest sequence once it passes since, the cache changes, or timeout seconds pass; return the
+    connection to close. Each tick compares the sources and refreshes only when one changed."""
+    import time
+    deadline = time.monotonic() + max(0, timeout)
+    version = db.execute('PRAGMA data_version').fetchone()[0]
+    inode = state_inode()
+    stamp = db.execute("SELECT v FROM meta WHERE k='stamp'").fetchone()[0]
+    while True:
+        seq = int(db.execute("SELECT v FROM meta WHERE k='max_seq'").fetchone()[0])
+        current = db.execute('PRAGMA data_version').fetchone()[0]
+        if seq > since or current != version or time.monotonic() >= deadline:
+            say(str(seq))
+            return db
+        time.sleep(min(.1, max(0, deadline - time.monotonic())))
+        now = state_sources()
+        if now == sources and state_inode() == inode:
+            continue
+        sources = now
+        refreshed = state_db()
+        next_stamp = refreshed.execute("SELECT v FROM meta WHERE k='stamp'").fetchone()[0]
+        next_seq = refreshed.execute("SELECT v FROM meta WHERE k='max_seq'").fetchone()[0]
+        refreshed.close()
+        if next_stamp != stamp:
+            say(next_seq)
+            return db
+        # Rebuilds replace the inode; re-open so an old WAL never hides a new cache.
+        if PASSED or state_inode() != inode:
+            db.close()
+            db = state_db()
+            inode = state_inode()
+
+
 def cmd_state(args):
     import argparse
-    import time
     parser = argparse.ArgumentParser(add_help=False)
     parser.error = lambda message: die('invalid state arguments (see: log help)')
     parser.add_argument('action', choices=('rebuild', 'check', 'get', 'wait'))
@@ -1177,6 +1305,8 @@ def cmd_state(args):
     parser.add_argument('--since', type=int, default=0)
     parser.add_argument('--timeout', type=float, default=30)
     opts = parser.parse_args(args)
+    # Taken before the first refresh, so a change made while it runs is seen on the first tick.
+    sources = state_sources() if opts.action == 'wait' else None
     db = state_db(rebuild=opts.action == 'rebuild')
     try:
         if opts.action == 'get':
@@ -1194,29 +1324,7 @@ def cmd_state(args):
                 for row in rows:
                     say_json(row)
         elif opts.action == 'wait':
-            deadline = time.monotonic() + max(0, opts.timeout)
-            version = db.execute('PRAGMA data_version').fetchone()[0]
-            inode = None if PASSED else state_path().stat().st_ino
-            stamp = db.execute("SELECT v FROM meta WHERE k='stamp'").fetchone()[0]
-            while True:
-                seq = int(db.execute("SELECT v FROM meta WHERE k='max_seq'").fetchone()[0])
-                current = db.execute('PRAGMA data_version').fetchone()[0]
-                if seq > opts.since or current != version or time.monotonic() >= deadline:
-                    say(str(seq))
-                    break
-                time.sleep(min(.1, max(0, deadline - time.monotonic())))
-                refreshed = state_db()
-                next_stamp = refreshed.execute("SELECT v FROM meta WHERE k='stamp'").fetchone()[0]
-                next_seq = refreshed.execute("SELECT v FROM meta WHERE k='max_seq'").fetchone()[0]
-                refreshed.close()
-                if next_stamp != stamp:
-                    say(next_seq)
-                    break
-                # Rebuilds replace the inode; re-open so an old WAL never hides a new cache.
-                if PASSED or state_path().stat().st_ino != inode:
-                    db.close()
-                    db = state_db()
-                    inode = None if PASSED else state_path().stat().st_ino
+            db = state_wait(db, sources, opts.since, opts.timeout)
         else:
             meta = dict(db.execute('SELECT k,v FROM meta'))
             say_json({k: meta[k] for k in ('skipped', 'seqs', 'corruption', 'max_seq')})
@@ -1237,20 +1345,27 @@ def index() -> sqlite3.Connection:
     # A cache on disk only holds what the store and the shapes mask. Keys passed for one run are not in the store,
     # so with them the index lives in memory, and an index file left by an earlier run is removed.
     if PASSED:
-        for stale in directory.glob(".index.sqlite*"):
-            stale.unlink(missing_ok=True)
+        with folder_lock(directory):
+            for stale in directory.glob(".index.sqlite*"):
+                stale.unlink(missing_ok=True)
         db = sqlite3.connect(":memory:")
         build(db, "", mask_hash)
         return db
+    # One search at a time checks, removes and rebuilds the file: another one never opens a cache just removed.
+    with folder_lock(directory):
+        return index_file(directory / ".index.sqlite", mask_hash)
+
+
+def index_file(path: Path, mask_hash: str) -> sqlite3.Connection:
+    """The search cache at path, kept when its stamp and mask hash are current, built again otherwise."""
     # The first part names how entries are read: an index built before this reading is built again. Sources are
     # named by a hash of their path, never by the path (a receipt file may be named like a key).
     stamp = ("masked3-hmac;" + ";".join(
-        f"{cache_hash(str(p).encode())[:16]}:{p.stat().st_size}:{p.stat().st_mtime_ns}"
-        for p in log_files()) + f";{len(STORED)}:{cache_hash(str(store_state()).encode())[:16]}"
+        f"{cache_hash(str(p).encode())[:16]}:{st.st_size}:{st.st_mtime_ns}"
+        for p in log_files() for st in [p.lstat()]) + f";{len(STORED)}:{cache_hash(str(store_state()).encode())[:16]}"
         # The hash of the values loaded now, not only of the store's names: a rotated value changes it.
         f":{cache_hash(repr(sorted(set(REGISTERED))).encode())[:16]}")
-    path = directory / ".index.sqlite"
-    db = sqlite3.connect(path)
+    db = index_connect(path)
     db.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
     row = db.execute("SELECT v FROM meta WHERE k = 'stamp'").fetchone()
     masks = db.execute("SELECT v FROM meta WHERE k = 'mask_hash'").fetchone()
@@ -1267,10 +1382,49 @@ def index() -> sqlite3.Connection:
     # would stay in them. The file is removed, not emptied, so no old row stays in its free pages.
     db.close()
     path.unlink(missing_ok=True)
-    db = sqlite3.connect(path)
+    db = index_connect(path)
     db.execute("PRAGMA secure_delete = ON")
     build(db, stamp, mask_hash)
     return db
+
+
+def index_connect(path: Path) -> sqlite3.Connection:
+    """The search cache, opened through own_connect."""
+    return own_connect(path, 0o644)
+
+
+def own_connect(path, mode: int, private: bool = False, **options) -> sqlite3.Connection:
+    """sqlite3.connect on one of log's own files (private: mode set even on a file that was there). SQLite opens by
+    name and follows a link, so the file is made or checked through own_open first; SQLite then opens it without
+    creating anything (mode=rw), and the file it opened must still be the checked one (same device and inode, no
+    link), else the connection is closed and the command stops with one line. The boundary is a link at rest: a link
+    already at one of log's files when a command starts is refused before anything is read, these caches included.
+    Stated limit: a file swapped while log runs needs a process writing into the team folder at that moment, which
+    is trusted; SQLite may then read the swapped-in file's header before the check stops the command (no write, no
+    create)."""
+    fd = own_open(path, os.O_CREAT | os.O_RDWR, mode)
+    try:
+        if private:
+            os.fchmod(fd, mode)
+        held = os.fstat(fd)
+
+        def swapped() -> bool:
+            now = os.lstat(path) if os.path.lexists(path) else None
+            return now is None or stat.S_ISLNK(now.st_mode) or (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino)
+        uri = 'file:' + urllib.parse.quote(os.path.abspath(path)) + '?mode=rw'
+        try:
+            db = sqlite3.connect(uri, uri=True, **options)
+        except sqlite3.Error:
+            if not swapped():
+                raise
+            db = None
+        if db is None or swapped():
+            if db is not None:
+                db.close()
+            die(f"{path} is a link or was replaced while SQLite opened it; log never opens its own files through one")
+        return db
+    finally:
+        os.close(fd)
 
 
 def masked_out(db: sqlite3.Connection) -> bool:
@@ -1501,7 +1655,7 @@ def knowledge_lock(path: Path, remove: bool = False):
     """An exclusive flock on path.lock; remove=True deletes that lock file once the work is done."""
     import fcntl
     lock_path = path.with_name(path.name + '.lock')
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    fd = own_open(lock_path, os.O_CREAT | os.O_RDWR)
     with os.fdopen(fd, 'a+b') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
@@ -1552,7 +1706,7 @@ def knowledge_build(out: Path) -> None:
             state_remove(tmp)
 
 
-def knowledge_text(text: str) -> str | None:
+def knowledge_text(text: str) -> "str | None":
     """The masked text when mask(), secret_in() and token_like() leave it unchanged; None when it still looks like a
     key. Every stored chunk, heading, citation and printed snippet passes through here; a None is refused, not kept."""
     masked = mask(text)

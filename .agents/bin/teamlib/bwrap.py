@@ -9,10 +9,13 @@ tests/test_bwrap_prefix.py the prefix."""
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import glob
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import hashlib
+import io
 import json
 import os
 import re
@@ -24,10 +27,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from teamlib import engine, gate, run
+from teamlib import engine, gate, keyroute, run
 from teamlib.core import (active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put, read_json,
                           say, team_dir, visible, words)
-from teamlib.core import egress_proxy_file, task_problem
+from teamlib.core import (LAST_ERROR, egress_proxy_text, folder_below, mkdir_below, put_below, read_below, sink,
+                          task_problem)
 
 # Always on: every namespace of its own (user, PID, network, IPC, UTS, cgroup), no host environment variable, no
 # controlling terminal, no capability, and the sandbox dies with the process that started it. --unshare-user is
@@ -219,12 +223,12 @@ def check(ini, dry: bool) -> None:
         die(UNUSABLE)
 
 
-def stage(member: str, connectors: list, stage_dir) -> dict:
+def stage(member: str, connectors: list, stage_dir, keys: dict | None = None) -> dict:
     """The run's own folders, next to what teamlib.run staged: the bot's storage (made on its first run), the pack,
     a fresh outbox/, an empty ctl/ and the bot's passwd and group; with network = egress, the proxy in ctl/ and an
-    empty egress/ for its log. Says what the sandbox lacks, once per run."""
-    box = env_dir() / member / "box"
-    box.mkdir(mode=0o700, parents=True, exist_ok=True)
+    empty egress/ for its log. Says what the sandbox lacks, once per run. keys: the run's key plan (None: its key
+    in the bot), whose key mode a new box is born with and an old one must have (BOX_MODE)."""
+    box = make_box(member, "bot" if keys is None else "proxy", (keys or {}).get("runner", "-"))
     for sub in ("outbox", "ctl", "etc", "egress"):
         run.remove_tree(stage_dir / sub)  # what an earlier bot left there, made unreadable included
         (stage_dir / sub).mkdir(mode=0o700)
@@ -240,8 +244,10 @@ def stage(member: str, connectors: list, stage_dir) -> dict:
 def launch(spec: dict) -> tuple:
     """(argv, environment) of the run's sandbox: the mount table of BINDS from the stage's own folders only (never
     run.json, result.json, output.log or the bot's logs), the run script, and an empty environment. The keys and
-    WOUF_MASK of this run's values come on stdin (teamlib.run.execute). With network = egress the proxy is started
-    first, and the script starts the relay before anything else."""
+    WOUF_MASK of this run's values come on stdin (teamlib.run.execute). With network = egress the proxies are started
+    once that argv is built (proxies_up), and the script starts the relays before anything else. First the box's
+    key mode again, under member's lock: a reset since the run's check refuses its launch."""
+    box_check(spec["member"], "proxy" if spec.get("key_proxy") else "bot", spec.get("runner", "-"))
     at = Path(spec["stage"])
     binds = {"passwd": at / "etc" / "passwd", "group": at / "etc" / "group", "box": spec["box"], "inbox": at / "in",
              "pack": spec["pack"], "outbox": at / "outbox", "ctl": at / "ctl", "prefix": prefix_dir() / "opt"}
@@ -252,7 +258,9 @@ def launch(spec: dict) -> tuple:
     command = [shutil.which("bwrap") or "bwrap", *argv[1:-1], "--setenv", "PATH", INSIDE_PATH, *proxy, "--", "sh", "-c",
                script, "sh", *spec["argv"]]
     limited = limit_argv(command, spec.get("memory", "4g"), spec.get("cpus", "2"))
-    return limited, scope_environment() if limited is not command else {}
+    env = scope_environment() if limited is not command else {}
+    proxies_up(spec, command, env, limited)  # both: without --expand-environment, limit_argv writes each $ as $$
+    return limited, env
 
 
 def watched(script: str) -> str:
@@ -276,9 +284,7 @@ def collect(spec: dict, binary: list, skipped: list, masks=()) -> None:
     receipts = logs / f"{member}.jsonl"
     if logs.is_symlink() or not os.path.lexists(receipts) or not stat.S_ISREG(os.lstat(receipts).st_mode):
         return
-    target = Path(spec["log_dir"])
-    target.mkdir(parents=True, exist_ok=True)
-    run.merge_log(receipts, target / f"{member}.jsonl", masks)
+    run.merge_log(receipts, Path(spec["log_dir"]) / f"{member}.jsonl", masks)  # its folder made without a link
 
 
 # ---------------------------------------------------------------- network = egress (the run path)
@@ -288,14 +294,19 @@ def collect(spec: dict, binary: list, skipped: list, masks=()) -> None:
 # 127.0.0.1:3128 to that socket (ctl/ is /run/wouf in both, read-only in the bot's), and only loopback goes around
 # it, as in a container run (teamlib.engine.EGRESS_ENV).
 EGRESS: list = []  # this run's allowlist and proxy (teamlib.engine.egress_prepare), for stage in the same process
-PROXY: list = []  # the running proxy's process, in the supervisor, from launch to collect
+PROXY: list = []  # the running proxies' processes, in the supervisor, from launch to collect
 SOCKET, PROGRAM = "egress.sock", "egress_proxy.py"
 BOT_PROXY = {name: value.replace("//proxy:", "//127.0.0.1:") for name, value in engine.EGRESS_ENV.items()}
-# The relay, before the run script, waited for until it listens (/proc/net/tcp: the port in hex, 0A listening).
-RELAY = (f"python3 -I /run/wouf/{PROGRAM} --relay /run/wouf/{SOCKET} --bind 127.0.0.1 --port {engine.EGRESS_PORT} "
-         "</dev/null >/dev/null 2>&1 &\n"
-         f"i=0; while [ $i -lt 100 ] && ! grep -q ':{engine.EGRESS_PORT:04X} 00000000:0000 0A' /proc/net/tcp; "
-         "do i=$((i+1)); sleep 0.1; done\n")
+def relay(sock: str, port: int) -> str:
+    """The relay of a port on the bot's loopback to a socket in ctl/, before the run script, waited for until it
+    listens (/proc/net/tcp: the port in hex, 0A listening)."""
+    return (f"python3 -I /run/wouf/{PROGRAM} --relay /run/wouf/{sock} --bind 127.0.0.1 --port {port} "
+            "</dev/null >/dev/null 2>&1 &\n"
+            f"i=0; while [ $i -lt 100 ] && ! grep -q ':{port:04X} 00000000:0000 0A' /proc/net/tcp; "
+            "do i=$((i+1)); sleep 0.1; done\n")
+
+
+RELAY = relay(SOCKET, engine.EGRESS_PORT)
 # In the proxy's sandbox: the proxy until the supervisor's end of its stdin closes (collect, or the supervisor was
 # killed), then TERM, on which the proxy removes its socket. Nothing is ever written to that stdin; fd 3 keeps it,
 # since a background list reads /dev/null.
@@ -304,6 +315,27 @@ LIFELINE = ('exec 3<&0\npython3 -I "$0" "$@" </dev/null 3<&- & p=$!\n'
 # Of /etc, the proxy sees HOST_ETC and the resolver's configuration.
 PROXY_ETC = ("resolv.conf", "gai.conf", "host.conf")
 PROXY_WAIT = 20
+# proxies_end: the seconds a proxy has to end once its stdin is closed, then its sandbox is killed through the pid
+# bwrap gave on --info-fd (INFO: its read end, by bwrap's pid), its init and with it all inside, then bwrap's group.
+PROXY_END = 10
+INFO: dict = {}
+
+# [egress] keys = proxy (step 4 of docs/plans/KEY-PROXY.md): the key proxy, the project's copy named in [egress]
+# key_proxy, in a second sandbox beside the egress proxy's, sharing this computer's network like it and listening on
+# ctl/key.sock; a second relay in the bot's sandbox takes 127.0.0.1:8080 there. The routed real key reaches it on its
+# stdin only; the bot gets the route's dummy (teamlib.keyroute.key_split) and the base URL.
+KEY_SOCKET, KEY_PROGRAM, KEY_PORT = "key.sock", "key_proxy.py", 8080
+KEY_ADDRESS = f"127.0.0.1:{KEY_PORT}"
+KEY_RELAY = relay(KEY_SOCKET, KEY_PORT)
+KEY_PROXY: list = []  # this run's proxy list (keys, routes, requests), from key_start to proxy_down
+# The key proxy's own start, not LIFELINE: Python in place of sh, so the supervisor's pipe is its stdin, the keys
+# first and then held open; its EOF (collect, or the supervisor's end) ends the proxy, which removes its socket.
+KEY_START = 'exec python3 -I "$0" "$@"\n'
+# Each proxy sandbox by its program in ctl/: its socket there, its raw log in egress/, its log in the stage, the
+# line it says once it listens, its start script and its name in a message.
+SANDBOXES = {PROGRAM: (SOCKET, "proxy.log", "egress.log", engine.EGRESS_READY, LIFELINE, "egress proxy"),
+             KEY_PROGRAM: (KEY_SOCKET, "key-proxy.log", "key-proxy.log", "key-proxy: listening", KEY_START,
+                           "key proxy")}
 
 
 def egress_chosen(egress: dict) -> dict:
@@ -318,79 +350,235 @@ def egress_stage(stage_dir: Path) -> dict:
     run.json as container mode does (egress.private), which teamlib.engine.egress_end leaves alone in bwrap mode."""
     if not EGRESS:
         return {}
-    source = Path(EGRESS[0]["source"])
-    if source.is_symlink() or not source.is_file():
-        die(f"the egress proxy {visible(str(source))} is not a regular file; name egress_proxy.py in [egress] proxy")
-    put(stage_dir / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
+    source = EGRESS[0]["source"]  # the path the run's check gave; opened again only through egress_proxy_text
+    program = egress_proxy_text(source)
+    if program is None:
+        die(f"the egress proxy {visible(source)} is not a regular file; name egress_proxy.py in [egress] proxy")
+    put(stage_dir / "ctl" / PROGRAM, program)
     lists = {"allow": list(EGRESS[0]["allow"]), "private": list(EGRESS[0].get("private", []))}
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
 
 
 def egress_launch(spec: dict, script: str) -> tuple[str, list[str]]:
-    """With network = egress: the proxy started, then the script with the relay first and the bot's proxy
-    variables; the script as it is without."""
+    """With network = egress: the script with the relay first and the bot's proxy variables; with keys = proxy also
+    the key proxy's relay and the base URL, and NO_PROXY naming the key proxy's host. The script as it is without."""
     if not spec.get("bwrap_egress"):
         return script, []
-    proxy_up(spec)
-    return RELAY + script, [arg for name, value in BOT_PROXY.items() for arg in ("--setenv", name, value)]
+    variables = dict(BOT_PROXY)
+    if KEY_PROXY:
+        script = KEY_RELAY + script
+        variables.update(key_variables(KEY_PROXY[0]["routes"][0]))
+    return RELAY + script, [arg for name, value in variables.items() for arg in ("--setenv", name, value)]
 
 
-def proxy_argv(spec: dict) -> list[str]:
-    """The proxy's sandbox: its own namespaces but this computer's network, no variable, the host's programs and
+def key_variables(route: dict) -> dict:
+    """The bot's NO_PROXY and no_proxy with the key proxy's host added where it is not named (an http:// base URL
+    must not go to :3128), and the route's base URL at the key proxy's address."""
+    host = KEY_ADDRESS.rsplit(":", 1)[0]
+    near = {name: BOT_PROXY[name] + ("" if host in BOT_PROXY[name].split(",") else f",{host}")
+            for name in ("NO_PROXY", "no_proxy")}
+    return {**near, **keyroute.base_url(route, KEY_ADDRESS)}
+
+
+def key_start(spec: dict, proxy: dict) -> str:
+    """teamlib.keyroute.START["bwrap"]: the key proxy's program into ctl/ and its proxy list kept for launch, which
+    starts it once the end check has seen the bot's final environment and argv (proxies_up); nothing starts here.
+    The address the bot reaches it at, through its relay."""
+    if not spec.get("bwrap_egress"):
+        keyroute.refuse(spec["runner"], "needs the egress proxy's sandbox beside its own (network = egress)")
+    program = egress_proxy_text(proxy["program"])
+    if program is None:
+        keyroute.refuse(spec["runner"], f"needs the key proxy: {visible(proxy['program'])} is not a regular file")
+    put(Path(spec["stage"]) / "ctl" / KEY_PROGRAM, program)
+    KEY_PROXY[:] = [proxy]
+    return KEY_ADDRESS
+
+
+keyroute.START["bwrap"] = key_start
+
+
+def proxies_up(spec: dict, command: list[str], env: dict, limited=()) -> None:
+    """With network = egress, before the bot's sandbox: with keys = proxy the end check on the bot's final
+    environment and argv (as built and as limit_argv gave it) and on the key proxy's argv, then the key proxy with
+    its keys on stdin; then the egress proxy. Any abort after the key proxy's start (a refusal or an error) ends both
+    and removes their sockets."""
+    if not spec.get("bwrap_egress"):
+        return
+    if KEY_PROXY:
+        keyroute.model_host_closed(spec, spec["bwrap_egress"]["allow"])  # no way to the model past the relay
+        keyroute.end_check(spec, KEY_PROXY[0]["keys"], {}, {}, wrapped(spec, command, env, limited))
+    try:
+        if KEY_PROXY:
+            keys = KEY_PROXY[0]["keys"]
+            proxy_up(spec, KEY_PROGRAM, "".join(f"{name}={value}\n" for name, value in keys.items()) + "\n")
+        proxy_up(spec)
+    except BaseException:
+        proxy_down(spec)
+        raise
+
+
+def wrapped(spec: dict, command: list[str], env: dict, limited=()) -> list[tuple[str, str]]:
+    """(place, text) of what launch built around the bot, for the end check: each --setenv of the bot's sandbox
+    (PATH, the proxy variables, the base URL) and the environment it is started with, every word of its argv (the
+    run script with the relays) before and after limit_argv, and the key proxy sandbox's argv. A command without
+    its script refuses the run."""
+    cut = next((i for i in range(len(command)) if command[i:i + 3] == ["--", "sh", "-c"]), None)
+    if cut is None:
+        keyroute.refuse(spec["key_proxy"]["runner"], "cannot check what reaches the bot: no -- sh -c in its sandbox")
+    places = [("the bot's environment", f"{command[i + 1]}={command[i + 2]}") for i in range(cut)
+              if command[i] == "--setenv"]
+    places += [("the bot's environment", f"{name}={value}") for name, value in env.items()]
+    places += [("the bot's argv", word) for word in [*command, *limited]]
+    return places + [("the key proxy's argv", word) for word in proxy_argv(spec, KEY_PROGRAM)]
+
+
+def proxy_argv(spec: dict, program: str = PROGRAM) -> list[str]:
+    """A proxy's sandbox: its own namespaces but this computer's network, no variable, the host's programs and
     resolver read-only, ctl/ writable at /run/wouf for the socket with the program in it read-only. Its socket is
-    /run/wouf/egress.sock there, whatever the length of the stage's host path (AF_UNIX takes 108 bytes). No
-    --die-with-parent: LIFELINE ends it, so that its socket goes too."""
+    /run/wouf/<socket> there, whatever the length of the stage's host path (AF_UNIX takes 108 bytes). No
+    --die-with-parent: its start script ends it on the EOF of its stdin, so that its socket goes too."""
     ctl, inside = os.path.join(spec["stage"], "ctl"), BINDS["ctl"][0]
-    program = f"{inside}/{PROGRAM}"
     disable = ["--disable-userns"] if bwrap_version() >= DISABLE_USERNS else []
     etc = [arg for name in PROXY_ETC if os.path.exists(f"/etc/{name}") for arg in ("--ro-bind", f"/etc/{name}",
                                                                                    f"/etc/{name}")]
-    allow = [arg for host in spec["bwrap_egress"]["allow"] for arg in ("--allow", host)]
-    allow += [arg for pair in spec["bwrap_egress"].get("private", []) for arg in ("--private", pair)]
     return [shutil.which("bwrap") or "bwrap", "--unshare-all", "--share-net", "--unshare-user", "--clearenv",
             "--new-session", "--cap-drop", "ALL", *disable, *host_mounts(), *etc, *PRIVATE, "--bind", ctl, inside,
-            "--ro-bind", os.path.join(ctl, PROGRAM), program, "--chdir", "/", "--setenv", "PATH", INSIDE_PATH, "--",
-            "sh", "-c", LIFELINE, program, "--unix", f"{inside}/{SOCKET}", *allow]
+            "--ro-bind", os.path.join(ctl, program), f"{inside}/{program}", "--chdir", "/", "--setenv", "PATH",
+            INSIDE_PATH, "--", "sh", "-c", SANDBOXES[program][4], f"{inside}/{program}", *proxy_args(spec, program)]
 
 
-def proxy_up(spec: dict) -> None:
-    """The proxy started and listening before the bot's sandbox is: its output (its banner and one line per
-    connection) into egress/proxy.log, an empty environment, nothing on its stdin."""
+def proxy_args(spec: dict, program: str) -> list[str]:
+    """The egress proxy's: its socket, the allowlist and the private pairs. The key proxy's: its socket, the routes
+    (PREFIX=HOST,HEADER,KEYNAME,PATH...: names only, the key comes on stdin) and the request cap of [budget]
+    requests_per_run."""
+    inside = BINDS["ctl"][0]
+    if program == KEY_PROGRAM:
+        proxy = KEY_PROXY[0]
+        routes = [arg for r in proxy["routes"] for arg in
+                  ("--route", ",".join([f"{r['prefix']}={r['host']}", r["header"], r["key"], *r["paths"]]))]
+        cap = ["--max-requests", str(proxy["requests"])] if proxy.get("requests") else []
+        return ["--key-unix", f"{inside}/{KEY_SOCKET}", *routes, *cap]
+    allow = [arg for host in spec["bwrap_egress"]["allow"] for arg in ("--allow", host)]
+    allow += [arg for pair in spec["bwrap_egress"].get("private", []) for arg in ("--private", pair)]
+    return ["--unix", f"{inside}/{SOCKET}", *allow]
+
+
+def proxy_up(spec: dict, program: str = PROGRAM, stdin: str = "") -> None:
+    """A proxy started and listening before the bot's sandbox is: its output (its banner and one line per
+    connection or request) into its raw log in egress/, an empty environment, on its stdin only `stdin` (the key
+    proxy's keys; the pipe stays open). bwrap says the pid of the sandbox's init on --info-fd, for proxies_end."""
     at = Path(spec["stage"])
-    sock, raw = at / "ctl" / SOCKET, at / "egress" / "proxy.log"
-    sock.unlink(missing_ok=True)
-    with raw.open("w", encoding="utf-8") as log:
-        PROXY[:] = [subprocess.Popen(proxy_argv(spec), env={}, stdin=subprocess.PIPE, stdout=log,
-                                     stderr=subprocess.STDOUT, start_new_session=True)]
+    socket_name, log_name, _, ready, _, name = SANDBOXES[program]
+    raw = at / "egress" / log_name
+    (at / "ctl" / socket_name).unlink(missing_ok=True)
+    argv, (info, write) = proxy_argv(spec, program), os.pipe()
+    os.set_blocking(info, False)
+    try:
+        with raw.open("w", encoding="utf-8") as log:
+            PROXY.append(subprocess.Popen([argv[0], "--info-fd", str(write), *argv[1:]], env={}, stdin=subprocess.PIPE,
+                                          stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                          pass_fds=(write,)))
+    except BaseException:
+        os.close(info)
+        raise
+    finally:
+        os.close(write)
+    INFO[PROXY[-1].pid] = info
+    feed(PROXY[-1], stdin)
     deadline = time.monotonic() + PROXY_WAIT
-    while engine.EGRESS_READY not in raw.read_text(encoding="utf-8", errors="replace"):
-        if time.monotonic() > deadline or PROXY[0].poll() is not None:
-            said = visible(raw.read_text(encoding="utf-8", errors="replace").strip())[-300:]
-            proxy_down(spec)
-            die(f"the egress proxy did not start: {said}")
+    while ready not in raw.read_text(encoding="utf-8", errors="replace"):
+        if time.monotonic() > deadline or PROXY[-1].poll() is not None:
+            proxy_failed(spec, raw, name)
         time.sleep(0.1)
 
 
+def feed(proc: subprocess.Popen, text: str) -> None:
+    """`text` on the proxy's stdin, which stays open; a proxy that ended already is left to proxy_up's wait."""
+    if not text:
+        return
+    try:
+        proc.stdin.write(text.encode())
+        proc.stdin.flush()
+    except OSError:
+        pass
+
+
+def proxy_failed(spec: dict, raw: Path, name: str) -> None:
+    """A proxy that did not start: both proxies ended, then the run stops with the end of its log, masked."""
+    masks = [value for proxy in KEY_PROXY for value in proxy["keys"].values()]
+    said = visible(mask_secrets(raw.read_text(encoding="utf-8", errors="replace").strip(), masks))[-300:]
+    proxy_down(spec)
+    die(f"the {name} did not start: {said}")  # masked whole, then cut: no key is cut in two
+
+
 def proxy_down(spec: dict, masks=()) -> None:
-    """The proxy ended (its stdin closed; its process group killed 10 s later), its socket gone, and its log into
-    egress.log, masked; the raw one is removed. No-op without egress."""
+    """The proxies ended (their stdin closed; one still there PROXY_END s later killed), their sockets gone,
+    and each log into the stage (egress.log, key-proxy.log), masked, the key proxy's keys included; the raw ones are
+    removed. No-op without egress."""
     if not spec.get("bwrap_egress"):
         return
+    masks = [*masks, *(value for proxy in KEY_PROXY for value in proxy["keys"].values())]
+    KEY_PROXY.clear()
+    proxies_end()
+    at = Path(spec["stage"])
+    for socket_name, log_name, kept, *_ in SANDBOXES.values():
+        (at / "ctl" / socket_name).unlink(missing_ok=True)
+        raw = at / "egress" / log_name
+        if raw.is_file() and not raw.is_symlink():
+            lines = [line for line in raw.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+            put(at / kept, mask_secrets("".join(f"{line}\n" for line in lines), masks))
+            raw.unlink()
+
+
+def proxy_down_said(spec: dict, masks=()) -> None:
+    """proxy_down in teamlib.run.supervise's failure path: an error in it is said, masked, and not raised, so the
+    clean-up after it (result.json, the lead log, the release, the record) still runs, with the run's own reason."""
+    masks, reason = [*masks, *(value for proxy in KEY_PROXY for value in proxy["keys"].values())], LAST_ERROR[0]
+    try:
+        proxy_down(spec, masks)
+    except BaseException as error:  # the run's own error is raised after the clean-up
+        LAST_ERROR[0] = reason
+        said = visible(mask_secrets(f"{type(error).__name__}: {error}", masks))[:300]
+        try:  # a stderr that cannot be written (full, closed) does not stop the clean-up either
+            say(f"team: the proxies of this run did not end cleanly: {said}", err=True)
+        except (OSError, ValueError):
+            pass
+
+
+def proxies_end() -> None:
+    """Every running proxy's stdin closed at once, then each waited for; one still there PROXY_END s later is killed:
+    its sandbox's init (the pid from --info-fd; the sandbox has a session of its own), then bwrap's process group."""
     for proc in PROXY:
-        proc.stdin.close()
         try:
-            proc.wait(10)
+            proc.stdin.close()
+        except OSError:
+            pass
+    for proc in PROXY:
+        try:
+            proc.wait(PROXY_END)
         except subprocess.TimeoutExpired:
+            sandbox_kill(INFO.get(proc.pid))
             signal_group(proc.pid, 9)
             proc.wait()
+    for info in INFO.values():
+        os.close(info)
+    INFO.clear()
     PROXY.clear()
-    at = Path(spec["stage"])
-    (at / "ctl" / SOCKET).unlink(missing_ok=True)
-    raw = at / "egress" / "proxy.log"
-    if raw.is_file() and not raw.is_symlink():
-        lines = [line for line in raw.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
-        put(at / "egress.log", mask_secrets("".join(f"{line}\n" for line in lines), masks))
-        raw.unlink()
+
+
+def sandbox_kill(info: int | None) -> None:
+    """The sandbox's init killed, by the pid bwrap wrote on --info-fd ("child-pid"), when it wrote one: the kernel
+    then kills everything in its PID namespace. bwrap is still there, so that pid is still its child's."""
+    try:
+        said = os.read(info, 4096) if info is not None else b""
+    except OSError:
+        said = b""
+    found = re.search(rb'"child-pid": *(\d+)', said)
+    if found:
+        try:
+            os.kill(int(found.group(1)), 9)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 # ---------------------------------------------------------------- the bot lifecycle (teamlib.engine, engine.BOX)
@@ -404,19 +592,191 @@ def bot_command(ini, action: str, member: str, decl: dict, rest: list[str]) -> N
     {"create": create, "stop": stop, "inspect": inspect, "login": login}[action](ini, member, decl, rest)
 
 
-def make_box(member: str) -> Path:
-    """env/<member>/box, the bot's /bot, readable by this user only; logs/ next to it."""
-    box = env_dir() / member / "box"
-    (env_dir() / member / "logs").mkdir(parents=True, exist_ok=True)
-    box.mkdir(mode=0o700, exist_ok=True)
-    box.chmod(0o700)
-    return box
+def make_box(member: str, mode: str | None = None, runner: str = "-") -> Path:
+    """env/<member>/box, the bot's /bot, readable by this user only; logs/ next to it. Its key mode is fixed before
+    the box's own mkdir (box_born); with mode, a box of another mode refuses the run. Without (a login), a new box
+    is born a bot's: the CLI keeps its sign-in there."""
+    try:  # from the team folder down, never through a link (os.mkdir with dir_fd, folders opened O_NOFOLLOW)
+        mkdir_below(team_dir(), ("env", member, "logs"))
+        box_birth(member, mode, runner)
+        mkdir_below(team_dir(), ("env", member, "box"), 0o700)
+    except OSError as error:
+        die(visible(f"env/{member}: not made: {error.strerror or error} (links are not followed)"))
+    return env_dir() / member / "box"
+
+
+# The key mode of a box (decided 2026-12-17, #247): two runs of one member with different key modes cannot share a
+# box; changing the mode needs team bot reset. env/<member>/box-mode, beside the box and outside every sandbox's
+# binds (no bot can write or change it), holds "bot" or "proxy". It is fixed when the box is born, before the box's
+# own mkdir: written whole under a name of its own (O_CREAT | O_EXCL | O_NOFOLLOW), then put in place with link(),
+# which fails when one is there; a run that loses that race reads the winner's mode. Every run, of either kind,
+# compares it with its own key plan before it stages anything (keyroute.key_plan through keyroute.BOX), where it
+# makes the box, and again at its launch. A box without one (from before) counts as "bot". Nothing in the box is
+# read, and team bot reset archives env/<member>, box and mode together.
+#
+# Reset and launch are serialized per member, one boundary (round 4 of #247): env/.locks/<member>, an fcntl lock,
+# so a crash frees it. A run holds it shared from the moment it resolves the box (box_kept) until its sandbox's
+# process group is registered in result.json: team run until its supervisor says running, the supervisor from
+# before that until the launch. team bot reset and team bot remove take it exclusive, then stop the member's runs
+# and refuse while one of its process groups is still there. Runs never wait for each other; nothing else takes it.
+LOCKS = ".locks"  # env/.locks/<member>: the lock of reset against launch
+LOCK_WAIT = 60  # s a reset waits for runs between their box check and their launch, and a run for a reset
+HELD: dict = {}  # member: the descriptor of this process's lock
+
+
+def box_lock(member: str, exclusive: bool = False) -> None:
+    """member's lock, shared for a run, exclusive for a reset or remove; held by this process until box_unlock or
+    its end. Taken once per process; one not got within LOCK_WAIT s refuses, naming what holds it."""
+    if member in HELD:
+        return
+    try:  # from the team folder down, never through a link
+        mkdir_below(team_dir(), ("env", LOCKS), 0o700)
+        folder = folder_below(team_dir(), ("env", LOCKS), False)
+        try:
+            fd = os.open(member, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
+        finally:
+            os.close(folder)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise OSError("not a regular file")
+    except OSError as error:
+        die(visible(f"env/{LOCKS}/{member}: not opened: {error.strerror or error} (links are not followed)"))
+    deadline = time.monotonic() + LOCK_WAIT
+    while not box_try(fd, exclusive):
+        if time.monotonic() > deadline:
+            os.close(fd)
+            die(f"{member}: a reset of it is under way; run it again when that is done" if not exclusive else
+                f"{member}: a run of it is between its box check and its launch, or a login of it runs; "
+                "reset it again when that is done")
+        time.sleep(0.1)
+    HELD[member] = fd
+
+
+def box_try(fd: int, exclusive: bool) -> bool:
+    """Whether the lock on fd was got now."""
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def box_unlock(member: str) -> None:
+    """member's lock let go by this process (its run's process group is registered, or its supervisor runs)."""
+    fd = HELD.pop(member, None)
+    if fd is not None:
+        os.close(fd)
+
+
+def box_reset(ini, member: str) -> None:
+    """What team bot reset and team bot remove do first in bwrap mode: member's lock taken exclusive (after any run
+    between its box check and its launch), the member's runs stopped as before, and a refusal while one of their
+    process groups is still there. The lock is held until the command ends."""
+    box_lock(member, exclusive=True)
+    engine.bot_command(ini, "stop", member, [])
+    box_quiet(member)
+
+
+def box_quiet(member: str) -> None:
+    """A reset's or remove's refusal while a process group of member's runs is still there, a few seconds after
+    team bot stop: its box and files stay."""
+    deadline = time.monotonic() + 5
+    while True:
+        groups = [result["group"] for result in map(read_json, (env_dir() / member / "tasks").glob("*/result.json"))
+                  if result.get("state") == "running" and isinstance(result.get("group"), int)
+                  and signal_group(result["group"], 0)]
+        if not groups or time.monotonic() > deadline:
+            break
+        time.sleep(0.2)
+    if groups:
+        die(f"{member}: a run's sandbox is still there (process group {groups[0]}); its box and files stay: "
+            f"stop it, then reset again")
+
+
+BOX_MODE = "box-mode"
+KEY_MODES = ("bot", "proxy")
+
+
+def box_mode(member: str) -> str | None:
+    """The key mode of member's box (BOX_MODE, read without a link); "bot" for a box without one; None for neither.
+    A mode file that is not a regular file or holds anything else is an OSError."""
+    text = read_below(team_dir(), ("env", member, BOX_MODE))  # from the team folder down, no link followed
+    if text is None:
+        return "bot" if os.path.lexists(env_dir() / member / "box") else None
+    if text.strip() not in KEY_MODES:
+        raise OSError(f"env/{member}/{BOX_MODE} holds no key mode")
+    return text.strip()
+
+
+def box_birth(member: str, mode: str | None, runner: str) -> None:
+    """Before the box's own mkdir: its key mode fixed (mode, or "bot" for a login's), and with mode a box of
+    another mode refused."""
+    born = box_born(member, mode or "bot")
+    if mode and born != mode:
+        box_refused(member, born, mode, runner)
+
+
+def box_born(member: str, mode: str) -> str:
+    """The key mode of member's box, fixed now when it has none written: mode for a new box, "bot" for an old box
+    without one; a run that loses the race gets the winner's."""
+    found = box_mode(member)
+    if not os.path.lexists(env_dir() / member / BOX_MODE):
+        box_settle(member, found or mode)
+    return box_mode(member) or found or mode
+
+
+def box_settle(member: str, mode: str) -> None:
+    """BOX_MODE put in place whole: written under a name of this process, linked to BOX_MODE (no link followed, an
+    existing one kept: that run won), the own name removed."""
+    folder = folder_below(team_dir(), ("env", member), True)
+    own = f".{BOX_MODE}.{os.getpid()}.{os.urandom(4).hex()}"
+    try:
+        fd = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            sink(handle, f"{mode}\n")
+        try:
+            os.link(own, BOX_MODE, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+        except FileExistsError:
+            pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(own, dir_fd=folder)
+        os.close(folder)
+
+
+def box_kept(member: str, mode: str, runner: str) -> None:
+    """keyroute.BOX["bwrap"]: a run of member with key mode `mode` on a box of another mode is refused, before
+    anything is staged; no box yet: its stage gives the new one this mode. The run holds member's lock from here
+    (box_lock) until its process group is registered."""
+    box_lock(member)
+    box_check(member, mode, runner)
+
+
+def box_check(member: str, mode: str, runner: str) -> None:
+    """A box of member whose key mode is not mode refused (one that cannot be read too); no lock taken."""
+    try:
+        found = box_mode(member)
+    except OSError:
+        found = "unreadable"
+    if found and found != mode:
+        box_refused(member, found, mode, runner)
+
+
+vars(keyroute).setdefault("BOX", {})["bwrap"] = box_kept  # BOX also for a keyroute of before it (golden tests)
+
+
+def box_refused(member: str, found: str, mode: str, runner: str) -> None:
+    """The refusal of a run whose key mode is not its box's: names the modes and the reset, never a value."""
+    keys = {"bot": "the key in the bot", "proxy": "[egress] keys = proxy"}
+    die(f"{runner} on {member}: its box has key mode {found}, this run {mode} ({keys[mode]}); two runs of one member "
+        f"with different key modes cannot share a box, and a box used with the key in the bot may keep it: give "
+        f"{member} a new box first: team bot reset {member}")
 
 
 def create(ini, member: str, decl: dict, rest: list[str]) -> None:
     if decl.get("status", "active") not in ("active", "trial"):
         die(f"{member} is {decl.get('status')}; the human approves it first (set status: active)")
-    box = make_box(member)
+    box = make_box(member, "proxy" if keyroute.keys_on(ini) else "bot", runner_named(ini, decl))
     ensure_prefix(ini)
     lead_log("-", "done", f"created {member}")
     say(f"{display(ini, decl)} is ready: folder {box} (bwrap sandbox, seen as /bot)")
@@ -485,11 +845,34 @@ def inspect(ini, member: str, decl: dict, rest: list[str]) -> None:
                   + ("@" if path.is_symlink() else "/" if path.is_dir() else "") for path in found))
 
 
-def in_box(member: str, script: str, ctl: Path | None = None, **streams) -> subprocess.CompletedProcess:
+def runner_named(ini, decl: dict) -> str:
+    """The runner a refusal names: picked as a run picks it; "auto" where none is found (said nowhere)."""
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return engine.pick_runner(ini, decl.get("runner"))
+    except SystemExit:
+        return "auto"
+
+
+def in_box(member: str, script: str, ctl: Path | None = None, mode: str | None = None,
+           **streams) -> subprocess.CompletedProcess:
     """script in a sandbox on the bot's storage alone: box as /bot, HOME=/bot/home, its own passwd, no network and
     no variable of this computer's environment but TERM. With ctl (a started proxy's ctl/, read-only at /run/wouf),
-    the relay first and the proxy's variables, as in an egress run: still no network of its own."""
-    box = make_box(member)
+    the relay first and the proxy's variables, as in an egress run: still no network of its own. With mode, a box
+    of another key mode refuses (make_box). It holds member's lock (shared, like a run) from the box check until
+    its sandbox ends, so a reset waits for it and cannot give member a new box under it (a login has no process
+    group a reset could stop); a lock this process held before stays held."""
+    taken = member not in HELD
+    box_lock(member)
+    try:
+        return boxed(make_box(member, mode, "login" if mode else "-"), script, ctl, streams)
+    finally:
+        if taken:
+            box_unlock(member)
+
+
+def boxed(box: Path, script: str, ctl: Path | None, streams: dict) -> subprocess.CompletedProcess:
+    """in_box's sandbox on box, run to its end."""
     with tempfile.TemporaryDirectory() as etc:
         put(Path(etc) / "passwd", f"bot:x:{os.getuid()}:{os.getgid()}:bot:/bot/home:/bin/sh\n")
         put(Path(etc) / "group", f"bot:x:{os.getgid()}:\n")
@@ -518,14 +901,15 @@ def login_proxy(ini, member: str, runner: str, stage: Path) -> dict | None:
     """The proxy of a login: [egress] proxy into ctl/, and of the network only the runner's model and login hosts
     ([egress] needs.<runner>, else the built-in list of its CLI), never [egress] allow; None without [egress] proxy,
     and the login then has no network. The box never shares this computer's network (FLAGS)."""
-    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
-    if source is None:
+    proxy = get(ini, "egress", "proxy")
+    program = egress_proxy_text(proxy)
+    if program is None:
         said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
                 else "no [egress] proxy")
         say(f"team: {said}: the login of {member} has no network; a runner that signs in online needs "
             "the egress proxy (egress_proxy.py of the catalog's egress-proxy tool, named in [egress] proxy)", err=True)
         return None
-    put(stage / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
+    put(stage / "ctl" / PROGRAM, program)
     allow = engine.egress_needs(ini, runner)
     say(f"team: the login of {member} reaches: {' '.join(allow) or 'nothing but the proxy'}"
         + ("" if allow else f"; name its hosts in [egress] needs.{runner}"), err=True)
@@ -534,10 +918,11 @@ def login_proxy(ini, member: str, runner: str, stage: Path) -> dict | None:
 
 def login(ini, member: str, decl: dict, rest: list[str]) -> None:
     """The runner's login, interactive, in a sandbox on the bot's own storage; the login stays there and never
-    reaches this computer. Then its login_check, the same way."""
+    reaches this computer. Then its login_check, the same way. A sign-in is a bot's: never on a proxy box."""
+    runner = engine.pick_runner(ini, decl.get("runner"))
+    box_check(member, "bot", runner)  # early, no lock; in_box checks again under the lock where it makes the box
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         die(f"'team bot login {member}' needs a person: run it in your own terminal, not through an agent")
-    runner = engine.pick_runner(ini, decl.get("runner"))
     command = get(ini, f"runner.{runner}", "login")
     if not engine.uses_login(ini, runner) or not command:
         die(f"[runner.{runner}] needs auth = login and a login command for this")
@@ -552,12 +937,15 @@ def login(ini, member: str, decl: dict, rest: list[str]) -> None:
             if spec["bwrap_egress"]:
                 proxy_up(spec)  # inside the try: an interrupt while it starts still ends it
             ctl = stage / "ctl" if spec["bwrap_egress"] else None
-            done = in_box(member, f'mkdir -p "$HOME" && {command}', ctl=ctl)
+            done = in_box(member, f'mkdir -p "$HOME" && {command}', ctl=ctl, mode="bot")
         finally:
             proxy_down(spec)  # its log masked by the sinks, which bin/team gave every stored value
             kept = stage / "egress.log"
             if kept.is_file():
-                put(env_dir() / member / "logs" / "login-egress.log", kept.read_text(encoding="utf-8"))
+                try:  # from the team folder down, never through a link or into a FIFO
+                    put_below(team_dir(), ("env", member, "logs", "login-egress.log"), kept.read_text(encoding="utf-8"))
+                except OSError as error:
+                    say(visible(f"login-egress.log of {member} not written: {error.strerror or error}"), err=True)
     ok = engine.login_check(ini, member, runner)
     lead_log("-", "done" if done.returncode == 0 and ok is not False else "failed", f"login {member} ({runner})")
     say(f"{display(ini, decl)}: login {'done' if ok else 'not confirmed' if ok is None else 'missing'}")
@@ -696,13 +1084,14 @@ def build_lines(ini, lines: list[str], new: Path, skipped: list[str], log: list[
 def build_proxy(ini, lines: list[str], stage: Path) -> dict | None:
     """The proxy of a build: [egress] proxy into ctl/, the list [egress] allow plus the install hosts; None without
     [egress] proxy (the lines then have no network at all)."""
-    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
-    if source is None:
+    proxy = get(ini, "egress", "proxy")
+    program = egress_proxy_text(proxy)
+    if program is None:
         said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
                 else "no [egress] proxy")
         say(f"team: {said}: the prefix build has no network", err=True)
         return None
-    put(stage / "ctl" / PROGRAM, source.read_text(encoding="utf-8"))
+    put(stage / "ctl" / PROGRAM, program)
     allow = engine.egress_base(ini)
     allow += [host for host in install_hosts(lines) if host not in allow]
     say(f"team: the prefix build reaches: {' '.join(allow) or 'nothing but the proxy'}", err=True)

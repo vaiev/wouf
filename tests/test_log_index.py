@@ -370,6 +370,54 @@ class LogIndexTest(unittest.TestCase):
                 self.assertEqual(build.call_count, 1)
 
 
+class IndexLockTest(unittest.TestCase):
+    """index() checks, removes and rebuilds .index.sqlite under an exclusive flock on the log folder (T-39)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.logs, store = root / "logs", root / "store"
+        store.mkdir()
+        caller = {k: v for k, v in os.environ.items() if not k.startswith("WOUF_")}
+        self.env = dict(caller, WOUF_LOG_DIR=str(self.logs), WOUF_SECRET_DIR=str(store), WOUF_SECRET_BACKEND="file",
+                        WOUF_MASK="[]")
+        fixture(self.logs)
+        self.root = root
+
+    def find(self):
+        return subprocess.Popen([sys.executable, str(LOG), "find", "invoice", "--limit", "1"], env=self.env,
+                                cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def answered(self, search):
+        out, err = search.communicate(timeout=60)
+        self.assertEqual((search.returncode, err), (0, ""))
+        self.assertIn("invoice migration", out)
+
+    def test_a_search_waits_while_the_lock_is_held(self):
+        import fcntl
+        lock = os.open(self.logs, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        search = self.find()
+        self.addCleanup(lambda: search.kill() if search.poll() is None else None)
+        time.sleep(1.5)
+        self.assertIsNone(search.poll(), "the search went on while the lock was held")
+        self.assertFalse((self.logs / ".index.sqlite").exists(), "the cache was built while the lock was held")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        self.answered(search)
+
+    def test_searches_on_a_stale_index_all_answer(self):
+        self.answered(self.find())
+        for n in range(3):
+            with (self.logs / "worker.jsonl").open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(dict(t="2026-12-17T09:00:00+00:00", who="worker", task=f"T-x{n}",
+                                             outcome="done", signal="invoice migration", ref="", cost="")) + "\n")
+            searches = [self.find() for _ in range(4)]
+            for search in searches:
+                self.answered(search)
+
+
 def benchmark(path):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)

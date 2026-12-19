@@ -1,0 +1,26 @@
+# WOUF
+
+> Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.
+
+## Start
+
+- [Overview](https://wouf.dev/docs.md): What WOUF is, in plain words, and where to go next.
+- [Getting started](https://wouf.dev/docs-getting-started.md): What you need, the one sentence that sets the team up, and your first steps.
+- [The first ten minutes](https://wouf.dev/docs-first-ten-minutes.md): A guided first try: the demo without a model, then a first task.
+
+## Understand
+
+- [Method](https://wouf.dev/docs-method.md): How the team works: one lead, a brief, a fresh review, and your yes where it counts.
+- [Safety](https://wouf.dev/docs-safety.md): Where the bots run, what they can reach, and where your data goes.
+- [Limits](https://wouf.dev/docs-limits.md): The known gaps, one by one.
+
+## Reference
+
+- [Sources](https://wouf.dev/docs-sources.md): Each claim in this guide, with the file that backs it and, where there is one, the test that checks it.
+- [Changelog](https://wouf.dev/changelog.md): What changed in each release.
+- [Contribute](https://wouf.dev/contribute.md): How to report a problem or send a change.
+
+## Optional
+
+- [The guide in one file](https://wouf.dev/llms-full.txt): every page above except Sources, the changelog and Contribute.
+- [Source repository](https://github.com/vaiev/wouf)

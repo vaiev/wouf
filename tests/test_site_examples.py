@@ -102,12 +102,13 @@ class ExamplesPage(unittest.TestCase):
         for head, words in zip(heads, (('project lead', 'authority'), ('club',), ('company',), ('developer',))):
             for word in words:
                 self.assertIn(word, head)
-        # the jump row names the same four, in the same order
+        # the row above them names the same four, in the same order; all four are in the page without the script
+        self.assertNotIn(' hidden', ''.join(re.findall(r'<section class="band example"[^>]*>', html())))
         nav = page().one('nav', 'example-nav')
         self.assertEqual([a.attrs['href'] for a in nav.all('a')], ['#' + i for i in ORDER])
 
     def test_each_example_has_every_part(self):
-        docs_ids = set(re.findall(r'\bid="([^"]+)"', (SITE / 'docs.html').read_text(encoding='utf-8')))
+        docs_ids = lambda name: set(re.findall(r'\bid="([^"]+)"', (SITE / name).read_text(encoding='utf-8')))
         for section in examples():
             with self.subTest(example=section.attrs['id']):
                 self.assertIn('Illustrated scenario', section.one(cls='example-mark').text())
@@ -137,9 +138,11 @@ class ExamplesPage(unittest.TestCase):
                     self.assertGreaterEqual(len(list(part.all('li'))), 1, cls)
                 self.assertEqual(section.one(cls='example-own').one('h3').text(), 'What you must settle yourself')
                 self.assertIn('lead', section.one(cls='example-bots').text().lower())
-                docs = [a.attrs['href'] for a in section.all('a') if a.attrs.get('href', '').startswith('docs.html#')]
+                # one link into the guide, to the page that holds the section (the guide is one page for each part)
+                docs = [a.attrs['href'] for a in section.all('a') if re.match(r'docs[\w-]*\.html#', a.attrs.get('href', ''))]
                 self.assertEqual(len(docs), 1)
-                self.assertIn(docs[0].split('#', 1)[1], docs_ids)
+                page_name, anchor = docs[0].split('#', 1)
+                self.assertIn(anchor, docs_ids(page_name))
 
     def test_the_legal_frame_holds(self):
         text = ' '.join(page().one('main').text().split())
@@ -210,33 +213,58 @@ class ExamplesPage(unittest.TestCase):
         # site.js shows every line at once with reduced motion; the page does not hide lines on its own
         self.assertNotRegex(css, r'\.msg[^{]*\{[^}]*(?:opacity|visibility)')
 
-    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the jump row test')
-    def test_the_jump_row_marks_the_example_in_view(self):
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the row test')
+    def test_the_row_shows_one_example_at_a_time(self):
         script = r"""
 const assert = require('assert');
 const ids = %s;
-let y = 0;
-const heads = Object.fromEntries(ids.map((id, i) => [id, {getBoundingClientRect: () => ({top: 300 + i * 1000 - y})}]));
-const links = ids.map(id => ({attrs: {}, getAttribute(n) { return n === 'href' ? '#' + id : this.attrs[n]; },
-  setAttribute(n, v) { this.attrs[n] = v; }, removeAttribute(n) { delete this.attrs[n]; }}));
-const handlers = {};
-global.document = {querySelector: s => s === '.example-nav' ? {querySelectorAll: () => links} : null,
-  getElementById: id => heads[id], documentElement: {scrollHeight: 4600}};
-global.matchMedia = () => ({matches: false});
+let calm = false, restarts = [];
+const inner = {id: 'club-h'};
+const sections = Object.fromEntries(ids.map(id => [id, {id, hidden: false, contains: n => id === 'club' && n === inner,
+  querySelector: s => s === '[data-demo-restart]' ? {click: () => restarts.push(id)} : null}]));
+const links = ids.map(id => ({attrs: {}, handlers: {}, textContent: ' ' + id + ' ', getAttribute(n) { return n === 'href' ? '#' + id : this.attrs[n]; },
+  setAttribute(n, v) { this.attrs[n] = v; }, removeAttribute(n) { delete this.attrs[n]; },
+  addEventListener(n, f) { this.handlers[n] = f; }}));
+const nav = {attrs: {}, querySelectorAll: () => links, setAttribute(n, v) { this.attrs[n] = v; }};
+const handlers = {}, replaced = [];
+let scrolled = 0;
+inner.scrollIntoView = () => { scrolled++; };
+const status = {textContent: ''};
+global.document = {querySelector: s => s === '.example-nav' ? nav : null,
+  getElementById: id => sections[id] || (id === 'club-h' ? inner : id === 'example-status' ? status : null)};
+global.location = {hash: process.argv[2] || ''};
+global.history = {replaceState: (a, b, url) => replaced.push(url)};
+global.matchMedia = () => ({get matches() { return calm; }});
 global.addEventListener = (n, f) => { handlers[n] = f; };
-global.requestAnimationFrame = f => f();
-global.innerHeight = 800;
-Object.defineProperty(global, 'scrollY', {get: () => y});
 require(process.argv[1]);
-const at = top => { y = top; handlers.scroll(); return links.filter(l => l.attrs['aria-current']).map(l => l.getAttribute('href')); };
-assert.deepStrictEqual(at(0), ['#authority']);
-assert.deepStrictEqual(at(1300 - 200), ['#club']);
-assert.deepStrictEqual(at(2300 - 200), ['#company']);
-assert.deepStrictEqual(at(1300 - 400), ['#authority']);  // and back up again
-assert.deepStrictEqual(at(4600 - 800), ['#developer']);  // at the very bottom: the last one
+const shown = () => ids.filter(id => !sections[id].hidden);
+const marked = () => links.filter(l => l.attrs['aria-current']).map(l => [l.getAttribute('href'), l.attrs['aria-current']]);
+const first = (process.argv[2] || '').length > 2 ? process.argv[2].slice(1).replace('-h', '') : ids[0];  // '#%%' names nothing
+assert.deepStrictEqual(shown(), [first]);                 // one example shows: the one the address names, else the first
+assert.deepStrictEqual(marked(), [['#' + first, 'true']]);
+assert.deepStrictEqual(restarts, []);                     // the first one plays as site.js starts it
+let prevented = 0;
+links[2].handlers.click({preventDefault() { prevented++; }});
+assert.deepStrictEqual([shown(), marked(), restarts, replaced, prevented], [['company'], [['#company', 'true']], ['company'], ['#company'], 1]);
+assert.strictEqual(status.textContent, 'Showing: company');  // said to a screen reader
+links[2].handlers.click({preventDefault() {}});            // the same one again: nothing restarts
+assert.deepStrictEqual(restarts, ['company']);
+location.hash = '#club-h'; handlers.hashchange();          // a link to something inside an example opens that example
+assert.deepStrictEqual([shown(), scrolled], [['club'], 1]);
+location.hash = '#nowhere'; handlers.hashchange();
+location.hash = '#%%E0%%A4%%A'; handlers.hashchange();        // a hash that cannot be decoded names nothing
+assert.deepStrictEqual(shown(), ['club']);
+calm = true; links[0].handlers.click({preventDefault() {}}); // with reduced motion nothing is set in motion
+assert.deepStrictEqual([shown(), restarts], [['authority'], ['company', 'club']]);
 """ % repr(ORDER).replace("'", '"')
-        subprocess.run([shutil.which('node'), '-e', script, str(SITE / 'js/examples.js')], check=True,
-                       capture_output=True, text=True)
+        for start in ('', '#developer', '#club-h', '#%'):
+            subprocess.run([shutil.which('node'), '-e', script, str(SITE / 'js/examples.js'), start], check=True,
+                           capture_output=True, text=True)
+        css = sheet()
+        self.assertRegex(css, r'\.example\[hidden\]\s*\{\s*display:\s*none')  # the band's display must not bring it back
+        self.assertNotRegex(css, r'position:\s*sticky')
+        status = [n for n in page().all('p') if n.attrs.get('id') == 'example-status']
+        self.assertEqual([(n.attrs.get('role'), n.attrs.get('class'), n.text()) for n in status], [('status', 'sr-only', '')])
 
 
 if __name__ == '__main__':

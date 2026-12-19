@@ -1,0 +1,92 @@
+# Limits
+
+What WOUF does not do, said plainly. Read this before you give the team real data or real keys.
+
+## Rules are instructions, not enforcement
+
+The rules, roles and skills are text the models are asked to follow. A model can misread or ignore them. Only the sandbox, the network setting in container and `bwrap` mode, what comes back from a bot and the checks in code such as the gate and the exact-head approval are enforced by programs. Merging, publishing and branch protection stay with you and your repository host.
+
+## Host mode has no sandbox
+
+`mode = host` runs the bots directly on your computer, as your user. They can reach whatever your user can reach, including the network: `network = none` does not take it away in this mode. The gate command also runs on your computer, in a throwaway clone, not in a sandbox. It is meant only for trying things out.
+
+## Bubblewrap is weaker than a container
+
+`mode = bwrap` has no system call filter; the run says so at every start. CPU, memory and process limits apply only where a systemd user scope works on your computer. Without one, a bot can use all of the computer's power, and the run only warns about it. The tests check the command that sets these limits, not that systemd enforces them. Tools that need administrator rights are not installed for the bots.
+
+## The default network is open
+
+The default is `network = bridge`. It is not filtered: a bot can reach the internet, your local network and, on a cloud VM, the provider's metadata service. Block those on the engine's host if that matters, or use `network = egress`.
+
+With `egress`:
+
+- An allowed host can still carry data out, for example a package registry that takes uploads. For encrypted connections the proxy sees only the host name, not what is sent.
+- Keys still reach the bot as with `bridge`, unless the key proxy is on: with `[egress] keys = proxy` (off by default, `bwrap` mode only) the real model key stays in a key proxy process and the bot gets a dummy key and a base URL. In container mode the key reaches the bot; its key proxy is a later step. The CLI's model API and login hosts must be open.
+- The default host lists for each CLI are unverified until you try them: run the CLI once, read the refused hosts in `egress.log`, and set the lists to what it really needs.
+- The proxy refuses private and loopback addresses. The one exception is `[egress] private = host:port`: exactly the listed loopback or private pairs (a literal address or the container host alias, one port each) pass, for a model server on your own computer; every other private address stays refused, the default is empty, and `team run` says the pairs at start. A whole private network is never reachable.
+- In container mode it needs Podman with aardvark-dns 1.11.0 or newer, or a Docker version with the fix for a known name-resolution leak; older ones are refused.
+
+## Secret masking has gaps
+
+Masking keys in a bot's output prevents accidents. It is not a barrier against a bot that wants to leak a key it was given. Known gaps:
+
+- binary files are not scanned for key patterns; only registered values are replaced in their bytes
+- a registered value split across lines, or spanning more lines than the stream buffer holds, may pass in streamed output
+- a value containing `/` is not masked in a path
+- your own files are checked only where they are text
+
+The key store keeps keys out of the repository, the chat and the bots' storage, but a process running as your own user could still read it.
+
+No sandbox (container, `bwrap`) receives the signing key or a signing socket; the lead process signs, and in `host` mode a bot runs as your own user and can read the key file. The lead's guard refuses the lead's own commands and file reads that name the key, `ssh-add` and `ssh-keygen -Y sign`; it is a string tripwire, not a boundary.
+
+## The lead reads what bots write
+
+Bot output reaches the lead framed as data, not instructions. The lead is still a model reading text a bot wrote.
+
+## What the tests cover
+
+The container flow is tested with Docker and a stand-in agent CLI. The tests that need a real container engine or a working bubblewrap are skipped on a computer without them, so a green run there proves less. The commands for the real agent CLIs and the example connectors follow their documentation; check them against your versions.
+
+## Status
+
+What ran for real, what was only tried with stand-ins, and what does not exist yet.
+
+**Checked in real use or by CI on every pull request**
+
+- The team flow and the gate: WOUF's own hardening tasks ran through `team flow` on WOUF's own repository (see "Built with WOUF" in the README).
+- `team demo`: it runs offline in a throwaway folder, and `tests/test_demo.py` checks the README's sample against a real run.
+- Checking an attestation with no WOUF code: CI runs the recipe on every pull request.
+
+**Not checked yet**
+
+- The container flow with the real agent CLIs: it is tested with Docker and a stand-in CLI.
+- A whole team run on a local model with tool calls.
+- Gemini CLI as the lead: it gets an adapter file, nothing more.
+- An upgrade with `team update` in real use: no upgrade step from one release to the next has run yet.
+- The key proxy outside its tests: it is behind a switch, off by default, and its trial on bwrap comes next.
+- Use by anyone but its author: WOUF has been used so far by its author. If you try it, an issue that says what broke is the most useful thing you can send.
+
+**Not built yet**
+
+- The key proxy in container mode.
+- A sandbox without a container engine on macOS.
+- Connector wiring for Codex CLI.
+- Signatures that generic DSSE tools such as cosign can check.
+- Hardware-backed keys for a person's countersignature.
+- Tool results bound into the attestation by their digest.
+
+These are plans, not promises; `docs/ROADMAP.md` in the repository lists them.
+
+## Version 0.2.4
+
+Version 0.2.4, dated 2026-12-19, is the latest release; 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3 and 0.2.4.
+
+0.2.4 has one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its command to `python3 -I .agents/bin/guard hook` in its CLI's settings, since a guard started without `-I` runs code from `PYTHONPATH`, such as a `sitecustomize`, before its first line; `team update` does not edit a CLI's settings. The key proxy is in, behind `[egress] keys = proxy`, off by default and only in `bwrap` mode with `network = egress`; with the switch off no key proxy runs and the model key reaches the bot as before. `.agents/team/config.ini` is kept as it is; its new keys, `[egress] keys`, `[egress] key_proxy`, `[budget] requests_per_run` and `[runner.<runner>] key_route`, are documented in its comments and set to nothing. Since 0.2.4, `team doctor` names a git older than 2.31 or one whose version it cannot read, and in `bwrap` mode checks a set `[egress] proxy` also with `network = none`.
+
+0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must name a regular file in the project, with no `..` and no link on the way: a name outside the project, through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and without it the login has none and says so. Git 2.31 or newer is needed, for `git fetch --atomic`.
+
+### Landing attestations
+
+A landing attestation is the signed record of one landed change. Since 0.2.2 it is an in-toto Statement in a DSSE envelope with the team's SSH signature, and files of the 0.2.1 form keep their form and keep verifying. It verifies the team's signed record and its binding to a commit or a tree, not correctness, honest review, or membership on a repository's main branch. Trust the signer and compare its fingerprint with a second copy, for example the release note of the tag; there is no witness or transparency log, and attestations can be withheld. Token, gate and egress evidence depends on the team and sandbox, and private hosts can relay. Signature time uses the signer's clock; CLI vendor is inferred from its name.
+
+Where the landed commit is not in the clone, as in a public clone whose history was rebuilt, `team attest verify` compares trees. It ends `verified-tree`, exit 0, only for a commit named by id with `--commit <full id>` and the signer's key pinned with `--key SHA256:...`; without either it still compares HEAD and ends `partial`, exit 3, and a named commit with another tree is refused (`refused: subject: tree binding`, exit 1). So in the public clone only a landing whose tree equals a released tree verifies. A tree match shows equal content, not the history: not that this commit landed, is on main or is current. Where the landed commit is in your own clone, exit 0 without `--key` means that a key of the signers file verified: compare the printed fingerprint, or pass `--key`.

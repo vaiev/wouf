@@ -149,7 +149,7 @@ class DemoSampleTest(unittest.TestCase):
 class SiteTest(unittest.TestCase):
     def test_the_limits_heading_is_renamed_and_the_old_anchor_stays(self) -> None:
         self.assertIn("\n### Landing attestations\n", read(GUIDE / "limits.md"))
-        page = read(ROOT / "site" / "docs.html")
+        page = read(ROOT / "site" / "docs-limits.html")
         for anchor in ("limits-landing-attestations", "limits-change-receipts"):
             self.assertEqual(len(re.findall(r'\bid="' + anchor + '"', page)), 1, anchor)
         self.assertNotIn("Change receipts", page)

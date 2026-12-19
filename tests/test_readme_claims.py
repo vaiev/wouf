@@ -243,6 +243,122 @@ def defined(spec: str) -> bool:
                for node in tree.body)
 
 
+# The key proxy in bwrap mode (T-34, step 9 of docs/plans/KEY-PROXY.md): each new line of the documents that says what
+# the key proxy does, by its key phrase (line breaks of the Markdown source do not matter) and the tests that back it,
+# as CLAIMS does for the README. A phrase without a test is dropped, not weakened.
+DESIGN = "docs/DESIGN.md"
+TOOL = "catalog/tools/egress-proxy/README.md"
+KEY_ROUTES = "tests/test_key_routes.py"
+DOCTOR = "tests/test_doctor_key_proxy.py::DoctorKeyProxyTest"
+RECORDS = "tests/test_key_proxy_records.py"
+LEAKS = "tests/test_key_proxy_leaks.py"
+BWRAP_KEYS = "tests/test_bwrap_egress.py::BwrapKeyProxyTest"
+KEY_PROXY_CLAIMS = (
+    (DESIGN, "with `[egress] keys` off, the default, the keys are still in the bot", (
+        f"{KEY_ROUTES}::SwitchOffTest::test_with_the_switch_off_the_bots_stdin_and_the_3128_list_are_unchanged",
+        "tests/test_egress_run.py::TopologyTest::test_keys_reach_the_bot_as_today_and_never_the_proxy")),
+    (DESIGN, "`[egress] keys = proxy`, off by default", (
+        f"{KEY_ROUTES}::SwitchAndRoutesTest::test_keys_is_off_unless_set_to_proxy_and_another_value_is_refused",
+        f"{KEY_ROUTES}::SwitchOffTest::test_with_the_switch_off_the_bots_stdin_and_the_3128_list_are_unchanged")),
+    (DESIGN, "the real key lives in the key proxy process only", (
+        f"{BWRAP_KEYS}::test_the_key_proxy_sandbox_has_the_key_on_stdin_and_no_variable",
+        f"{LEAKS}::KeyProxyLeakTest::test_one_marker_key_has_no_sink_outside_the_key_proxy")),
+    (DESIGN, "the bot gets a dummy key and a base URL", (
+        f"{BWRAP_KEYS}::test_the_bot_reaches_the_model_route_with_a_dummy_and_the_upstream_sees_the_real_key",
+        f"{KEY_ROUTES}::SplitTest::test_with_the_switch_on_a_routed_key_leaves_the_bots_stdin_for_the_proxy_list",
+        f"{KEY_ROUTES}::SplitTest::test_the_codex_dummy_is_codex_api_key_not_openai_api_key")),
+    (DESIGN, "listens on `ctl/key.sock` (mode `0600`)", (
+        f"{BWRAP_KEYS}::test_key_sock_is_0600_and_gone_after_the_run",)),
+    (DESIGN, "Both proxies end with the run, also after a timeout or a killed supervisor", (
+        f"{BWRAP_KEYS}::test_a_timeout_and_a_killed_supervisor_leave_no_proxy_holding_a_key",)),
+    (DESIGN, "leave the run's `:3128` list", (
+        f"{KEY_ROUTES}::SplitTest::test_a_routed_run_has_no_model_or_login_host_on_3128",
+        f"{KEY_ROUTES}::BwrapStartCheckTest::"
+        "test_any_model_or_login_host_of_the_runner_on_the_3128_list_refuses_the_run")),
+    (DESIGN, "`CLAUDE_CODE_OAUTH_TOKEN` is never passed into a bot", (
+        f"{KEY_ROUTES}::SplitTest::test_claude_with_a_token_and_an_api_key_passes_only_the_dummy_and_never_the_token",
+        f"{KEY_ROUTES}::SplitTest::test_the_oauth_token_stays_out_of_the_bot_also_when_a_connector_names_it")),
+    (DESIGN, "a protected value in anything `team` hands the bot", (
+        f"{KEY_ROUTES}::EndCheckTest::test_a_protected_value_in_the_bots_environment_is_refused",
+        f"{KEY_ROUTES}::EndCheckTest::test_a_protected_value_in_a_staged_file_is_refused_with_its_path",
+        f"{KEY_ROUTES}::EndCheckTest::test_the_repository_bundle_is_not_checked")),
+    (DESIGN, "a runner without a key route, a runner with `auth = login`", (
+        f"{KEY_ROUTES}::RefusalTest::test_a_runner_without_a_route_is_refused_with_the_reason",
+        f"{KEY_ROUTES}::RefusalTest::test_a_login_runner_is_refused_with_the_reason",
+        f"{KEY_ROUTES}::RefusalTest::test_claude_with_only_a_token_is_refused",
+        f"{KEY_ROUTES}::ContainerTest::test_container_mode_with_the_switch_on_is_refused_until_the_container_step")),
+    (DESIGN, "a run of the other mode is refused until `team bot reset <member>`", (
+        f"{LEAKS}::BoxModeTest::test_a_run_of_the_other_key_mode_is_refused_before_it_stages_until_reset",
+        f"{LEAKS}::BoxModeTest::test_a_box_without_a_mode_counts_as_bot",
+        f"{LEAKS}::KeyProxyLeakTest::test_a_routed_run_on_a_box_used_with_keys_bot_is_refused_until_reset")),
+    (DESIGN, "reset and launch are serialized per member", (
+        f"{LEAKS}::ResetLaunchTest::test_a_reset_waits_for_a_run_between_its_box_check_and_its_launch",)),
+    (DESIGN, "`team bot login` signs in only on a `bot` box", (
+        f"{LEAKS}::ResetLaunchTest::test_a_login_on_a_proxy_box_is_refused_and_create_names_the_runner",)),
+    (DESIGN, "`run.json` of an egress run has `egress.keys`", (
+        f"{RECORDS}::WhereTheKeyWasTest::test_run_json_says_where_the_key_was",
+        f"{RECORDS}::ReceiptTest::test_receipts_are_unchanged_by_the_key_proxy")),
+    (DESIGN, "`team: <bot> is over-budget: N/N requests in this run (requests_per_run)`", (
+        f"{RECORDS}::RequestCapTest::test_a_request_cap_is_marked_over_budget_and_is_no_usage_limit",
+        f"{KEY_ROUTES}::SplitTest::test_requests_per_run_reaches_the_proxy_list_and_a_bad_value_is_refused")),
+    (DESIGN, "`team: key proxy: <n> model calls, <m> refused (key-proxy.log)`", (
+        f"{RECORDS}::ModelCallsTest::test_team_result_counts_model_calls_masked",)),
+    (DESIGN, "`ok <runner>: key proxy (route <prefix>)`", (
+        f"{DOCTOR}::test_doctor_names_a_runner_without_a_route_as_an_item_to_fix",
+        f"{DOCTOR}::test_doctor_names_a_claude_with_only_a_token")),
+    (DESIGN, "`fix key proxy`", (f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy",)),
+    (DESIGN, "with the switch off it says nothing about keys", (
+        f"{DOCTOR}::test_doctor_is_silent_on_keys_with_the_switch_off",)),
+    (TOOL, "Two files", ("catalog/tools/egress-proxy/test_key_proxy.py::KeyProxyTest::"
+                         "test_its_address_checks_refuse_what_egress_proxy_refuses",)),
+    (TOOL, "`team` runs it in `bwrap` mode when a team sets `[egress] keys = proxy`", (
+        f"{BWRAP_KEYS}::test_the_bot_reaches_the_model_route_with_a_dummy_and_the_upstream_sees_the_real_key",)),
+    (TOOL, "the key proxy holds API keys only", (
+        f"{KEY_ROUTES}::RefusalTest::test_a_login_runner_is_refused_with_the_reason",
+        f"{KEY_ROUTES}::RefusalTest::test_claude_with_only_a_token_is_refused")),
+    (".agents/team/config.ini", "keys = proxy: the key proxy, off by default", (
+        f"{KEY_ROUTES}::SwitchAndRoutesTest::test_keys_is_off_unless_set_to_proxy_and_another_value_is_refused",
+        "tests/test_upgrade_0_2_4.py::ShippedConfigTest::test_no_key_of_the_key_proxy_is_set")),
+    (".agents/team/config.ini", "key_route:", (
+        f"{KEY_ROUTES}::SwitchAndRoutesTest::test_a_config_route_replaces_the_built_in_one",
+        f"{KEY_ROUTES}::SwitchAndRoutesTest::test_a_route_host_must_pass_egress_hosts")),
+    (".agents/team/config.ini", "requests_per_run:", (
+        f"{KEY_ROUTES}::RequestCapTest::test_requests_per_run_in_budget_caps",
+        f"{RECORDS}::RequestCapTest::test_a_request_cap_is_marked_over_budget_and_is_no_usage_limit")),
+    ("INSTALL.md", "also copy `key_proxy.py` of the same tool", (
+        f"{KEY_ROUTES}::KeyProxyFileTest::test_key_proxy_file_follows_the_egress_proxy_rule",
+        f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy")),
+)
+# What none of these documents says: that the switch is on by default, or that a real key goes where a bot reads it.
+KEY_PROXY_NEVER = ("on by default", "keys = proxy is the default", "real key in the bot", "put the key in the brief")
+
+
+def flat(name: str) -> str:
+    """A document with its line breaks and comment marks folded to single spaces."""
+    lines = read(ROOT / name).splitlines()
+    return " ".join(" ".join(line.lstrip("#").strip() if name.endswith(".ini") else line for line in lines).split())
+
+
+class KeyProxyClaimsTest(unittest.TestCase):
+    def test_every_key_proxy_claim_stands_in_its_document_and_every_test_behind_it_exists(self) -> None:
+        for name, phrase, tests in KEY_PROXY_CLAIMS:
+            with self.subTest(file=name, phrase=phrase):
+                self.assertIn(phrase, flat(name))
+                self.assertTrue(tests)
+                for spec in tests:
+                    path, cls, test = spec.split("::")
+                    self.assertTrue((ROOT / path).is_file() and defined(spec), spec)
+
+    def test_no_document_says_the_switch_is_on_or_puts_a_real_key_where_a_bot_reads_it(self) -> None:
+        for name in sorted({name for name, _, _ in KEY_PROXY_CLAIMS}):
+            text = flat(name).lower()
+            for words in KEY_PROXY_NEVER:
+                with self.subTest(file=name, words=words):
+                    self.assertNotIn(words, text)
+            for dash in DASHES:
+                self.assertNotIn(dash, text)
+
+
 class ReadmeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.text = read(README)

@@ -238,6 +238,124 @@ class TaskTest(StateTest):
             handle.write("\n[class.docs]\ntier = strong\n")
         self.assertEqual(self.team("task", "new", "x", "--class", "docs").strip(), "T-1 todo (docs, owner lead)")
 
+    def task_row(self, task: str) -> dict:
+        snap = json.loads(self.team("snapshot", "--json"))
+        return next(t for t in snap["tasks"] if t["id"] == task)
+
+    def need_of(self, task: str) -> tuple:
+        done = self.p.team("receipt", "need", task)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_task_title_renames_a_task_through_one_event(self) -> None:
+        self.team("task", "new", "T-5", "--class", "security", "--owner", "worker", "--id", "T-5")
+        self.team("task", "block", "T-5", "--reason", "needs the URL", "--gate", "review", "--artifacts", "out/a.md")
+        row, cells, need = self.task_row("T-5"), self.board_rows()[0].split(" | "), self.need_of("T-5")
+        before = len(self.events())
+        self.assertEqual(self.team("task", "title", "T-5", "new title"), "T-5 title new title\n")
+        [event] = self.events()[before:]
+        self.assertEqual((event["kind"], event["task"], event["actor"]), ("task.created", "T-5", "lead"))
+        self.assertEqual(event["data"], {"title": "new title"})
+        after = self.task_row("T-5")
+        self.assertEqual(after["title"], "new title")
+        self.assertEqual({k: v for k, v in after.items() if k not in ("title", "updated")},
+                         {k: v for k, v in row.items() if k not in ("title", "updated")})
+        new_cells = self.board_rows()[0].split(" | ")
+        self.assertEqual(new_cells[1], "new title")
+        self.assertEqual(new_cells[2:7], cells[2:7])  # owner, status, gate, artifacts, reason
+        self.assertEqual(self.need_of("T-5"), need)
+        board = self.team_dir / "board.md"
+        self.assertEqual(self.team("state", "diff", str(board)), "board.md: the same as the store\n")
+
+    def test_task_title_checks_the_title_as_task_new_does(self) -> None:
+        self.team("task", "new", "old one", "--class", "standard")
+        before = len(self.events())
+        for title, said in (("   ", "the title is empty"), ("x" * 201, "the title is longer than 200 characters"),
+                            (f"rotate {FAKE_KEY}", "the title looks like it contains a secret")):
+            with self.subTest(said=said):
+                done = self.p.team("task", "title", "T-1", title)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn(said, done.stderr)
+                self.assertNotIn(FAKE_KEY[:30], done.stdout + done.stderr)
+                self.assertNotIn(FAKE_KEY[-20:], done.stdout + done.stderr)
+        self.assertEqual(len(self.events()), before)
+        self.assertEqual(self.team("task", "title", "T-1", "  new \t title\n").strip(), "T-1 title new title")
+        self.assertEqual(self.events()[-1]["data"], {"title": "new title"})
+        # A | or a line break reaches the board as task new's title does.
+        self.team("task", "new", "a | b\nc", "--class", "standard")
+        self.team("task", "title", "T-1", "a | b\nc")
+        first, second = self.board_rows()
+        self.assertEqual(first.split(" | ")[1:3], second.split(" | ")[1:3])
+        board = self.team_dir / "board.md"
+        self.assertEqual(self.team("state", "diff", str(board)), "board.md: the same as the store\n")
+
+    def test_task_title_refusals_write_nothing(self) -> None:
+        self.classless()
+        before, board = len(self.events()), self.file("board.md")
+        self.assertIn("T-9 is not in the store", self.team("task", "title", "T-9", "new title", code=2))
+        self.assertIn("usage", self.team("task", "title", "T-5", code=2))
+        self.assertIn("usage", self.team("task", "title", "T-5", "new", "title", code=2))
+        self.assertIn("usage", self.team("task", "title", code=2))
+        self.assertIn('T-5 already has the title "old one"', self.team("task", "title", "T-5", "old one", code=2))
+        self.assertIn("T-5 already has the title", self.team("task", "title", "T-5", " old  one ", code=2))
+        self.assertEqual(len(self.events()), before)
+        self.assertEqual(self.file("board.md"), board)
+
+    def test_task_title_shows_an_esc_or_an_rlo_escaped(self) -> None:
+        # The lines show the title through core.visible; the store, the board and the snapshot hold it as today.
+        visible = team_module().visible
+        for task, title, event, board_cell, snapshot in (
+                ("T-1", "a\x1b[31mred", "a[31mred", "a\\[31mred", "a[31mred"),
+                ("T-2", "a\u202eb", "a\u202eb", "a\\\\u202eb", "a b")):
+            with self.subTest(task=task):
+                self.team("task", "new", "old", "--class", "standard")
+                done = self.p.team("task", "title", task, title)
+                said = f"{task} title {visible(title)}\n"
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, said, ""))
+                self.assertEqual(self.events()[-1]["data"], {"title": event})
+                self.assertEqual(self.board_rows()[-1].split(" | ")[1], board_cell)
+                self.assertEqual(self.task_row(task)["title"], snapshot)
+                again = self.p.team("task", "title", task, title)
+                for text in (done.stdout, done.stderr, again.stdout, again.stderr):
+                    self.assertNotIn("\x1b", text)
+                    self.assertNotIn("\u202e", text)
+                if title == event:
+                    self.assertEqual((again.returncode, again.stdout), (2, ""))
+                    self.assertEqual(again.stderr, f'team: {task} already has the title "{visible(title)}"\n')
+                else:
+                    # The event log drops the ESC, so the store's title differs and the same title is written again.
+                    self.assertEqual((again.returncode, again.stdout), (0, done.stdout))
+        self.assertIn("\\x1b", visible("a\x1b[31mred"))
+        self.assertIn("\\u202e", visible("a\u202eb"))
+
+    def test_task_title_never_touches_the_class(self) -> None:
+        self.classless()
+        self.team("task", "new", "classed", "--class", "complex")
+        needs = {task: self.need_of(task) for task in ("T-5", "T-6")}
+        self.assertEqual(self.team("task", "title", "T-5", "renamed old").strip(), "T-5 title renamed old")
+        self.assertEqual(self.team("task", "title", "T-6", "renamed new").strip(), "T-6 title renamed new")
+        self.assertIsNone(self.snapshot_class("T-5"))
+        self.assertEqual(self.snapshot_class("T-6"), "complex")
+        self.assertEqual(stats_classes(self.p), {"T-6": "complex"})
+        self.assertEqual({task: self.need_of(task) for task in ("T-5", "T-6")}, needs)
+        # The class is still given once, after a rename.
+        self.assertEqual(self.team("task", "class", "T-5", "security").strip(), "T-5 class security")
+        self.assertEqual(self.task_row("T-5")["title"], "renamed old")
+
+    def test_task_title_keeps_a_hand_edited_board(self) -> None:
+        self.team("task", "new", "first", "--class", "standard", "--owner", "worker")
+        board = self.team_dir / "board.md"
+        edited = board.read_text().replace("| worker | todo |", "| worker | review |")
+        board.write_text(edited)
+        out = self.team("task", "title", "T-1", "second")
+        self.assertIn("T-1 title second", out)
+        self.assertIn(f"board.md was edited by hand and not overwritten: team state import {board}", out)
+        self.assertEqual(board.read_text(), edited)
+        self.assertEqual(self.task_row("T-1")["title"], "second")
+
+    def test_help_task_lists_task_title_in_one_line(self) -> None:
+        lines = [ln for ln in self.team("help", "task").splitlines() if ln.startswith("  team task title ")]
+        self.assertEqual(len(lines), 1)
+
 
 class SecretTest(StateTest):
     def test_a_key_in_a_title_is_refused_and_nothing_is_written(self) -> None:

@@ -1,5 +1,5 @@
 /* wouf.dev — what v8 leaves to the site: the bar's top and bottom states (v8's scroll module sets
-   html[data-scroll]), the demo, the section lock, the current docs section, and copying with a spoken result.
+   html[data-scroll]), the demo, the current docs section, and copying with a spoken result.
    State lives in data-attributes and CSS custom properties set through the CSSOM; no inline styles. */
 
 /* index.html leaves v8's copy module out (html[data-vaiev-manual]) so that each copy attempt reports its own
@@ -48,11 +48,11 @@
 })();
 
 /* the demo, for any [data-demo]: it plays its dialogs line by line, typing what you say into the composer
-   first, then moves on to the next one. Chips choose a dialog, Pause/Play and Restart control it; it rests
+   first (a long line faster), then moves on to the next one. Chips choose a dialog, Pause/Play and Restart control it; it rests
    while out of view or in a hidden tab. With reduced motion every dialog shows finished, without movement. */
 (() => {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const TYPE = 38, AFTER = { you: 700, lead: 1500, done: 1300 }, REST = 5200;
+  const TYPE = 38, TYPE_LINE = 1800, AFTER = { you: 700, lead: 1500, done: 1300 }, REST = 5200;
   document.querySelectorAll('[data-demo]').forEach(demo => {
     const chips = [...demo.querySelectorAll('button[data-scenario]')];
     const dialogs = [...demo.querySelectorAll('.demo-dialog')];
@@ -64,6 +64,8 @@
     let step = 0, chars = 0, timer = 0, paused = false, away = false;
     const lines = d => [...d.querySelectorAll('.msg')];
     const say = text => { if (typed) typed.textContent = text; };
+    // a short line types at TYPE per character, a long one faster, so none takes much longer than TYPE_LINE
+    const pace = text => Math.max(12, Math.min(TYPE, Math.round(TYPE_LINE / text.length)));
     function stop() { clearTimeout(timer); timer = 0; }
     function later(ms) { stop(); if (!paused && !away && !reduce.matches) timer = setTimeout(tick, ms); }
     function choose(index) {
@@ -79,7 +81,7 @@
       const line = all[step];
       const kind = line.classList.contains('msg-you') ? 'you' : line.classList.contains('msg-done') ? 'done' : 'lead';
       const text = (line.querySelector('p') || line).textContent;
-      if (kind === 'you' && chars < text.length) { chars += 1; say(text.slice(0, chars)); later(TYPE); return; }
+      if (kind === 'you' && chars < text.length) { chars += 1; say(text.slice(0, chars)); later(pace(text)); return; }
       say(''); chars = 0;
       line.setAttribute('data-shown', '');
       step += 1;
@@ -112,41 +114,6 @@
     demo.setAttribute('data-ready', '');
     still();
   });
-})();
-
-/* the section lock: where scroll timelines exist and motion is welcome, .deck[data-lock] lets each band stick
-   once it is fully in view (css/site.css). --lock-top is 100px under the bar, or, for a band taller than the
-   window, the place where its end meets the bottom (above the phone bar), so every line can be read before
-   the next band covers it. A keyboard focus in the deck releases the lock and brings the focus into view. */
-(() => {
-  const deck = document.querySelector('.deck');
-  if (!deck) return;
-  const bands = [...deck.children].filter(el => el.classList.contains('band'));
-  const can = !!(globalThis.CSS && CSS.supports && CSS.supports('animation-timeline: view()') && CSS.supports('timeline-scope: --band-2'));
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const mobile = matchMedia('(max-width: 859px)');
-  const GAP = 16, UNDER_BAR = 100;
-  let queued = false;
-  function measure() {
-    queued = false;
-    const on = can && !reduce.matches;
-    deck.toggleAttribute('data-lock', on);
-    if (!on) return;
-    const bar = document.querySelector('.site-bar');
-    const top = mobile.matches ? GAP : UNDER_BAR;
-    const floor = mobile.matches && bar ? bar.getBoundingClientRect().top - GAP : innerHeight - GAP;
-    bands.forEach(band => {
-      band.style.setProperty('--lock-top', Math.round(Math.min(top, floor - band.offsetHeight)) + 'px');
-    });
-  }
-  function schedule() { if (!queued) { queued = true; requestAnimationFrame(measure); } }
-  if ('ResizeObserver' in globalThis) { const watch = new ResizeObserver(schedule); bands.forEach(b => watch.observe(b)); }
-  addEventListener('resize', schedule);
-  if (reduce.addEventListener) reduce.addEventListener('change', schedule);
-  deck.addEventListener('focusin', e => {
-    if (deck.hasAttribute('data-lock')) requestAnimationFrame(() => e.target.scrollIntoView({ block: 'nearest' }));
-  });
-  measure();
 })();
 
 /* docs: the last section heading above the line under the bar is the current one (aria-current="location");

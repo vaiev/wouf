@@ -13,7 +13,15 @@ from support import writable_copy  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/build_site_docs.py'
-GENERATED = ('docs.html', 'changelog.html', 'contribute.html')
+GUIDE = ('docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
+         'docs-limits.html', 'docs-sources.html')
+GENERATED = GUIDE + ('changelog.html', 'contribute.html')
+MARKDOWN = tuple(name[:-len('.html')] + '.md' for name in GENERATED)
+SITE = ROOT / 'site'
+# the groups of the guide's navigation and their pages, in reading order
+GROUPS = (('Start', ['docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'examples.html']),
+          ('Understand', ['docs-method.html', 'docs-safety.html', 'docs-limits.html']),
+          ('Reference', ['docs-sources.html', 'changelog.html', 'contribute.html']))
 
 
 def renderer():
@@ -98,7 +106,7 @@ class DocsBuildTest(unittest.TestCase):
             result = self.run_build(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             html = (root / 'site/docs.html').read_text()
-            for ref in ('docs.html#overview-same-2', 'docs.html#method-one-lead',
+            for ref in ('docs.html#overview-same-2', 'docs-method.html#method-one-lead',
                         'contribute.html#license', 'changelog.html#010-2026-11-06'):
                 self.assertIn('href="' + ref + '"', html)
 
@@ -155,7 +163,7 @@ class MarkdownTest(unittest.TestCase):
 
 
 class GeneratedSiteTest(unittest.TestCase):
-    def test_header_docs_is_current_only_on_docs_page(self):
+    def test_header_docs_is_current_on_every_page_of_the_guide(self):
         from test_site import tree
         for name in GENERATED:
             with self.subTest(page=name):
@@ -163,24 +171,24 @@ class GeneratedSiteTest(unittest.TestCase):
                 links = list(header.all('a'))
                 docs = [a for a in links if a.attrs.get('href') == 'docs.html']
                 self.assertEqual(len(docs), 1)
-                current = [a for a in links if a.attrs.get('aria-current') == 'page']
-                self.assertEqual(current, docs if name == 'docs.html' else [])
+                self.assertEqual([a for a in links if a.attrs.get('aria-current') == 'page'], docs)
 
     def test_isolation_claims_qualify_sandbox_and_host_modes(self):
         from test_site import tree
         qualification = ("Docker, Podman and bubblewrap runs stage inputs and a repository copy into a separate workspace; "
                          "host mode runs without a sandbox and can access the host under the user's permissions.")
-        for name in ('overview.md', 'safety.md'):
+        for name, page in (('overview.md', 'docs.html'), ('safety.md', 'docs-safety.html')):
             with self.subTest(source=name):
                 self.assertIn(qualification, (ROOT / 'docs/guide' / name).read_text())
-        text = tree('docs.html').text()
-        self.assertGreaterEqual(text.count(qualification), 2)
-        for claim in ('nothing of your computer', 'nothing of your project folder or your computer is mounted'):
-            self.assertNotIn(claim, text)
+                self.assertIn(qualification, tree(page).text())
+        for page in GUIDE:
+            text = tree(page).text()
+            for claim in ('nothing of your computer', 'nothing of your project folder or your computer is mounted'):
+                self.assertNotIn(claim, text)
 
     def test_privacy_explains_cloud_local_and_other_services(self):
         from test_site import tree
-        section = next(tree('docs.html').all('section', 'docs-privacy'))
+        section = next(tree('docs-safety.html').all('section', 'docs-privacy'))
         choices = [li.text() for li in section.all('li')]
         self.assertEqual(len(choices), 2)
         self.assertIn('Cloud model:', choices[0])
@@ -191,6 +199,7 @@ class GeneratedSiteTest(unittest.TestCase):
         self.assertIn('Verify model support, authentication, tool use and network reachability', choices[1])
         self.assertIn('including Git hosting and external engines, may still receive data', choices[1])
         self.assertIn('Host mode runs under your user permissions without a sandbox.', section.text())
+        self.assertEqual([a.attrs['href'] for a in section.all('a')], ['#safety-network-and-egress', 'docs-limits.html'])
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the navigation simulation')
     def test_navigation_scroll_history_deep_links_disclosures_and_no_observer(self):
@@ -251,79 +260,230 @@ y = 0; details.handlers.toggle(); flush(); assert.deepStrictEqual(current(), ['#
                                  str(ROOT / 'site/js/docs.js')], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_unique_ids_parts_compatibility_and_nav(self):
-        from test_site import Page, Tree
-        html = (ROOT / 'site/docs.html').read_text()
-        parser = Tree()
-        parser.feed(html)
-        nav = next(parser.root.all('nav', 'docs-nav'))
-        groups = list(nav.all('div', 'docs-nav-group'))
-        self.assertEqual(len(groups), 6)
-        self.assertEqual([next(g.all('p')).text() for g in groups],
-                         ['Overview', 'Method', 'Safety', 'Getting started', 'Limits', 'Sources'])
-        ids = re.findall(r'\bid="([^"]+)"', html)
-        self.assertEqual(len(ids), len(set(ids)))
-        for alias in ('what', 'quickstart', 'how', 'where', 'setup', 'use', 'yours', 'maintain', 'limits', 'license'):
-            self.assertEqual(ids.count(alias), 1, alias)
-        targets = [a.attrs['href'][1:] for a in nav.all('a')]
-        self.assertEqual(len(targets), len(set(targets)))
-        self.assertTrue(set(targets) <= set(ids))
-        self.assertEqual([n.text() for n in parser.root.all('h2')],
-                         ['Overview', 'Method', 'Safety', 'Getting started', 'Limits', 'Sources'])
+    def test_every_page_lists_the_guide_in_three_groups_and_marks_itself(self):
+        from test_site import tree
         for name in GENERATED:
-            page = Page()
-            content = (ROOT / 'site' / name).read_text()
-            page.feed(content)
-            self.assertEqual(page.h1, 1, name)
-            self.assertNotIn('Content coming soon.', content)
-            self.assertIn('css/docs.css', content)
-            self.assertIn('js/site.js', content)
-            self.assertIn('js/docs.js', content)
+            with self.subTest(page=name):
+                root = tree(name)
+                menu = next(root.all('details', 'docs-menu'))
+                self.assertIn('open', menu.attrs, 'the list of pages is open without the script')
+                nav = next(menu.all('nav', 'docs-pages'))
+                groups = list(nav.all('div', 'docs-nav-group'))
+                self.assertEqual([(next(g.all('p', 'docs-group')).text(), [a.attrs['href'] for a in g.all('a')])
+                                  for g in groups], [(label, pages) for label, pages in GROUPS])
+                current = [a for a in nav.all('a') if a.attrs.get('aria-current') == 'page']
+                self.assertEqual([a.attrs['href'] for a in current], [name])
+                self.assertIn(current[0].text(), next(menu.all('summary')).text())
+                for a in nav.all('a'):
+                    self.assertTrue((SITE / a.attrs['href']).is_file(), a.attrs['href'])
+
+    def test_on_this_page_names_the_sections_and_the_pages_follow_each_other(self):
+        from test_site import tree
+        for at, name in enumerate(GUIDE):
+            with self.subTest(page=name):
+                html = (SITE / name).read_text()
+                ids = re.findall(r'\bid="([^"]+)"', html)
+                self.assertEqual(len(ids), len(set(ids)))
+                root = tree(name)
+                article = next(root.all('article'))
+                sections = [h.attrs['id'] for h in article.all('h2')]
+                nav = next(root.all('nav', 'docs-nav'))
+                self.assertEqual(nav.attrs.get('aria-label'), 'On this page')
+                targets = [a.attrs['href'][1:] for a in nav.all('a')]
+                self.assertEqual(targets, sections)
+                self.assertEqual('privacy-data' in targets, name == 'docs-safety.html')
+                self.assertTrue(set(targets) <= set(ids))
+                self.assertEqual(len(list(article.all('p', 'docs-crumb'))), 1)
+                self.assertEqual(len(list(article.all('p', 'docs-lead'))), 1)
+                step = next(article.all('nav', 'docs-neighbours'))
+                self.assertEqual([a.attrs['href'] for a in step.all('a')],
+                                 [GUIDE[i] for i in (at - 1, at + 1) if 0 <= i < len(GUIDE)])
+        self.assertRegex((SITE / 'css/site.css').read_text(), r'\.docs-nav a\[aria-current="location"\]')
+
+    def test_an_old_anchor_of_the_combined_guide_still_arrives(self):
+        # docs.html was the whole guide: each old alias is on exactly one page, and docs.html names the page of every
+        # id it no longer holds (a part's ids start with the part's id)
+        build = renderer()
+        ids = {name: re.findall(r'\bid="([^"]+)"', (SITE / name).read_text()) for name in GUIDE}
+        every = [i for found in ids.values() for i in found]
+        for alias in ('what', 'quickstart', 'how', 'where', 'setup', 'use', 'yours', 'maintain', 'limits', 'license',
+                      'privacy-data', 'limits-change-receipts', 'method-fresh-independent-review'):
+            self.assertEqual(every.count(alias), 1, alias)
+        root = re.search(r'<div class="docs docs-generated docs-paged" data-moved-parts="([^"]*)" data-moved-ids="([^"]*)">',
+                         (SITE / 'docs.html').read_text())
+        parts, moved = (dict(pair.split('=') for pair in text.split(';')) for text in root.groups())
+        self.assertEqual(parts, {'getting-started': 'docs-getting-started.html', 'first-ten-minutes': 'docs-first-ten-minutes.html',
+                                 'method': 'docs-method.html', 'safety': 'docs-safety.html', 'limits': 'docs-limits.html',
+                                 'sources': 'docs-sources.html'})
+        for name in GUIDE[1:]:
+            self.assertNotIn('data-moved', (SITE / name).read_text(), name)
+            for found in ids[name]:
+                if found in ('doc', 'top', 'end', 'md-status', 'setup-line', 'copy-status'):
+                    continue
+                part = [p for p in parts if found == p or found.startswith(p + '-')]
+                self.assertEqual(moved.get(found) or parts[part[0]], name, found)
+        for target, aliases in build.ALIASES.items():
+            for alias in aliases:
+                self.assertEqual(every.count(alias), 1, alias)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the page behaviour test')
+    def test_old_links_are_followed_the_menu_closes_on_phones_and_the_copy_reports(self):
+        script = r"""
+const assert = require('assert');
+const events = {};
+global.addEventListener = (name, fn) => (events[name] ||= []).push(fn);
+global.dispatchEvent = () => {};
+global.Event = class { constructor(type) { this.type = type; } };
+global.requestAnimationFrame = () => {};
+const replaced = [];
+const phone = {matches: true, addEventListener() {}};
+global.matchMedia = query => query.includes('max-width') ? phone : {matches: false};
+const menu = {open: true};
+const status = {textContent: ''};
+const button = {hidden: true, attrs: {'data-copy-md': 'docs.md'}, getAttribute(n) { return this.attrs[n]; },
+  addEventListener(n, fn) { this.click = fn; }};
+const attrs = {'data-moved-parts': 'method=docs-method.html;getting-started=docs-getting-started.html',
+  'data-moved-ids': 'quickstart=docs-getting-started.html;how=docs-method.html'};
+const paged = {getAttribute: n => attrs[n] ?? null, hasAttribute: n => n in attrs,
+  querySelector: s => s === '.docs-menu' ? menu : null, querySelectorAll: s => s === '[data-copy-md]' ? [button] : []};
+const here = new Set(['overview', 'what']);
+global.location = {hash: '#method-one-lead', replace: to => replaced.push(to)};
+global.document = {querySelector: s => s === '.docs-paged' ? paged : null, querySelectorAll: () => [],
+  getElementById: id => id === 'md-status' ? status : here.has(id) ? {} : null};
+let written = null, fetched = [];
+Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {clipboard: {writeText: async text => { written = text; }}}});
+global.fetch = async url => { fetched.push(url); return {ok: url === 'docs.md', text: async () => '# Overview\n'}; };
+require(process.argv[1]);
+assert.deepStrictEqual(replaced, ['docs-method.html#method-one-lead']);   // an id of another part
+const go = hash => { location.hash = hash; events.hashchange.forEach(fn => fn()); return replaced[replaced.length - 1]; };
+assert.strictEqual(go('#quickstart'), 'docs-getting-started.html#quickstart');   // an old alias
+assert.strictEqual(go('#getting-started'), 'docs-getting-started.html#getting-started');   // a part's own id
+const before = replaced.length;
+go('#what'); go('#methodical'); go('#unknown'); go('');   // on this page, not a part's id, unknown, none
+for (const name of ['#constructor', '#toString', '#hasOwnProperty', '#__proto__', '#%E0%A4%A']) go(name);   // no id of the guide
+assert.strictEqual(replaced.length, before);
+assert.strictEqual(menu.open, false);          // a phone: the list of pages starts closed
+assert.strictEqual(button.hidden, false);      // the button shows only where it can work
+(async () => {
+  await button.click();
+  assert.deepStrictEqual(fetched, ['docs.md']);
+  assert.strictEqual(written, '# Overview\n');
+  assert.match(status.textContent, /^Copied\./);
+  button.attrs['data-copy-md'] = 'gone.md';
+  await button.click();
+  assert.match(status.textContent, /^Could not copy\./);
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        result = subprocess.run([shutil.which('node'), '-e', script, str(SITE / 'js/docs.js')], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_every_page_has_its_markdown_copy_and_llms_txt_lists_them(self):
+        from test_site import tree
+        build = renderer()
+        generated = build.outputs(ROOT)
+        for name, copy in zip(GENERATED, MARKDOWN):
+            with self.subTest(page=name):
+                tools = next(tree(name).all('div', 'docs-tools'))
+                button = next(tools.all('button'))
+                self.assertEqual((button.attrs.get('data-copy-md'), button.text()), (copy, 'Copy page as Markdown'))
+                self.assertIn('hidden', button.attrs, 'shown by the script, where copying can work')
+                self.assertEqual([(a.attrs['href'], a.text()) for a in tools.all('a')], [(copy, 'View as Markdown')])
+                self.assertEqual([n.attrs.get('id') for n in tools.all() if n.attrs.get('role') == 'status'], ['md-status'])
+                text = (SITE / copy).read_text()
+                self.assertEqual(text.encode(), generated[copy])
+                source = next(s for s, page in build.DESTINATIONS.items() if page == name)
+                # the source itself, only its relative links made absolute
+                plain = lambda t: re.sub(r'\]\([^)\s]*\)', ']()', t)
+                self.assertEqual(plain(text), plain((ROOT / source).read_text()))
+                prose = re.sub(r'```.*?```|`[^`\n]*`', '', text, flags=re.S)
+                for url in re.findall(r'\]\(([^)\s]*)\)', prose):
+                    self.assertRegex(url, r'^(?:https://(?:wouf\.dev|github\.com)/|#|mailto:)', url)
+        index = (SITE / 'llms.txt').read_text()
+        self.assertTrue(index.startswith('# WOUF\n\n> ' + build.SUMMARY + '\n'))
+        self.assertIn(build.SUMMARY, (ROOT / 'README.md').read_text())
+        self.assertEqual(re.findall(r'\]\(https://wouf\.dev/([^)]+\.md)\)', index), list(MARKDOWN))
+        self.assertEqual(re.findall(r'^## (.+)$', index, re.M), ['Start', 'Understand', 'Reference', 'Optional'])
+        full = (SITE / 'llms-full.txt').read_text()
+        self.assertEqual(full, '\n'.join((SITE / copy).read_text() for copy in MARKDOWN[:6]))
+        self.assertNotIn('# Sources', full)
+        for name in ('llms.txt', 'llms-full.txt'):
+            self.assertEqual((SITE / name).read_bytes(), generated[name])
+        # what the site serves beside its pages follows the pages' rules: no long dash in llms.txt (the copies keep
+        # their sources' text), and no host but github.com and wouf.dev anywhere (localhost: the preview command)
+        for dash in ('\u2014', '\u2013'):
+            self.assertNotIn(dash, index)
+        for name in MARKDOWN + ('llms.txt', 'llms-full.txt'):
+            hosts = set(re.findall(r'https?://([A-Za-z0-9.-]+)', (SITE / name).read_text()))
+            self.assertLessEqual(hosts, {'github.com', 'wouf.dev', 'localhost'}, name)
 
     def test_generated_titles_follow_the_approved_form(self):
         # CLAIMS.md W3a: `WOUF: <page name>` in title, og:title and twitter:title; no long dash after the name
         generated = renderer().outputs(ROOT)
         for name, title in (('docs.html', 'WOUF: Guide'), ('changelog.html', 'WOUF: Changelog'),
-                            ('contribute.html', 'WOUF: Contribute')):
+                            ('contribute.html', 'WOUF: Contribute'), ('docs-getting-started.html', 'WOUF: Getting started'),
+                            ('docs-first-ten-minutes.html', 'WOUF: The first ten minutes'), ('docs-method.html', 'WOUF: Method'),
+                            ('docs-safety.html', 'WOUF: Safety'), ('docs-limits.html', 'WOUF: Limits'),
+                            ('docs-sources.html', 'WOUF: Sources')):
             with self.subTest(page=name):
                 html = generated[name].decode('utf-8')
                 head = html[:html.index('</head>')]
                 self.assertIn(f'\n<title>{title}</title>\n', head)
                 self.assertIn(f'\n<meta property="og:title" content="{title}">\n', head)
                 self.assertIn(f'\n<meta name="twitter:title" content="{title}">\n', head)
-                self.assertNotIn('—', head)
-                self.assertNotIn('–', head)
+                self.assertIn('\n<link rel="canonical" href="https://wouf.dev/' + name + '">\n', head)
+                self.assertNotIn('\u2014', head)
+                self.assertNotIn('\u2013', head)
+                lead = re.search(r'<p class="docs-lead">(.*?)</p>', html).group(1)
+                self.assertIn(f'\n<meta name="description" content="{lead}">\n', head)
         # the method heading lost "independent" (DECISIONS 30); its old anchors still land on it
-        docs = generated['docs.html'].decode('utf-8')
-        for old, new in (('method-fresh-independent-review', 'method-fresh-review'),
-                         ('sources-fresh-independent-review', 'sources-fresh-review')):
+        for page, old, new in (('docs-method.html', 'method-fresh-independent-review', 'method-fresh-review'),
+                               ('docs-sources.html', 'sources-fresh-independent-review', 'sources-fresh-review')):
+            docs = generated[page].decode('utf-8')
             self.assertEqual(re.findall(r'\bid="([^"]+)"', docs).count(old), 1, old)
             self.assertIn(f'id="{new}"', docs)
             self.assertIn(old, renderer().ALIASES[new])
 
     def test_all_source_blocks_are_present_and_f19_additions_are_accessible(self):
-        from test_site import Tree
+        from test_site import Page, Tree
         build = renderer()
         for name, destination in build.DESTINATIONS.items():
             source, page = Tree(), Tree()
             source.feed(build.render_markdown((ROOT / name).read_text(), name))
-            page.feed((ROOT / 'site' / destination).read_text())
+            content = (ROOT / 'site' / destination).read_text()
+            page.feed(content)
             text = page.root.text()
             for tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre'):
                 for block in source.root.all(tag):
                     self.assertIn(block.text(), text, (name, tag))
-        page = Tree()
-        page.feed((ROOT / 'site/docs.html').read_text())
-        self.assertEqual(len(list(page.root.all('dfn'))), 2)
-        self.assertGreaterEqual(len(list(page.root.all('details', 'docs-details'))), 3)
-        fork = next(page.root.all('div', 'docs-fork'))
-        self.assertEqual([a.text() for a in fork.all('a')], ['Just get started', 'Understand and adapt'])
-        copy = next(n for n in page.root.all() if n.attrs.get('id') == 'setup-line')
+                # a page keeps its source's heading levels: the source's one h1 is the page's
+                if tag.startswith('h'):
+                    added = ['Privacy and where your data goes'] if (name, tag) == ('docs/guide/safety.md', 'h2') else []
+                    self.assertEqual([n.text() for n in next(page.root.all('article')).all(tag)],
+                                     [n.text() for n in source.root.all(tag)] + added, (name, tag))
+            one = Page()
+            one.feed(content)
+            self.assertEqual(one.h1, 1, destination)
+            self.assertNotIn('Content coming soon.', content)
+            for asset in ('css/docs.css', 'js/site.js', 'js/docs.js'):
+                self.assertIn(asset, content)
+
+        def page(name):
+            tree = Tree()
+            tree.feed((ROOT / 'site' / name).read_text())
+            return tree.root
+        start, setup = page('docs.html'), page('docs-getting-started.html')
+        self.assertEqual(len(list(start.all('dfn'))), 2)
+        self.assertEqual(len(list(setup.all('details', 'docs-details'))), 3)
+        self.assertEqual(len(list(page('docs-safety.html').all('details', 'docs-details'))), 1)
+        fork = next(start.all('div', 'docs-fork'))
+        self.assertEqual([(a.text(), a.attrs['href']) for a in fork.all('a')],
+                         [('Just get started', 'docs-getting-started.html'), ('Understand and adapt', 'docs-method.html')])
+        copy = next(n for n in setup.all() if n.attrs.get('id') == 'setup-line')
         source = Tree()
         source.feed(build.render_markdown((ROOT / 'docs/guide/getting-started.md').read_text()))
         self.assertEqual(copy.text(), next(source.root.all('blockquote')).text())
-        self.assertEqual(len([n for n in page.root.all() if n.attrs.get('role') == 'status']), 1)
-        self.assertIn('Privacy and where your data goes', page.root.text())
+        self.assertEqual([n.attrs.get('id') for n in setup.all() if n.attrs.get('role') == 'status'], ['md-status', 'copy-status'])
+        self.assertIn('Privacy and where your data goes', page('docs-safety.html').text())
 
     def test_shared_site_rules_cover_generated_pages(self):
         # The existing checks already iterate every *.html and SITE_PAGES includes all three destinations.

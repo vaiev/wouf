@@ -12,11 +12,13 @@ from datetime import timedelta
 from teamlib.core import *  # noqa: F401,F403
 from teamlib.engine import (NEEDS_RUNNER, READY, SETUP, box_command, box_ready, budget_caps, budget_mark, budget_skip,
                             cli_of, collect_lessons as engine_collect_lessons, connector, egress_end, egress_prepare,
-                            egress_report, egress_spec, engine_env, event_problem, over_run, refuse_out_input,
-                            fetch_results, image_runners, image_tag, keep_others, labels, mcp_entry, mode, rejoin,
-                            others_lines, others_signal, others_step, pick_runner, recipe, relative_repo, send_box, sh,
-                            stamp_clear, stamp_of, tier_model, unknown, uses_login, volume, watch_stop, where,
-                            login_link_steps, login_paths)
+                            egress_report, egress_spec, engine_env, event_problem, fetch_results, over_run, over_unit,
+                            refuse_out_input, image_runners, image_tag, keep_others, labels, mcp_entry, mode, rejoin,
+                            others_step, pick_runner, recipe, relative_repo, send_box, sh, stamp_clear, stamp_of,
+                            tier_model, unknown, uses_login, volume, watch_stop, where, login_link_steps, login_paths)
+from teamlib.keyroute import (bot_stdin, codex_config, codex_steps, end_check, key_choice, key_plan, key_spec,
+                              key_split, pipe, request_cap, served_first, unpipe)
+from teamlib.others import others_lines, others_signal
 from teamlib.usage import *  # noqa: F401,F403  (the run's numbers: the adapter line, out/usage.json, the receipt)
 
 # ---------------------------------------------------------------- events
@@ -62,8 +64,7 @@ def block_items(block: list[str], key: str) -> list[str]:
     for line in block[1:]:
         field = re.match(r"^([A-Z][A-Za-z -]{1,30}):\s*(.*)$", line)
         if field:
-            inside = field.group(1) == key
-            line = field.group(2)
+            inside, line = field.group(1) == key, field.group(2)
         if inside:
             item = line.strip().lstrip("-*• ").strip()
             if item and item.lower() != "none":
@@ -227,15 +228,8 @@ def merge_log(src: Path, dst: Path, values=()) -> None:
     merge_text(src.read_text(encoding="utf-8", errors="replace"), dst, values)
 
 def merge_text(text: str, dst: Path, values=()) -> None:
-    """Append the receipt lines of text that dst does not have yet, with any key masked."""
-    have = set(dst.read_text(encoding="utf-8", errors="replace").splitlines()) if dst.is_file() else set()
-    new = []
-    for line in text.splitlines():
-        line = mask_receipt(line, values)
-        if line.strip() and line not in have:
-            new.append(line)
-    if new:
-        put(dst, "\n".join(new) + "\n", "a")
+    """Append the receipt lines of text that dst does not have yet, with any key masked, never through a link."""
+    merge_below(dst, [mask_receipt(line, values) for line in text.splitlines()])
 
 def mask_log(path: Path, values=()) -> None:
     """Mask the keys in a receipt file a bot wrote in place (host mode: it writes the team's copy itself)."""
@@ -422,6 +416,7 @@ def prepare(ini, o: dict):
     stage, committing = stage_of(member, task), commits(decl)
     work, prompt, (name, lead, role, brief) = prepare_prompt(ini, o, decl, current, stage, connectors, repo, committing)
     argv, effort = prepare_argv(ini, section, command, prompt, work, model, effort, connectors)
+    keys = key_plan(ini, current, runner, found, needed, caps, argv, [model, brief], member)  # refused, or the route
     cname, in_image = (f"{base(ini)}-{member}-{task}", prepare_image(ini, o, runner)) if current == "container" \
         else (None, None)
     plan = {"mode": current, "runner": runner, "tier": tier, "model": model or "default", "effort": effort or "default",
@@ -447,7 +442,7 @@ def prepare(ini, o: dict):
          "tier": tier, "model": model, "brief": brief, "argv": argv, "cname": cname, "branch": branch, "egress": egress,
          "readonly": not committing, "repo_dir": repo_dir, "effort": effort, "commit": commit, "auth": auth,
          "needed": needed, "found": found, "usage": adapter, "per_run": caps.get("per_run"), "staged": o["staged"],
-         "usage_command": usage_command, "links": links}
+         "usage_command": usage_command, "links": links, "keys": keys, "command": command}
     try:
         return stage_run(ini, o, v)
     except BaseException:
@@ -461,8 +456,7 @@ def prepare_bot(ini, o: dict) -> tuple[dict, dict, str, tuple[str, str, str]]:
     if days is not None and days < 0:
         die(f"{o['member']}: its login or plan ended on {decl['until']}; extend it and change or remove `until`, "
             "or set status: paused")
-    notice = until_notice(o["member"], decl, days)
-    if notice:
+    if notice := until_notice(o["member"], decl, days):
         say(f"team: {notice}", err=True)
     if decl.get("status", "active") not in ("active", "trial"):
         die(f"{o['member']} is {decl.get('status')}; activate it before handing it work")
@@ -470,12 +464,13 @@ def prepare_bot(ini, o: dict) -> tuple[dict, dict, str, tuple[str, str, str]]:
     caps = budget_caps(ini)  # a cap that is not a number stops here, before the lock
     if not o["--brief"] or not Path(o["--brief"]).is_file():
         die("a brief file is required (--brief FILE); write it with .agents/skills/brief.md")
-    current = mode(ini)
+    current, pick = mode(ini), lambda: pick_runner(ini, o["--runner"], decl.get("runner"))
     if current == "container":
         where(ini)
     elif current == "bwrap":
+        served_first(ini, current, pick)  # [egress] keys = proxy: its reason before bwrap's own checks
         sandbox().check(ini, o["dry"])  # network = none only, before anything is staged
-    runner = pick_runner(ini, o["--runner"], decl.get("runner"))
+    runner = pick()  # after the mode's checks, as with the switch off before keys = proxy
     section = f"runner.{runner}"
     command = get(ini, section, "command" if current in BOXED else "host_command") or get(ini, section, "command")
     if not command:
@@ -623,9 +618,9 @@ def stage_run(ini, o: dict, v: dict):
         put(stage / "in" / "mcp.json", dumps({"mcpServers": servers}, indent=2))
         if not get(ini, section, "mcp_arg") and not get(ini, section, "mcp_path"):
             say(f"team: [{section}] has no mcp_arg or mcp_path; the connectors are not wired for this CLI", err=True)
-    # auth names are alternatives (the first stored one is passed); connector secrets are all needed.
+    # auth names are alternatives (the first stored one, with keys = proxy the route's); connector secrets: all needed.
     auth, needed, found = v["auth"], v["needed"], v["found"]
-    chosen = next((n for n in auth if n in found), None)
+    chosen = key_choice(v["keys"], auth, found, v["command"])
     secrets = {k: found[k] for k in ([chosen] if chosen else []) + needed if k in found and ENV_NAME.match(k)}
     for key in [k for k, val in secrets.items() if "\n" in val or "\r" in val]:
         say(f"team: the stored value of {key} has a line break; store it again with .agents/bin/secret set {key}", err=True)
@@ -642,15 +637,14 @@ def stage_run(ini, o: dict, v: dict):
         "set -e",
         # Keys arrive as NAME=value lines on standard input, ended by an empty line; never in the container config.
         "while IFS= read -r line; do [ -z \"$line\" ] && break; k=${line%%=*}; v=${line#*=}; export \"$k=$v\"; done",
-        f"T={shlex.quote(work)}",
-        f"LIMIT={limit}",
-        f"MARK={'/tmp/wouf-timeout' if current in BOXED else shlex.quote(str(stage / '.timeout'))}",
-        "rm -f \"$MARK\"",
+        *codex_steps(v["keys"], v["command"], secrets), f"T={shlex.quote(work)}", f"LIMIT={limit}",  # CODEX_API_KEY
+        f"MARK={'/tmp/wouf-timeout' if current in BOXED else shlex.quote(str(stage / '.timeout'))}", "rm -f \"$MARK\"",
     ]
     if current in BOXED:
         steps += ["export HOME=/bot/home WOUF_LOG_DIR=/bot/logs WOUF_KNOWLEDGE_DB=/wouf/knowledge.sqlite", "mkdir -p \"$HOME\" /bot/logs",
                   "rm -rf \"$T/in\" \"$T/out\"", "mkdir -p \"$T/out\"", "cp -R /inbox \"$T/in\"", *v["links"][0]]
     steps.append("cd \"$T\"")
+    steps += codex_config(v["keys"])  # keys = proxy: Codex's base URL in its user config, before the CLI
     usage_before, usage_after = run_steps_usage(v["usage"], work, v["usage_command"])
     steps += usage_before
     if connectors and mcp_path:
@@ -707,7 +701,8 @@ def stage_run(ini, o: dict, v: dict):
                      "pack": str(pack_stage(member, connectors, stage))})
         spec.update(egress_spec(v["egress"], v["cname"], base(ini)))  # nothing for bridge and none
     elif current == "bwrap":
-        spec.update(sandbox().stage(member, connectors, stage))  # its storage, the pack, a fresh outbox, ctl/
+        spec.update(sandbox().stage(member, connectors, stage, v["keys"]))  # storage, pack, outbox, ctl/
+    spec.update(key_spec(v["keys"], spec.get("egress")))  # keys = proxy: the route, by name; egress.keys
     if LOGIN:  # in/LOGIN.md, in/CONTEXT_GRAPH.md and (container) the pack's knowledge index
         LOGIN[0].build(task, member, v["runner"], v["tier"], v["brief"], v["commit"], stage, v["repo_dir"], spec.get("pack"))
     write_json(stage / "run.json", spec)
@@ -737,11 +732,11 @@ def run(ini, args: list[str]) -> int:
             release(stage)
             die(f"the run of {spec['task']} did not start; see {stage / 'run.log'}")
         time.sleep(0.1)
+    sandbox().box_unlock(spec["member"]) if spec["mode"] == "bwrap" else None  # the supervisor holds it now
     assert starter.stdin is not None
     # The command (run.json holds it with registered values masked), then the keys, through this pipe only,
     # ended by "."; the supervisor waits for them before it runs.
-    starter.stdin.write((json.dumps(spec["argv"]) + "\n" + "".join(f"{k}={v}\n" for k, v in secrets.items())
-                         + ".\n").encode())
+    starter.stdin.write(pipe(spec, secrets).encode())  # with keys = proxy also the route, unmasked
     starter.stdin.close()
     if spec.get("build"):
         say("team: checking the team image first; a build takes a few minutes once", err=True)
@@ -766,6 +761,7 @@ def supervise(member: str, task: str) -> int:
     stage = stage_of(member, task)
     spec = read_json(stage / "run.json")
     write_json(stage / "run.lock", {"pid": os.getpid()})
+    sandbox().box_lock(spec["member"]) if spec["mode"] == "bwrap" else None  # before running: team run lets go then
     write_json(stage / "result.json", {"state": "running", "pid": os.getpid(), "container": spec.get("container"),
                                        "started": now()})
     lines = sys.stdin.read().splitlines()
@@ -774,7 +770,7 @@ def supervise(member: str, task: str) -> int:
                                            "error": "the run did not get its keys from the caller; run it again"})
         release(stage)
         return 1
-    spec["argv"] = json.loads(lines[0])
+    unpipe(spec, lines)  # the argv, and with keys = proxy the route: from the pipe, not the masked run.json
     secrets = {}
     for line in lines[1:-1]:
         key, sep, value = line.partition("=")
@@ -785,7 +781,7 @@ def supervise(member: str, task: str) -> int:
         code, timed_out = execute(spec, secrets)
         collect(spec, code, timed_out, list(secrets.values()))
     except BaseException as problem:
-        egress_end(spec, box=True)  # nothing collects the bot's container now: it goes with the proxy and networks
+        sandbox().proxy_down_said(spec, [*secrets.values()]) if spec["mode"] == "bwrap" else egress_end(spec, box=True)
         why = LAST_ERROR[0] or problem.__class__.__name__
         result = {**read_json(stage / "result.json"), "state": "failed", "ended": now(),
                   "error": f"the run stopped early: {why} (see {stage / 'run.log'})"}
@@ -801,12 +797,15 @@ def execute(spec: dict, secrets: dict):
     stage = Path(spec["stage"])
     if (stage / "stopped").exists():
         return 130, False
-    masks = sorted((v for v in secrets.values() if v), key=len, reverse=True)
-    register(masks)
+    # [egress] keys = proxy: the routed key goes to the mode's key proxy start, the bot gets its dummy and base URL.
+    bot, variables = key_split(spec, secrets)
     # The keys arrive as NAME=value lines; WOUF_MASK, the values passed for this run as one JSON line, comes with
     # them, so the helpers inside a container mask the passed values before any sink. Only those: the stored values
     # this run did not get stay outside the container.
-    stdin_text = "".join(f"{k}={v}\n" for k, v in {**secrets, "WOUF_MASK": json.dumps(masks)}.items()) + "\n"
+    masks, stdin_text = bot_stdin(bot, variables)
+    register(masks)
+    end_check(spec, secrets, bot, variables)  # keys = proxy: no protected value in what the bot gets, after the start
+    masks = sorted({*masks, *secrets.values()} - {""}, key=len, reverse=True)  # this side masks the routed key too
     if spec["mode"] != "container":
         return attach(spec, stdin_text, masks)[:2]
     for fresh in (False, True):
@@ -846,6 +845,7 @@ def attach(spec: dict, stdin_text: str, masks: list) -> tuple[int, bool, str]:
                             stderr=errors, start_new_session=kill is None)
     if kill is None:
         write_json(stage / "result.json", {**read_json(stage / "result.json"), "group": proc.pid})
+        sandbox().box_unlock(spec["member"]) if spec["mode"] == "bwrap" else None  # a reset now stops this group
     timed_out = threading.Event()
 
     def on_timeout() -> None:
@@ -915,17 +915,17 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     """Bring results, logs and commits back, write result.json and the receipt, release the lock. The bot's
     receipts lose any key (the run's own keys and every recognized one) on the way in."""
     stage, member, task, name = Path(spec["stage"]), spec["member"], spec["task"], spec["name"]
-    skipped, binary, fetch_error, logs = [], [], None, Path(spec["log_dir"])
+    skipped, binary, fetch_error, logs, over = [], [], None, Path(spec["log_dir"]), None
     if spec["mode"] == "container":
         fetched, receipts = fetch_results(spec, stage / "out", binary, skipped)
         egress_end(spec)  # the proxy's log into egress.log, then the proxy and the networks go, before the result
         fetch_error = None if fetched else "the results could not be collected from the container; no partial copy was kept"
         # The bot's own receipts only, added to what came back before (a reset starts a new file in the sandbox).
         if receipts is not None:
-            logs.mkdir(parents=True, exist_ok=True)
             merge_text(receipts, logs / f"{member}.jsonl", masks)
         collect_lessons(spec, masks, skipped)
     elif spec["mode"] == "bwrap":
+        over = request_cap(spec, sandbox())
         sandbox().collect(spec, binary, skipped, masks)  # bwrap has exited: nothing of the sandbox runs any more
         collect_lessons(spec, masks, skipped)
     else:
@@ -948,9 +948,9 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     output = stage / "output.log"
     lines = output.read_text(encoding="utf-8", errors="replace").splitlines() if output.is_file() else []
     tokens, unread, numbers, lines = run_numbers(stage, lines, spec)  # usage.json > the adapter line > unknown
-    over = over_run(spec, tokens)  # marked only: a CLI cannot be stopped cleanly mid-run
-    until = None
-    if state != "stopped" and (state != "done" or return_block(lines, name, task) is None):
+    over = over or over_run(spec, tokens)  # marked only: a CLI cannot be stopped cleanly mid-run
+    until, capped = None, over_unit(over)[2] == "requests_per_run"  # its 429 is no usage limit: no fallback runner
+    if state != "stopped" and not capped and (state != "done" or return_block(lines, name, task) is None):
         hit, until = limit_hit(lines, datetime.now(timezone.utc), spec.get("limit_patterns") or LIMIT_PATTERNS)
         state = "limited" if hit else state
     state = "needs-attention" if state == "done" and others["reason"] else state
@@ -1027,7 +1027,7 @@ def report(spec: dict, result: dict) -> int:
     for line in others_lines(name, result):
         say(line, err=True)
     if result.get("over_budget"):
-        say(f"team: {name} is over-budget: {result['over_budget']} tokens in this run (per_run)", err=True)
+        say(f"team: {name} is over-budget: %s %s in this run (%s)" % over_unit(result["over_budget"]), err=True)
     if result.get("error"):
         say(f"team: {result['error']}", err=True)
     binary = result.get("binary") or []
@@ -1076,8 +1076,7 @@ def cmd_result(args: list[str]) -> int:
     if not (stage / "result.json").is_file():
         return (gate_result(stage) if member == "gate" and (stage / "gate.json").is_file()
                 else die(f"no run of {task} for {member}"))
-    spec = read_json(stage / "run.json")
-    deadline = time.monotonic() + wait
+    spec, deadline = read_json(stage / "run.json"), time.monotonic() + wait
     while True:
         result = read_json(stage / "result.json")
         if result.get("state") != "running":

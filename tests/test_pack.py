@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import unittest
 from pathlib import Path
@@ -239,6 +240,19 @@ class OpenSourceFilesTest(unittest.TestCase):
         self.assertIn("private vulnerability reporting", (ROOT / "SECURITY.md").read_text(encoding="utf-8").lower())
         self.assertTrue((ROOT / ".github" / "pull_request_template.md").is_file())
 
+    def test_outside_changes_come_as_issues(self) -> None:
+        # T-38: pull requests on the public repository are open to collaborators only (decided); the history there
+        # is rebuilt for each release, so a change from outside comes as an issue and the maintainer carries it.
+        for name in ("CONTRIBUTING.md", "docs/guide/contribute.md"):
+            with self.subTest(name=name):
+                text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+                self.assertNotIn("open a pull request against `main`", text.lower())
+                self.assertNotIn("read a pull request against what it claims", text)
+                self.assertRegex(text, r"[Ff]rom outside the team, open an issue that describes the behaviour change "
+                                       r"and the test")
+                self.assertIn("rebuilt for each release", text)
+                self.assertRegex(text, r"[Rr]eview(ing)? a release against what its changelog claims")
+
     def test_install_names_git_2_31_for_fetch_atomic(self) -> None:
         # T-5 (decision D-4): an import is fetch --atomic, which git has since 2.31; older git can leave a ref behind.
         text = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
@@ -264,6 +278,15 @@ class OpenSourceFilesTest(unittest.TestCase):
         self.assertEqual(pr_matrix.group(1), '["3.9"]')
         self.assertNotIn('"3.12"', pr_matrix.group(1))
         self.assertNotRegex(ci, r"uses: [^@\n]+@v\d")
+
+    def test_scheduled_and_manual_runs_test_the_newest_python_too(self) -> None:
+        # T-38: the scheduled and the manual run test the oldest promised, 3.12 and the newest released Python.
+        ci = (ROOT / ".github" / "workflows" / "docs-ci.yml").read_text(encoding="utf-8")
+        matrix = re.search(r"github\.event_name == 'pull_request' && fromJSON\('[^']+'\) \|\| fromJSON\('([^']+)'\)",
+                           ci)
+        self.assertIsNotNone(matrix)
+        self.assertEqual(json.loads(matrix.group(1)), ["3.9", "3.12", "3.15"])
+        self.assertIn("allow-prereleases: true", ci)
 
 
 class LeakScanTest(unittest.TestCase):

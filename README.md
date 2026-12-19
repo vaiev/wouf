@@ -146,6 +146,36 @@ WOUF builds [Vaikor](https://github.com/vaiev/vaikor), and it builds itself: its
 
 The owner sets the direction, answers the questions the lead collects, and decides what goes public. The code and documentation of this repository are written by this agent team under the owner's lead. The lead merges pull requests in the private development repository itself, under the owner's standing OK, once a reviewer approved the exact head commit and CI is green. [docs/examples/T-0001.md](docs/examples/T-0001.md) follows one task from brief to approval, including a red gate and a worker that stopped and asked.
 
+## Status
+
+What ran for real, what was only tried with stand-ins, and what does not exist yet.
+
+**Checked in real use or by CI on every pull request**
+
+- The team flow and the gate: WOUF's own hardening tasks ran through `team flow` on WOUF's own repository (see "Built with WOUF" in the README).
+- `team demo`: it runs offline in a throwaway folder, and `tests/test_demo.py` checks the README's sample against a real run.
+- Checking an attestation with no WOUF code: CI runs the recipe on every pull request.
+
+**Not checked yet**
+
+- The container flow with the real agent CLIs: it is tested with Docker and a stand-in CLI.
+- A whole team run on a local model with tool calls.
+- Gemini CLI as the lead: it gets an adapter file, nothing more.
+- An upgrade with `team update` in real use: no upgrade step from one release to the next has run yet.
+- The key proxy outside its tests: it is behind a switch, off by default, and its trial on bwrap comes next.
+- Use by anyone but its author: WOUF has been used so far by its author. If you try it, an issue that says what broke is the most useful thing you can send.
+
+**Not built yet**
+
+- The key proxy in container mode.
+- A sandbox without a container engine on macOS.
+- Connector wiring for Codex CLI.
+- Signatures that generic DSSE tools such as cosign can check.
+- Hardware-backed keys for a person's countersignature.
+- Tool results bound into the attestation by their digest.
+
+These are plans, not promises: see [the roadmap](docs/ROADMAP.md).
+
 ## Limits
 
 - The rules are instructions to the models. The real boundary is the sandbox: nothing of your computer is mounted into a bot's container, a bot's results come back as plain files only (links are skipped), and the container has no root capabilities. `host` mode has no sandbox.

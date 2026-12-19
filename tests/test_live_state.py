@@ -196,7 +196,7 @@ class FlowEventsTest(LiveTest):
     def test_steps_gate_and_states_are_written_as_the_flow_goes(self) -> None:
         self.flow("approve")
         steps = [(e["task"], e["data"]["kind"], e["data"]["status"]) for e in self.events("flow.step")]
-        self.assertEqual(steps, [("T-40", "worker", "ready"), ("T-40", "gate", "green"),
+        self.assertEqual(steps, [("T-40", "start", "running"), ("T-40", "worker", "ready"), ("T-40", "gate", "green"),
                                  ("T-40", "review", "approve"), ("T-40", "end", "ready")])
         states = [(e["task"], e["data"]["state"]) for e in self.events("task.state")]
         self.assertEqual(states, [("T-40", "working"), ("T-40", "review")])

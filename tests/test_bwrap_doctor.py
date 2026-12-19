@@ -52,6 +52,7 @@ class BwrapDoctorTest(unittest.TestCase):
 
     def test_bot_and_gate_use_scopes_with_configured_limits(self):
         spec = {'stage': str(self.root), 'box': str(self.root), 'pack': str(self.root), 'network': 'none',
+                'member': 'worker',  # the launch checks the box's key mode again (#247)
                 'script': 'script', 'argv': [], 'memory': '6g', 'cpus': '1.25'}
         with patch.object(bwrap, 'watched', return_value='script'):
             command, env = bwrap.launch(spec)
