@@ -59,6 +59,24 @@ The key that signs releases is the owner's own. It is not the team's signing key
 
 5. Upload the five files to the release: the archive, `wouf-verify.py`, `install.sh`, `SHA256SUMS` and `SHA256SUMS.sig` (four for a commit without `install.sh`).
 
+## The public history
+
+The public repository gets one commit for each change that landed on the development branch, not one for each release. `scripts/export_public.py` writes them; it never pushes, tags or signs. Run it first with `--dry-run`, which prints one line per commit and writes nothing, then without:
+
+```bash
+python3 scripts/export_public.py --dev ../wouf-dev --from DEV_COMMIT_OF_LAST_RELEASE --to DEV_RELEASE_COMMIT \
+  --public ../wouf --author 'NAME <MAIL>' --deny ~/wouf-deny.txt --allow ~/wouf-allow.txt \
+  --receipts ATTESTATIONS --key SHA256:TEAM_KEY_FINGERPRINT --dry-run
+```
+
+- Each public commit has the tree of its development commit and a top-level `receipts/` that holds the public tip's files and every attestation of `--receipts` up to that change. Its author and committer are `--author`, its dates those of the development commit, its message the first line of the development message without a trailing `(#N)` and one `Signed-off-by` line. The body and every other trailer are dropped. A subject that still names a pull request (`#N`) or holds a trailer or a `noreply@` address stops the export; `--subject FULL_ID=TEXT` gives that commit another subject, checked the same way.
+- Before anything is written, a leak scan reads every blob of every tree in the range, also files a later change removed, every path name, every subject and every attestation of `--receipts`, as stored and with its DSSE payload decoded: the key patterns of the pack, private, shared and link-local addresses, and each line of `--deny` in any case. The deny list names the host names, account names and words that stay private. `--allow` lines `RULE: PATH` let a test fixture's content through: one line lets every value of that rule in that file through, so read the file before you add its line, and keep the list short. Both lists lie outside both repositories, where no landed change can edit them. One finding ends exit 1, names the commit, the path and the rule but never the value, and leaves the public repository unchanged.
+- The attestations are published as they are. They name the pull request (`change.pr`), the runners and models, the repository label and the hosts the runs reached; the deny list is where a name among them that must stay private goes.
+- With `--receipts` the script runs `team attest verify` on every attestation against its public commit. Only when each ends `verified-tree` does it move the branch; otherwise the branch stays where it was, and the objects already written stay unreferenced until `git gc`.
+- It prints the push and the tag command. Check the new commits, push, tag the last one, then build and sign the release files from that tag as in the steps above.
+
+What an outsider can check: for each published attestation, the commit that adds `receipts/<L>.json` has the tree the team signed for the change L (`git log --diff-filter=A --format=%H -- receipts/<L>.json` finds it, `team attest verify receipts/<L>.json --commit <that commit> --key SHA256:...` ends `verified-tree`; see `docs/RECEIPTS.md`, case B). What still rests on trust: the development history, its pull requests and reviews stay private; the public commit proves the tree, not who typed it; its author is the owner who published it, not the writer; a change that landed without an attestation has a public commit and nothing to check it against.
+
 ## What a check proves, and what not
 
 - It proves that the key in the signers file signed exactly these digests, and that the files here have them. A file changed on the way, on a mirror or at the host fails the check.

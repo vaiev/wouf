@@ -533,7 +533,11 @@ file alone stays `partial`. A base that is missing too (a shallow clone) leaves 
 which this clone cannot check again.
 
 **Case B: L is not here.** A clone whose history was rebuilt, such as a published export that squashes each release,
-holds neither commit. Then only content can be compared. The candidate is the commit you name (`--commit C` with a
+holds neither commit. Then only content can be compared. From 0.2.6 the public repository has one commit for each
+landed change (`scripts/export_public.py`, `docs/RELEASING.md`): the commit that adds `receipts/<L>.json` is the one
+with the tree the team signed for L, and `git log --diff-filter=A --format=%H -- receipts/<L>.json` names it. It proves
+the content, not the private history behind it: who wrote the change and how it was reviewed rest on the attestation
+and the team's key. The candidate is the commit you name (`--commit C` with a
 file or `pr:N`, or the commit given as the target), else `HEAD`. There is no search through the history. If the tree
 of the candidate is `change.tree`, the final line names the candidate with its full id and says
 `content equal; history, parent and base not checked`. It starts `verified-tree` (exit 0) only when you named the
