@@ -1,0 +1,5 @@
+# Release signers: the keys whose signature over a release's SHA256SUMS counts (namespace wouf-release).
+# One line per key, in the form of an OpenSSH allowed_signers file and nothing else on the line:
+#   NAME namespaces="wouf-release" ssh-ed25519 KEY
+# The publisher adds the line before a release and says where the key's fingerprint can be compared
+# (docs/RELEASING.md in the publisher's repository). While this file holds no key line, no release checks against it.

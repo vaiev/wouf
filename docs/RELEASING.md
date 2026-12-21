@@ -1,0 +1,70 @@
+# Releasing: the files of a release and their signature
+
+This page is for the owner of the repository. It says how the files of a release are made, who signs them and what the signature does and does not prove. Agents build and check; only the owner signs.
+
+## The files
+
+A release has these files, all made from the tagged commit:
+
+| File | What it is |
+|---|---|
+| `wouf-X.Y.Z.tar.gz` | the pack: `.agents/`, `INSTALL.md`, `LICENSE`, `NOTICE`, and `install.sh` once the commit has one, below `wouf-X.Y.Z/` |
+| `wouf-verify.py` | the verifier in one file, `verifier/wouf-verify.py` at that commit |
+| `SHA256SUMS` | one line for each of the two, and one for `wouf-X.Y.Z.tar`, the archive unpacked by gzip |
+| `SHA256SUMS.sig` | the owner's signature over `SHA256SUMS`, namespace `wouf-release` |
+
+The line for `wouf-X.Y.Z.tar` ties the download to the public history. Anyone with the tagged commit can make that tar and compare its digest, without the release files:
+
+```bash
+git -c core.autocrlf=false -c core.eol=lf -c tar.umask=0022 archive --format=tar \
+  --prefix=wouf-X.Y.Z/ vX.Y.Z -- .agents INSTALL.md LICENSE NOTICE | sha256sum
+```
+
+A commit that has an `install.sh` names it too, after `NOTICE`. `sha256sum --ignore-missing -c SHA256SUMS` checks the downloaded files against their lines; without `--ignore-missing` it reports the `.tar` line as a file it cannot open and ends with an error, because that file is not part of a release.
+
+## The release key
+
+The key that signs releases is the owner's own. It is not the team's signing key: the lead, an agent, can make the team key sign, and a release must not depend on an agent.
+
+- Make it on a computer no agent runs on, or on a hardware token, with a passphrase: `ssh-keygen -t ed25519 -f wouf-release -C wouf-release`. For a token: `-t ed25519-sk`.
+- Add its public half as one line to `.agents/release_signers`: `NAME namespaces="wouf-release" ssh-ed25519 KEY`. This file ships in the pack.
+- Publish the fingerprint (`ssh-keygen -l -f wouf-release.pub`) where people can compare it: in the README, on the website and in the text of the release tag. Two hosts are better than one; neither is proof.
+
+## The steps
+
+1. Build from the tagged commit of the public repository. Any checkout will do, and an agent may run this for a first look: it reads no key.
+
+   ```bash
+   python3 scripts/release_pack.py build --commit vX.Y.Z --out release-X.Y.Z
+   ```
+
+   The build reads its own archive back and stops unless it holds exactly the pack files of the commit, each with the bytes and the mode of its blob. A git attribute or filter that would change or drop a file ends the build with `refused:`.
+
+2. On the signing computer, a computer no agent runs on, run step 1 again in a clone of your own of the public repository, and sign that folder, not one an agent or another computer handed you: whoever builds the folder chooses its content, the verifier's line included. If a folder was built elsewhere first, compare the two `SHA256SUMS` files: they are the same, or only the `.tar.gz` line differs (another zlib packs differently; the `.tar` line and the verifier's line never differ). Any other difference means the other folder is not the public commit.
+
+3. Sign there. This writes `SHA256SUMS.sig` next to the file.
+
+   ```bash
+   ssh-keygen -Y sign -f wouf-release -n wouf-release release-X.Y.Z/SHA256SUMS
+   ```
+
+4. Check what you are about to upload, in a checkout of the tagged commit, so that `.agents/release_signers` is the file that ships in this release:
+
+   ```bash
+   python3 scripts/release_pack.py check release-X.Y.Z --signers .agents/release_signers
+   ```
+
+   The last line starts `verified-release X.Y.Z` and names the key's fingerprint. Anything else ends `refused: <reason>`.
+
+5. Upload the four files to the release.
+
+## What a check proves, and what not
+
+- It proves that the key in the signers file signed exactly these digests, and that the files here have them. A file changed on the way, on a mirror or at the host fails the check.
+- It does not prove that the code is safe. It says who published the bytes.
+- A first install has no earlier signers file to go by. It trusts the fingerprint a person compared, or it trusts nothing.
+- A stolen release key signs anything. There is no revocation short of a new release whose signers file leaves the key out, and a team only gets that file by installing a release.
+- A host can keep a newer release back. A signature does not show that a release is the latest.
+- The gzip bytes can differ between zlib versions, so a rebuilt `.tar.gz` may not match its line. The script writes the gzip header itself, so the Python version does not change them. The `.tar` line does not depend on zlib, which is why it is listed.
+- The `git archive` command above sets the three settings that most often change its output (line ends twice, the mode mask). Git attributes and filters change it too: `export-ignore`, `export-subst`, a line-end rule or a smudge filter, in the commit or in the settings of the computer that runs it. The build refuses where one of them changes a pack file. Someone who makes the `.tar` line by hand on a computer with such settings gets another digest, and the fault is then in their settings, not in the release.
+- A check reads the signers file, `SHA256SUMS` and its signature only up to 64 KiB each, and no other file beyond 64 MiB.
