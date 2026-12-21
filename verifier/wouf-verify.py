@@ -5,6 +5,7 @@ Needs Python 3.9 or newer (standard library only), OpenSSH's ssh-keygen 8.7 or n
 alone, keep it outside the clone you check (a copy inside the clone is the clone's), and run it:
 
     python3 -I /path/to/wouf-verify.py receipts/<landed>.json --repo . --key SHA256:<fingerprint> [--commit <full id>]
+                                        [--egress-policy <your list of destinations>]
 
 It reads a DSSE attestation of the form `team attest make` stores (an in-toto Statement v1 whose predicate is a
 wouf.receipt.v2 body, signed by the team's SSH key), checks the team's signature with ssh-keygen against the key
@@ -81,6 +82,10 @@ PLAIN_LINE = re.compile(
     r'ssh-ed25519[ \t]+AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48}(?:[ \t].*)?')
 UNSAFE = re.compile(r"['\\\x00-\x08\x0a-\x1f\x7f-\x9f]")
 OPTIONS = {'namespaces', 'valid-after', 'valid-before'}
+MAX_POLICY = 64 * 1024  # --egress-policy, read whole
+LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+DESTINATION = re.compile(rf'(?=.{{1,253}}:)({LABEL}(?:\.{LABEL})*):([1-9][0-9]{{0,4}})', re.ASCII)  # a host line's NAME:PORT
+BOXED = ('container', 'bwrap')
 
 
 class Refused(ValueError):
@@ -271,7 +276,10 @@ def check_run(run):
         raise Refused('commits is true, false or unknown')
     egress = need(run['egress'], dict)
     need(egress['mode'], str)
-    need(egress['hosts'], list)
+    for host in need(egress['hosts'], list):
+        need(host, str)
+    for key in ('private', 'refused'):  # read by --egress-policy
+        need(egress[key], int, lambda value: value >= 0)
 
 
 def check_authority(found):
@@ -487,6 +495,54 @@ def check(state, name, result, detail):
     return result is not False
 
 
+def policy_of(text):
+    """(hosts, private) of a policy file, or the number of its first line that is not understood. A line is
+    `host NAME:PORT` (a lower-case host name, no address, no pattern; the port is part of the entry),
+    `private allowed`, empty, or a comment that begins with #. Nothing else: a file that is read otherwise than its
+    owner meant must stop, not pass. No line names a model: the record holds the name the team's config gave a
+    model, not what the destination served."""
+    hosts, private = set(), False
+    for number, line in enumerate(text.split('\n'), 1):
+        words = line.split()
+        if not words or words[0].startswith('#'):
+            continue
+        found = DESTINATION.fullmatch(words[1]) if len(words) == 2 and words[0] == 'host' else None
+        if found and int(found.group(2)) <= 65535 and not found.group(1).rsplit('.', 1)[-1].isdigit():
+            hosts.add(words[1])
+        elif words == ['private', 'allowed']:
+            private = True
+        else:
+            return number
+    return hosts, private
+
+
+def places(path):
+    """Where a path lies: as written (made absolute) and where it resolves."""
+    return {Path(os.path.abspath(path)), Path(path).resolve()}
+
+
+def policy_file(given, repo):
+    """The policy of --egress-policy, else the reason it is refused: a plain file outside the repository folder (a
+    file in the clone is the clone's, not yours: a tripwire against a mistake, never a condition for exit 0), at
+    most MAX_POLICY bytes of UTF-8, every line understood."""
+    path = os.path.expanduser(given)
+    path = os.path.join(os.curdir, path) if path.startswith('~') else path
+    try:
+        if any(place == root or root in place.parents for place in places(path) for root in places(repo)):
+            return ('--egress-policy must be outside the repository folder (--repo, else the current folder): bring '
+                    'the policy file you keep yourself')
+        if not Path(path).is_file():
+            raise OSError
+        with open(path, 'rb') as stream:
+            data = stream.read(MAX_POLICY + 1)
+        if len(data) > MAX_POLICY:
+            return f'--egress-policy is over {MAX_POLICY // 1024} KiB'
+        found = policy_of(data.decode('utf-8'))
+    except (OSError, RuntimeError, ValueError):  # a name the system cannot look up, a link loop, no UTF-8
+        return '--egress-policy names no file that can be read'
+    return f'--egress-policy line {found} is not understood' if isinstance(found, int) else found
+
+
 def setup(state):
     parser = argparse.ArgumentParser(prog='wouf-verify.py', description=(__doc__ or '').split('\n\n')[0],
                                      allow_abbrev=False)
@@ -496,6 +552,8 @@ def setup(state):
     parser.add_argument('--signers', help='an allowed_signers file (default: <repo>/receipts/allowed_signers)')
     parser.add_argument('--brief', help='the brief file, compared with brief.sha256')
     parser.add_argument('--commit', action='append', help='the commit you mean, by its full id')
+    parser.add_argument('--egress-policy', action='append',
+                        help='your own list of approved destinations, kept outside the clone')
     try:
         opt = parser.parse_args(state['args'])
     except SystemExit as stop:
@@ -526,7 +584,21 @@ def setup(state):
         say('refused: setup: the target is an attestation file; write ./' + visible(opt.target)
             + ' for a file of that name')
         return 2
-    state.update(opt=opt, repo=repo, signers=signers, requested=requested, named=requested)
+    state.update(opt=opt, repo=repo, signers=signers, requested=requested, named=requested, policy=None)
+
+
+def policy(state):
+    """--egress-policy FILE: your list of destinations, read before anything is verified, so that a file that
+    cannot be used ends 2 whatever the attestation holds."""
+    given = state['opt'].egress_policy
+    if given is None:
+        return None
+    found = policy_file(given[0], state['repo']) if len(given) == 1 else '--egress-policy is given once'
+    if isinstance(found, str):
+        say('refused: setup: ' + found)
+        return 2
+    state['policy'] = found
+    return None
 
 
 def read_target(state):
@@ -653,6 +725,50 @@ def record_checks(state):
         return 1
 
 
+def outside(body, policy):
+    """Why the record leaves your policy, or None: no bot run at all (nothing was done in a sandbox), else the first
+    run without a sandbox, with a network other than none or the proxy, with a proxy log that is not complete, with
+    a public destination the file does not list or with private connections the file does not allow, else a gate
+    with network."""
+    hosts, private = policy
+    if not body['runs']:
+        return 'the record names no bot run: nothing in it shows where the work was done'
+    for run in body['runs']:
+        name, egress = 'run ' + visible(run['run']), run['egress']
+        if run['box'] not in BOXED:
+            return name + (' ran without a sandbox' if run['box'] == 'host' else ' has no sandbox recorded')
+        if egress['mode'] not in ('proxy', 'none'):
+            return f"{name} had network {visible(egress['mode'])}: its destinations are not known"
+        log = egress.get('log')
+        if egress['mode'] == 'proxy' and not (isinstance(log, str) and SHA256.fullmatch(log)):
+            return name + ' has no complete proxy log: its destinations are not known'
+        for host in egress['hosts']:
+            if host not in hosts:
+                return f"{name} reached {visible(host)}, which your policy file does not list"
+        if egress['private'] and not private:
+            return f"{name} made {egress['private']} private connection(s), which your policy file does not allow"
+    if body['gate']['network'] != 'none':
+        return f"the gate ran with network {visible(body['gate']['network'])}: what the tested code reached is not known"
+    return None
+
+
+def egress_policy(state):
+    """--egress-policy: every run of the record within your policy (outside), else FAIL, exit 1."""
+    if state['policy'] is None:
+        return None
+    runs = state['body']['runs']
+    why = outside(state['body'], state['policy'])
+    if why:
+        check(state, 'egress-policy', False, why)
+        return 1
+    reached = {host for run in runs for host in run['egress']['hosts']}
+    refused = sum(run['egress']['refused'] for run in runs)
+    say(f"ok egress-policy: {len(runs)} bot run(s) in a sandbox, {len(reached)} public host(s), all in your policy "
+        f"file; {refused} attempt(s) refused by the proxy; the lead's own session is not in the record")
+    state['within'] = True
+    return None
+
+
 def brief_check(state):
     if not state['opt'].brief:
         say('skip brief: no brief supplied')
@@ -724,6 +840,8 @@ def outcome(state):
 def finish(state):
     body = state['body']
     status, subject, detail, code = outcome(state)
+    if state.get('within') and code == 0:  # --egress-policy: said only of a record that is verified
+        detail += '; bot runs within your policy file'
     say(f"{status} {subject} {visible(body['task'])}: signed by {visible(body['team'])} key {state['fingerprint']}"
         + detail)
     return code
@@ -731,8 +849,8 @@ def finish(state):
 
 def main(args):
     state = {'args': args, 'skipped': []}
-    for step in (setup, read_target, signature, subject_binding, landed_check, reviewed_check, record_checks,
-                 brief_check, finish):
+    for step in (setup, policy, read_target, signature, subject_binding, landed_check, reviewed_check, record_checks,
+                 egress_policy, brief_check, finish):
         result = step(state)
         if result is not None:
             return result

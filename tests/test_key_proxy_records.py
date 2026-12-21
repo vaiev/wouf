@@ -1,6 +1,7 @@
 """[egress] keys = proxy, step 7 of docs/plans/KEY-PROXY.md (T-29): the records. run.json says where a run's model key
 was (egress.keys, decision 7), a run whose key proxy reached its request cap is marked over budget (decision 5) and its
-429 is no usage limit, and team result counts the model calls of key-proxy.log. The signed receipt does not change.
+429 is no usage limit, and team result counts the model calls of key-proxy.log. The receipt's format does not change; a routed run names its
+route's host among the hosts of its egress (the key proxy dials it outside the egress proxy).
 
 Runs with the switch on go through prepare(), execute() and collect() of teamlib.run in a subprocess that loads bin/team
 and its modules (each plugs in): bwrap's trial sandbox answers yes, a fake key proxy start is plugged in, and the bot's
@@ -13,6 +14,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,6 +48,7 @@ KEY_LOG = "".join(f"{line}\n" for line in [
     CALL.format(path="/v1/messages", status=429, reason="cap"),
 ])
 # What the CLI says when the key proxy answers 429: LIMIT_PATTERNS of teamlib.run would take it for a usage limit.
+SHA = re.compile(r"[0-9a-f]{64}")
 CLI_429 = "API Error: 429 Too Many Requests\nrate limit reached, try again in 5 minutes\n"
 
 # Loads bin/team as a module, prepares a run as team run does, executes it with a fake attach, then collects and
@@ -249,17 +252,94 @@ class ReceiptTest(OverBudgetCase):
                 signal = json.loads(log.read_text().splitlines()[-1])["signal"]
                 self.assertEqual(signal, "worker over-budget 101/100 tokens, returned, ignored refs/tags/50%done")
 
-    def test_receipts_are_unchanged_by_the_key_proxy(self) -> None:
+    def test_a_routed_run_names_its_route_host(self) -> None:
         for name, digest in GOLDEN.items():
             self.assertEqual(hashlib.sha256((ROOT / "tests" / "golden" / name).read_bytes()).hexdigest(), digest, name)
         self.collected()
         spec = json.loads((self.stage / "run.json").read_text())
         self.assertEqual(spec["egress"]["keys"], "proxy")
-        # What a receipt takes of the run is the same with and without egress.keys: no signed field yet.
-        without = {**spec, "egress": {k: v for k, v in spec["egress"].items() if k != "keys"}}
-        self.assertEqual(evidence.egress_summary(self.stage, spec), evidence.egress_summary(self.stage, without))
-        self.assertNotIn("keys", evidence.egress_summary(self.stage, spec))
+        self.assertEqual(spec["key_proxy"]["route"]["host"], "api.anthropic.com")
+        # The key proxy dials the model host outside the egress proxy, so egress.log never names it. The run's
+        # record names it from the route: a routed run is no run without a public host.
+        routed = evidence.egress_summary(self.stage, spec)
+        self.assertIn("api.anthropic.com:443", routed["hosts"])
+        self.assertEqual(routed["hosts"], sorted(set(routed["hosts"])))
+        self.assertNotIn("keys", routed)  # no new field: the format of the receipt is as it was
+        plain = {k: v for k, v in spec.items() if k != "key_proxy"}
+        plain["egress"] = {k: v for k, v in spec["egress"].items() if k != "keys"}
+        unrouted = evidence.egress_summary(self.stage, plain)
+        self.assertNotIn("api.anthropic.com:443", unrouted["hosts"])
+        self.assertEqual({**routed, "hosts": unrouted["hosts"]}, unrouted)
 
+
+def staged(folder: str, spec: dict, log: str | None = "") -> dict:
+    """The summary of a run folder holding this egress.log (None: no file)."""
+    if log is not None:
+        (Path(folder) / "egress.log").write_text(log)
+    return evidence.egress_summary(Path(folder), spec)
+
+
+class RouteHostTest(unittest.TestCase):
+    """runs[].egress of a routed run, from run.json alone: the route's host is a public host the run could reach."""
+
+    ROUTE = {"runner": "claude", "route": {"prefix": "/anthropic", "host": "api.anthropic.com"}}
+    BWRAP = {"mode": "bwrap", "network": "egress", "bwrap_egress": {"allow": [], "private": []}}
+    OK = "2026-12-17T10:00:00Z host=pypi.org port=443 result=allowed reason=ok bytes_out=1 bytes_in=2\n"
+
+    def spec(self, **more) -> dict:
+        return {**self.BWRAP, "egress": {"allow": [], "private": [], "keys": "proxy"}, "key_proxy": self.ROUTE, **more}
+
+    def test_the_route_host_is_named_beside_the_proxy_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, self.spec(), self.OK)
+        if got["hosts"] == ["pypi.org:443"]:  # the fixture line is read: the route host is what is missing
+            self.fail("the routed model host is not in the record")
+        self.assertIn("api.anthropic.com:443", got["hosts"])
+        self.assertEqual(got["hosts"], sorted(set(got["hosts"])))
+
+    def test_a_routed_run_with_an_empty_log_is_not_sovereign(self) -> None:
+        from teamlib import attest  # here alone: the other tests need no store
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, self.spec())
+        self.assertEqual(got["hosts"], ["api.anthropic.com:443"])
+        self.assertRegex(got["log"], r"^[0-9a-f]{64}$")
+        self.assertEqual(attest.sovereign([{"egress": got}], {"network": "none"}), {})
+
+    def test_a_route_that_cannot_be_read_makes_the_log_unknown(self) -> None:
+        unreadable = [{"key_proxy": None}, {"key_proxy": "***"}, {"key_proxy": {"route": {"host": "***"}}},
+                      {"key_proxy": {"route": {"host": ".example.com"}}}, {"key_proxy": {"route": {"host": 7}}},
+                      {"key_proxy": {"route": []}}]
+        for more in unreadable:
+            with self.subTest(more=more), tempfile.TemporaryDirectory() as tmp:
+                got = staged(tmp, self.spec(**more), self.OK)
+                self.assertEqual((got["log"], got["hosts"]), ("unknown", ["pypi.org:443"]))
+
+    def test_a_masked_name_in_run_json_makes_the_log_unknown(self) -> None:
+        """run.json is written masked, names included: a stored value that is part of `key_proxy` or of `keys`
+        hides that the run was routed. A mask in a name is read as: not known."""
+        hidden = [{"egress": {"allow": [], "private": [], "k***s": "proxy"}, "k***_proxy": self.ROUTE},
+                  {"egress": {"allow": [], "private": [], "keys": "pro***"}, "***": self.ROUTE}]
+        for spec in hidden:
+            with self.subTest(spec=spec), tempfile.TemporaryDirectory() as tmp:
+                got = staged(tmp, {**self.BWRAP, **spec}, self.OK)
+                self.assertEqual((got["log"], got["hosts"]), ("unknown", ["pypi.org:443"]))
+
+    def test_a_route_without_the_switch_in_run_json_still_counts(self) -> None:
+        spec = self.spec()
+        del spec["egress"]["keys"]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIn("api.anthropic.com:443", staged(tmp, spec, self.OK)["hosts"])
+
+    def test_a_run_that_kept_its_key_is_as_before(self) -> None:
+        spec = {**self.BWRAP, "egress": {"allow": [], "private": [], "keys": "bot"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, spec, self.OK)
+        self.assertEqual((got["hosts"], bool(SHA.fullmatch(got["log"]))), (["pypi.org:443"], True))
+
+    def test_a_routed_run_without_a_log_file_names_the_host_and_no_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, self.spec(), None)
+        self.assertEqual((got["log"], got["hosts"]), (None, ["api.anthropic.com:443"]))
 
 if __name__ == "__main__":
     unittest.main()

@@ -102,7 +102,9 @@ egress proxy's (`ok   key proxy`, or `fix  key proxy` with the copy to make) and
 `ok   <runner>: key proxy (route <prefix>)` or an item to fix that ends
 `; its runs are refused while [egress] keys = proxy`; with the switch off it says nothing about
 keys. `run.json` of an egress run has `egress.keys`, `proxy` or
-`bot`; the signed attestation does not change until the next schema change. `[budget] requests_per_run` caps the
+`bot`; the format of the signed attestation does not change until the next schema change, and a routed run names
+its route's host among `runs[].egress.hosts`, since the key proxy dials it beside the egress proxy. `[budget]
+requests_per_run` caps the
 model requests of one run: the key proxy answers `429` after it, the run is marked over budget (`requests N/N`),
 `team run` says `team: <bot> is over-budget: N/N requests in this run (requests_per_run)`, and its flow waits for
 the lead without a fallback runner, since that `429` is no usage limit. `team result` adds the line

@@ -318,7 +318,8 @@ fallback. With the switch off, every run behaves as today.
   - `test_run_json_says_where_the_key_was`
   - `test_team_result_counts_model_calls_masked`
   - `test_a_request_cap_is_marked_over_budget_and_is_no_usage_limit`
-  - `test_receipts_are_unchanged_by_the_key_proxy` (the golden receipts in `tests/golden/` stay byte for byte)
+  - `test_receipts_are_unchanged_by_the_key_proxy` (the golden receipts in `tests/golden/` stay byte for byte);
+    later `test_a_routed_run_names_its_route_host`: the format stays, a routed run names its route's host
 - **Proves:** each run's record says where its model key was, a capped run stops its flow without a fallback, and
   `team result` shows the calls without a key.
 - **Review class:** standard. **Size:** S.

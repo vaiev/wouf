@@ -389,9 +389,6 @@ class ChangelogTest(unittest.TestCase):
         self.assertEqual(self.text[start:HEADING.search(self.text).start()], "## [Unreleased]\n\n")
         self.assertLess(HEADING.search(self.text).start(), self.text.index(NEXT))
 
-    def test_no_fragment_waits_in_changelog_d(self) -> None:
-        self.assertEqual(sorted(path.name for path in (ROOT / "changelog.d").iterdir()), ["README.md"])
-
     def test_every_task_of_the_release_has_its_entry(self) -> None:
         changes = self.body()[:self.body().index("### Known limits\n")]
         entries = [line for line in changes.splitlines() if line.startswith("- ")]

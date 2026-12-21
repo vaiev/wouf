@@ -96,6 +96,25 @@ def egress_mode(spec: dict) -> str:
     return network if network in {"container": ("bridge", "none"), "bwrap": ("none",)}.get(current, ()) else UNKNOWN
 
 
+def routed_host(spec: dict) -> str | None:
+    """The public host a routed run's model calls went to, as host:443, from its run.json (key_proxy.route.host, one
+    public host name: teamlib.keyroute.route_host; the key proxy dials port 443 only). None for a run that kept its
+    key. unknown where run.json says the key was at the proxy (key_proxy, or egress.keys = proxy) and names no such
+    host, or where a name of run.json or of its egress block, or egress.keys, holds the mask (run.json is written
+    masked, names included): the run may have reached a public host the record cannot name."""
+    plan, egress = spec.get("key_proxy"), spec.get("egress")
+    egress = egress if isinstance(egress, dict) else {}
+    if any(MASK in str(name) for name in (*spec, *egress, egress.get("keys"))):
+        return UNKNOWN  # a stored value masked a name or the word: whether the key was at the proxy cannot be read
+    if "key_proxy" not in spec and egress.get("keys") != "proxy":
+        return None
+    route = plan.get("route") if isinstance(plan, dict) else None
+    host = route.get("host") if isinstance(route, dict) else None
+    if isinstance(host, str) and EGRESS_HOST.fullmatch(host) and not host.startswith("."):
+        return f"{host}:443"
+    return UNKNOWN
+
+
 def egress_summary(stage: Path, spec: dict) -> dict:
     """A run's egress (SPEC 2.1 runs[].egress): {mode, log, hosts, private, refused}. Only a proxy run reads its log,
     the egress.log the lead collected into the run folder, never the bot's output: hosts are the sorted host:port
@@ -105,13 +124,16 @@ def egress_summary(stage: Path, spec: dict) -> dict:
     port. An allowed line whose host:port is no host name and port (masked, or not the proxy's LOGGABLE) is never
     kept nor replaced; it makes log "unknown", as the log does not name every public host the run reached (so no
     sovereign flag rests on it); so does a line longer than LINE_MAX, which is never held. log is null (None)
-    without a proxy, without a log file, or when egress.log is a link."""
+    without a proxy, without a log file, or when egress.log is a link. A routed run ([egress] keys = proxy) names
+    its route's host too (routed_host): the key proxy dials it beside the egress proxy, so egress.log never does."""
     mode = egress_mode(spec)
-    summary = {"mode": mode, "log": None, "hosts": [], "private": 0, "refused": 0}
+    route = routed_host(spec)
+    known = [route] if route not in (None, UNKNOWN) else []
+    summary = {"mode": mode, "log": None, "hosts": known, "private": 0, "refused": 0}
     handle = opened(Path(stage) / "egress.log") if mode == "proxy" else None
     if handle is None:
         return summary
-    hosts, whole, digest = set(), True, hashlib.sha256()
+    hosts, whole, digest = set(known), route != UNKNOWN, hashlib.sha256()
     for line in split_lines(handle, digest):  # every line is read: the digest covers the whole file
         if line is None:  # longer than any proxy line: the log is not read whole, so it is not complete
             whole = False

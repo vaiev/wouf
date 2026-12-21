@@ -21,7 +21,14 @@ verifies, never an entry by its place or keyid. --key is compared with that key,
 A person's countersignature (REL022 T-N) is a further entry of a DSSE envelope. With --human-signers, the file of
 whoever verifies, every entry but the team's must verify as one (intoto.human_key, per name of that file), and each
 key is printed by the fingerprint ssh-keygen reports for it. Without the option, one note line says that such an
-entry is there, and nothing about who made it. The team's key is never a person's, and --key never names one."""
+entry is there, and nothing about who made it. The team's key is never a person's, and --key never names one.
+
+With --egress-policy, the file of whoever verifies lists the network destinations they approved (host NAME:PORT
+lines, private allowed). The record must then show at least one bot run, every run in a sandbox, with no network or
+behind the proxy with a complete log, every public destination on that list, and a gate without network (outside).
+It is a check of the signed record alone, and the record is the team's own: it finds a team set up otherwise than
+you approved, it does not prove what left the computer. Where a destination processes what it gets, the lead's own
+session, what was sent to a listed host and under which account are not in it."""
 from __future__ import annotations
 
 import argparse
@@ -44,7 +51,7 @@ receipt = leaf("receipt")
 intoto = leaf("intoto")
 
 USAGE = """  team attest verify TARGET [--repo PATH] [--commit SHA] [--signers FILE] [--revoked FILE] [--brief FILE]
-                     [--key SHA256:...] [--human-signers FILE [--human-revoked FILE]]
+                     [--key SHA256:...] [--human-signers FILE [--human-revoked FILE]] [--egress-policy FILE]
                                       verify an attestation offline; compare the printed key fingerprint out of band"""
 LIMITS = "An attestation records what the team signed; it does not prove correctness, honest review, repository membership, or an uncompromised signer. Compare the key fingerprint out of band. Token, gate and egress records depend on the team and sandbox; private hosts may relay. Signer clocks and CLI vendor mappings are not independently verified."
 
@@ -57,6 +64,11 @@ OPTION = re.compile(r'([A-Za-z-]+)(?:="([^"]*)")?(?:,(?=.)|$)')  # one option of
 PERSON = re.compile(r'[A-Za-z0-9][A-Za-z0-9._@+-]{0,99}')  # one name of --human-signers, no pattern (as countersign's --signer)
 MAX_PEOPLE = 64 * 1024  # --human-signers, read whole
 MAX_NAMES = 64  # its names: each entry is tried under each
+MAX_POLICY = 64 * 1024  # --egress-policy, read whole
+LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+DESTINATION = re.compile(rf'(?=.{{1,253}}:)({LABEL}(?:\.{LABEL})*):([1-9][0-9]{{0,4}})', re.ASCII)  # a host line's NAME:PORT
+BOXED = ('container', 'bwrap')
+OUTSIDE_REPO = 'the repository folder (--repo, else the current folder)'
 
 def git(repo, *args):
     env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
@@ -222,7 +234,7 @@ def setup(state):
     parser.add_argument('target')
     for name in ('repo', 'signers', 'revoked', 'brief', 'key'):
         parser.add_argument('--' + name)
-    for name in ('commit', 'human-signers', 'human-revoked'):  # each counted: a second one is never passed over
+    for name in ('commit', 'human-signers', 'human-revoked', 'egress-policy'):  # each counted: a second one is never passed over
         parser.add_argument('--' + name, action='append')
     try:
         opt = parser.parse_args(state['args'])
@@ -263,7 +275,7 @@ def inside(path, repo):
     why = signer.under(path, configparser.ConfigParser())
     roots = (Path(os.path.abspath(repo)), Path(repo).resolve())
     if not why and any(place == root or root in place.parents for place in signer.places(path) for root in roots):
-        why = 'the repository folder (--repo, else the current folder)'
+        why = OUTSIDE_REPO
     return why
 
 def names_of(text):
@@ -327,6 +339,61 @@ def people(state):
     if problem:
         say('refused: setup: ' + problem)
         return 2
+
+def policy_of(text):
+    """(hosts, private) of a policy file, or the number of its first line that is not understood. A line is
+    `host NAME:PORT` (a lower-case host name, no address, no pattern; the port is part of the entry),
+    `private allowed`, empty, or a comment that begins with #. Nothing else: a file that is read otherwise than its
+    owner meant must stop, not pass. No line names a model: the record holds the name the team's config gave a
+    model, not what the destination served."""
+    hosts, private = set(), False
+    for number, line in enumerate(text.split('\n'), 1):
+        words = line.split()
+        if not words or words[0].startswith('#'):
+            continue
+        found = DESTINATION.fullmatch(words[1]) if len(words) == 2 and words[0] == 'host' else None
+        if found and int(found.group(2)) <= 65535 and not found.group(1).rsplit('.', 1)[-1].isdigit():
+            hosts.add(words[1])
+        elif words == ['private', 'allowed']:
+            private = True
+        else:
+            return number
+    return hosts, private
+
+def policy_file(path, repo):
+    """The policy of --egress-policy, else the reason it is refused: a plain file outside the repository folder
+    (named first, as the one-file verifier names it, so both end alike), the project and the team folder (inside:
+    the same tripwire as --human-signers), at most MAX_POLICY bytes of UTF-8, every line understood."""
+    try:
+        signer = leaf('signer')
+        roots = (Path(os.path.abspath(repo)), Path(repo).resolve())
+        why = OUTSIDE_REPO if any(place == root or root in place.parents for place in signer.places(path)
+                                  for root in roots) else inside(path, repo)
+        if why:
+            return '--egress-policy must be outside ' + why + ': bring the policy file you keep yourself'
+        if not Path(path).is_file():
+            raise OSError
+        with open(path, 'rb') as stream:
+            data = stream.read(MAX_POLICY + 1)
+        if len(data) > MAX_POLICY:
+            return f'--egress-policy is over {MAX_POLICY // 1024} KiB'
+        found = policy_of(data.decode('utf-8'))
+    except (OSError, RuntimeError, ValueError):  # a name the system cannot look up, a link loop, no UTF-8
+        return '--egress-policy names no file that can be read'
+    return f'--egress-policy line {found} is not understood' if isinstance(found, int) else found
+
+def policy(state):
+    """--egress-policy FILE: the destinations whoever verifies approved, read before anything is verified, so that
+    a file that cannot be used ends 2 whatever the attestation holds."""
+    given = state['opt'].egress_policy
+    state['policy'] = None
+    if given is None:
+        return None
+    found = policy_file(own_path(given[0]), state['repo']) if len(given) == 1 else '--egress-policy is given once'
+    if isinstance(found, str):
+        say('refused: setup: ' + found)
+        return 2
+    state['policy'] = found
 
 def find_subject(state):
     opt = state['opt']
@@ -598,6 +665,48 @@ def flags_check(state):
     if not check(state, 'flags', bool(sovereign), 'flag consistency'):
         return 1
 
+def outside(body, policy):
+    """Why the record leaves your policy, or None: no bot run at all (nothing was done in a sandbox), else the first
+    run without a sandbox, with a network other than none or the proxy, with a proxy log that is not complete, with
+    a public destination the file does not list or with private connections the file does not allow, else a gate
+    with network. A v1 body names no sandbox per run, so it never passes."""
+    hosts, private = policy
+    if body['schema'] != receipt.SCHEMA_V2:
+        return 'the record is of the 0.2.1 form: its runs name no sandbox'
+    if not body['runs']:
+        return 'the record names no bot run: nothing in it shows where the work was done'
+    for run in body['runs']:
+        name, egress = 'run ' + visible(run['run']), run['egress']
+        if run['box'] not in BOXED:
+            return name + (' ran without a sandbox' if run['box'] == 'host' else ' has no sandbox recorded')
+        if egress['mode'] not in ('proxy', 'none'):
+            return f"{name} had network {visible(egress['mode'])}: its destinations are not known"
+        log = egress.get('log')
+        if egress['mode'] == 'proxy' and not (isinstance(log, str) and receipt.SHA256.fullmatch(log)):
+            return name + ' has no complete proxy log: its destinations are not known'
+        for host in egress['hosts']:
+            if host not in hosts:
+                return f"{name} reached {visible(host)}, which your policy file does not list"
+        if egress['private'] and not private:
+            return f"{name} made {egress['private']} private connection(s), which your policy file does not allow"
+    if body['gate']['network'] != 'none':
+        return f"the gate ran with network {visible(body['gate']['network'])}: what the tested code reached is not known"
+    return None
+
+def egress_policy(state):
+    """--egress-policy: every run of the record within the caller's policy (outside), else FAIL, exit 1."""
+    if state['policy'] is None:
+        return None
+    runs = state['body']['runs']
+    why = outside(state['body'], state['policy'])
+    if why:
+        return fail(state, 'egress-policy', why)
+    reached = {host for run in runs for host in run['egress']['hosts']}
+    refused = sum(run['egress']['refused'] for run in runs)
+    say(f"ok egress-policy: {len(runs)} bot run(s) in a sandbox, {len(reached)} public host(s), all in your policy "
+        f"file; {refused} attempt(s) refused by the proxy; the lead's own session is not in the record")
+    state['within'] = True
+
 def brief_check(state):
     body = state['body']
     opt = state['opt']
@@ -671,14 +780,16 @@ def finish(state):
     status, subject, detail, code = outcome(state)
     if state.get('humans'):  # --human-signers: the keys of the caller's file that countersigned, each line above
         detail += f"; countersigned by {state['humans']} key(s) of your signers file"
+    if state.get('within') and code == 0:  # --egress-policy: said only of a record that is verified
+        detail += '; bot runs within your policy file'
     say(f"{status} {subject} {visible(body['task'])}: signed by {visible(body['team'])} key {state['fingerprint']}" + detail)
     return code
 
 def do_verify(args):
     state = {'args': args, 'skipped': []}
-    for step in (setup, people, find_subject, form, verify_signature, countersignature, subject_binding,
+    for step in (setup, people, policy, find_subject, form, verify_signature, countersignature, subject_binding,
                  landed_check, reviewed_check, gate_check, reviews_check,
-                 flags_check, brief_check, finish):
+                 flags_check, egress_policy, brief_check, finish):
         result = step(state)
         if result is not None:
             return result

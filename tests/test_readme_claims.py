@@ -317,7 +317,11 @@ KEY_PROXY_CLAIMS = (
         f"{LEAKS}::ResetLaunchTest::test_a_login_on_a_proxy_box_is_refused_and_create_names_the_runner",)),
     (DESIGN, "`run.json` of an egress run has `egress.keys`", (
         f"{RECORDS}::WhereTheKeyWasTest::test_run_json_says_where_the_key_was",
-        f"{RECORDS}::ReceiptTest::test_receipts_are_unchanged_by_the_key_proxy")),
+        f"{RECORDS}::ReceiptTest::test_a_routed_run_names_its_route_host")),
+    (DESIGN, "a routed run names its route's host among `runs[].egress.hosts`", (
+        f"{RECORDS}::ReceiptTest::test_a_routed_run_names_its_route_host",
+        f"{RECORDS}::RouteHostTest::test_a_routed_run_with_an_empty_log_is_not_sovereign",
+        f"{RECORDS}::RouteHostTest::test_a_route_that_cannot_be_read_makes_the_log_unknown")),
     (DESIGN, "`team: <bot> is over-budget: N/N requests in this run (requests_per_run)`", (
         f"{RECORDS}::RequestCapTest::test_a_request_cap_is_marked_over_budget_and_is_no_usage_limit",
         f"{KEY_ROUTES}::SplitTest::test_requests_per_run_reaches_the_proxy_list_and_a_bad_value_is_refused")),

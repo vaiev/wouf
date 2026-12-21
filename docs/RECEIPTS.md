@@ -81,7 +81,7 @@ value comes from, see `teamlib/attest.py::build`. A closed flow (its `state.json
 | `gate` | `state` `green`. `head` equals `change.reviewed`, `base` equals `change.base`. `code` is `0`, or `null` (no gate command). `network`: `none`, `bridge`, `host`, `unknown`. `command_sha256`: 64 hex or `unknown`. `complexity`: `unknown` or `{files, functions, failures, accepted}` counts |
 | `reviews` | `required` and `approved` are counts. Each round has `run`, `index` (from 1), `bot`, `runner`, `cli`, `vendor`, `model`, `verdict` (`approve`, `changes`, `stale`, `blocked`, `unknown`), `head` (40 hex or `unknown`), `approve_sha` (7 to 40 hex, or `null`), `counts` (a bool), `source` (`flow` or `run`) |
 | `runs` | Each run has `run`, `role`, `bot`, `runner`, `cli`, `vendor`, `model`, `tier`, `commit` (40 hex or `unknown`), `outcome`, `tokens` (`a/b/c/d` or `unknown`), `egress` |
-| `runs[].egress` | `mode`: `proxy`, `bridge`, `none`, `host`, `unknown`. `log`: the sha256 of the run's egress log (64 hex), `null` or `unknown`. `hosts`: sorted, unique `host:port`. `private`, `refused`: counts |
+| `runs[].egress` | `mode`: `proxy`, `bridge`, `none`, `host`, `unknown`. `log`: the sha256 of the run's egress log (64 hex), `null` or `unknown`. `hosts`: sorted, unique `host:port`, the public hosts the egress proxy let the run reach. A routed run names its route's host there too (`[egress] keys = proxy`: the key proxy dials the model host beside the egress proxy, so the egress log never names it). `private`, `refused`: counts |
 | `usage` | `known_runs` and `unknown_runs` count the runs with and without token numbers. `tokens` is the sum of their `a/b/c/d`. `cost` is `"unknown"` |
 | `flags` | `{}` or `{"sovereign": true}` |
 
@@ -611,6 +611,74 @@ An attestation proves what the team recorded and signed, not code correctness, m
 
 Token counts are reported inside bot storage and can be changed there. Complexity is printed by the gate command, which runs the head's scripts. Egress records show what passed the proxy, not how the lead configured the sandbox, and a private host may relay traffic. Signature time is the signer's clock, which key validity windows trust. Vendor is inferred from the CLI name; a CLI can use another backend, and outside-flow runs use configuration at the time the attestation is made.
 
+### Your own list of destinations
+
+`flags.sovereign` is the team's own word: no run reached a public host. Most teams use a hosted model, so their
+runs do reach public hosts, and the question of whoever checks is another one: did the bots reach only the
+destinations I approved? `--egress-policy FILE` asks it, with `team attest verify` and with the one file alike:
+
+```sh
+team attest verify <L> --key SHA256:<fingerprint> --egress-policy <your policy file>
+```
+
+The file is yours. Keep it outside the clone you check, as you keep your signers file: a policy file inside the
+repository folder (for `team attest verify` also inside the project or the team folder) is refused as a mistake,
+`refused: setup: --egress-policy must be outside ...` (exit 2). It is plain text of at most 64 KiB, one entry a
+line:
+
+```
+# what our office approved for this class of work
+host api.example.com:443
+host pypi.org:443
+private allowed
+```
+
+- `host NAME:PORT` approves one public destination: a lower-case host name and its port, as the record names it.
+  No address, no pattern, no suffix: `host example.com:443` does not approve `api.example.com:443`.
+- `private allowed` accepts runs that made connections to the private `host:port` pairs of the team's config
+  (`[egress] private`, a model on the team's own network, say). Without the line a run with `private` above 0
+  fails. The record counts those connections and does not name them, and a private host can pass traffic on.
+- Empty lines and lines that begin with `#` are skipped. Any other line ends `refused: setup: --egress-policy line
+  <n> is not understood` (exit 2): a file that is read otherwise than you meant stops, it never passes.
+
+The check runs after the flags check and reads the signed record alone. It ends `FAIL egress-policy` (exit 1)
+with the first reason it finds:
+
+- the record names no bot run;
+- a run ran without a sandbox (`box` is `host` or `unknown`);
+- a run had a network other than `none` or the proxy (`bridge`, `unknown`): its destinations are not known;
+- a proxy run has no complete log (`log` is `null` or `unknown`);
+- a run reached a `host:port` your file does not list;
+- a run made private connections and your file has no `private allowed`;
+- the gate ran with a network: what the tested code reached is not known.
+
+Otherwise it prints `ok egress-policy: <n> bot run(s) in a sandbox, <m> public host(s), all in your policy file;
+<r> attempt(s) refused by the proxy; the lead's own session is not in the record`, and a final line that starts
+`verified` or `verified-tree` ends `; bot runs within your policy file`. A `partial` result never gains those
+words. An attestation of the 0.2.1 form names no sandbox per run and fails the check.
+
+What the check shows, and what it does not:
+
+- It finds a team that was set up otherwise than you approved: a bot outside a sandbox, an open network, a host
+  you never listed. It is no proof of what left the computer. The record is the team's own, made and signed by the
+  lead, and a lead that lies or is taken over can sign anything (see the limits above).
+- It covers bot runs. The lead's own session, the agent CLI that plans, dispatches and signs, runs outside the
+  sandboxes and is not in the record: the lead's own session is not in the record, so what it sent and where is
+  yours to control by other means (the lead's own network rules, a managed configuration of its CLI).
+- A destination is a name and a port. It does not show where a destination processes or stores what it receives,
+  which model answered there, under which account or contract the run spoke to it, or what was sent. A host that
+  several services share (a cloud front end, a code host, a package index) is one entry: approving it approves
+  everything behind that name. The proxy takes the name from the connection request and does not compare it with
+  the name inside the encrypted connection.
+- A run that kept its own model key can use that key, or another one, on any listed host. With `[egress] keys =
+  proxy` the bot holds no model key and the model host is reachable through the key proxy alone; the record then
+  names the route's host. The attestation does not yet say which of the two a run was.
+
+For an office that must show where its data went, the list is one of two records. The other is the office's own:
+the log of the proxy or model gateway its network forces every connection through. Where the bots' only approved
+destination is that gateway, the attestation says the bots had one door, and the gateway's log says what went
+through it.
+
 ## Checking without WOUF
 
 A stranger can check a stored DSSE attestation with public tools and no WOUF code: `jq`, `base64`, `printf` and
@@ -760,7 +828,9 @@ python3 -I /path/to/wouf-verify.py receipts/<landed>.json --repo . --key SHA256:
 Without `-I` the file still drops its own folder from the module path before it imports anything.
 
 `--repo PATH` names another clone, `--signers FILE` another signers file (by default `receipts/allowed_signers` of
-the clone, which is no trust root: the key you pin is), and `--brief FILE` compares a brief with `brief.sha256`. It
+the clone, which is no trust root: the key you pin is), `--brief FILE` compares a brief with `brief.sha256`, and
+`--egress-policy FILE` checks the runs against your own list (see "Your own list of destinations"; here the file
+must lie outside the repository folder). It
 runs the checks of "Offline verification and limits" in their order: form, the team's signature (exactly one entry
 over the PAE under `wouf-receipt-v2`, by a plain Ed25519 line for the body's team, at the body's time), the key pin,
 the commit or tree binding for the three states of a clone, landed and reviewed commit, gate, approvals, flags and
@@ -796,4 +866,7 @@ Where it differs from `team attest verify`, on purpose:
   this machine, which `team attest verify` reads first where it exists.
 - Options are written in full (no `--re` for `--repo`), and those it lacks (`--revoked`, `--human-signers`,
   `--human-revoked`) end 2.
+- `--egress-policy FILE` is refused here only inside the repository folder. `team attest verify` also refuses a
+  file inside the project or the team folder of the machine it runs on (exit 2), where this file goes on and
+  checks the record against it: for such a file the two can end with different exit codes.
 - `--help` ends 2, not 0: exit 0 always means a check.
