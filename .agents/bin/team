@@ -69,7 +69,7 @@ import re  # noqa: E402
 import traceback  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-sys.dont_write_bytecode |= sys.argv[1:2] in (["update"], ["--version"])  # Preview imports must be read only.
+sys.dont_write_bytecode |= sys.argv[1:2] in (["update"], ["--version"], ["init"])  # These read the pack, never write it.
 # Load only the adjacent teamlib, by its path; check preloaded modules before importing core, which executes code.
 # This folder is never put on sys.path: no module here can take a standard-library name, not even an optional one
 # (msvcrt) that the standard library looks for only where it exists.

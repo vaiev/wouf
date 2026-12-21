@@ -185,11 +185,17 @@ def mask_bytes(data: bytes) -> bytes:
     return mask_secrets(data.decode("utf-8", "surrogateescape"), KNOWN).encode("utf-8", "surrogateescape")
 
 
-def put_bytes(path: Path, data: bytes, mode: int = 0o644) -> bool:
+def put_bytes(path: Path, data: bytes, mode: int = 0o644, fd: int | None = None) -> bool:
     """A file from an archive or a bot, written without following a link; keys and registered values are masked
-    in text and in other data alike. Returns whether it was text."""
+    in text and in other data alike. Returns whether it was text. With fd, a descriptor of the file the caller
+    opened for writing (as open_below gives it): written and set to mode through it, closed, no name looked up."""
     text = is_text(data)
     data = mask_bytes(data)
+    if fd is not None:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            os.fchmod(handle.fileno(), mode)
+        return text
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags, 0o644), "wb") as handle:
         handle.write(data)

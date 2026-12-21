@@ -482,6 +482,9 @@ RUN=fresh
 FRESH=$WORK/fresh
 check "create the fresh folder" -- mkdir "$FRESH"
 run_install "$FRESH"
+# INSTALL.md's manifest in code-point order, for run 3 (team init writes it in that order).
+check "sort the manifest of step 1" -- env LC_ALL=C sort "$FRESH/.agents/team/.pack-files"
+printf '%s\n' "$OUTPUT" > "$WORK/fresh-pack-files"
 export_import
 cd "$FRESH" || exit 2
 
@@ -598,5 +601,36 @@ d = json.load(open(".claude/settings.json"))
 assert d["permissions"]["allow"] == ["Bash(ls:*)", "Bash(.agents/bin/log:*)"] and d["permissions"]["deny"] == ["Bash(rm:*)"], d
 PY
 ok
+
+# ---- run 3: team init from an archive of the same commit, as a release ships it: no clone, no agent CLI (T-61)
+RUN=init
+INIT=$WORK/init
+step "1 team init from an unpacked archive"
+check "create the init folder" -- mkdir "$INIT"
+check "clone the pack for its archive" -- git clone -q "$PACK_URL" "$WORK/archive-src"
+check "make the archive" -- git -C "$WORK/archive-src" archive --format=tar -o "$WORK/pack.tar" --prefix=wouf/ HEAD \
+  -- .agents INSTALL.md LICENSE NOTICE
+check "create the unpack folder" -- mkdir "$WORK/unpacked"
+check "unpack the archive" -- tar -xf "$WORK/pack.tar" -C "$WORK/unpacked"
+cd "$INIT" || exit 2
+check "team init" -m '^next: \.agents/bin/team setup$' -n '^kept: ' -- \
+  python3 "$WORK/unpacked/wouf/.agents/bin/team" init --adapter claude --adapter gemini
+[ -f .agents/START.md ] || fail ".agents/START.md missing after team init"
+same .agents/team/.pack-files "$WORK/fresh-pack-files" "team init's manifest differs from the one of INSTALL.md step 1"
+check "team init left bytecode in the unpacked pack" -- find "$WORK/unpacked" -name __pycache__
+[ -z "$OUTPUT" ] || fail "team init wrote into the pack it ran from: $OUTPUT"
+PACK=$INIT
+ok
+step "2 adapters (after team init)"
+adapters
+verify_adapters
+[ -z "$ADDED" ] || fail "team init left adapter lines to add:$ADDED"
+ok
+step "3 requirements"
+requirements
+ok
+step "4 team doctor (no container engine)"
+helpers
+standin_run
 
 echo "all install steps ok"

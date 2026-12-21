@@ -32,6 +32,7 @@ Code, comments, docs, commit messages and PRs: English.
 - `.agents/team/`: the team layer users copy as defaults (config, core bots, empty board); keep it free of example data
 - `verifier/wouf-verify.py`: the verifier in one file for people without WOUF (standard library, git, `ssh-keygen`); `tests/test_wouf_verify.py` compares it with `team attest verify`
 - `scripts/release_pack.py`: builds the files of a release from a commit and checks a folder of them against a release signers file (`.agents/release_signers`); it never signs, the owner does (`docs/RELEASING.md`); tested in `tests/test_release_pack.py`
+- `.agents/bin/teamlib/init.py`: `team init`, the install's first two steps without an agent CLI or git; tested in `tests/test_team_init.py` and run 3 of `scripts/install-smoke.sh`
 - `docs/`: roadmap and design notes for the repository
 - `tests/`: test suite
 - `scripts/pre-gate.sh`: this repository's fast check of an agent branch before review (helpers parse, suite passes); `team flow` runs it only where `[flow] gate` names it (the shipped `.agents/team/config.ini` leaves `gate` empty: Paths only)
