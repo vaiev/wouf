@@ -272,6 +272,37 @@ class InstallTest(unittest.TestCase):
                                             env={"WOUF_RELEASE_URL": "http://localhost:80@releases.example"}),
                             "no name or password")
 
+    def test_a_localhost_mirror_cannot_redirect_to_another_host(self):
+        """Plain http is allowed only to localhost, also after a redirect: curl and python3 both refuse 127.0.0.1."""
+        root = self.tmp / "host"
+        shutil.copytree(self.release, root / f"v{self.version}")
+        files = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
+        elsewhere = f"http://127.0.0.1:{files.server_address[1]}"
+
+        class Away(Quiet):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", elsewhere + self.path)
+                self.end_headers()
+
+        mirror = http.server.ThreadingHTTPServer(("localhost", 0), Away)
+        for server in (files, mirror):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        host = {"WOUF_RELEASE_URL": f"http://localhost:{mirror.server_address[1]}", "no_proxy": "*", "NO_PROXY": "*"}
+        self.assertTrue(shutil.which("curl"), "curl is needed for this test")
+        for tool in ("curl", "python3"):
+            with self.subTest(tool=tool):
+                bin_dir = self.tmp / f"bin-{tool}"
+                bin_dir.mkdir()
+                for name in TOOLS:
+                    found = system_tool(name)
+                    if found and (name != "curl" or tool == "curl"):
+                        (bin_dir / name).symlink_to(found)
+                self.assert_refused(self.run_script("--yes", str(self.target), env={**host, "PATH": str(bin_dir)},
+                                                    shell=shutil.which("sh")), "download:")
+
     def test_the_signature_is_checked_before_the_digest(self):
         log = self.tmp / "calls"
         bin_dir = self.tmp / "bin"
@@ -293,6 +324,7 @@ class InstallTest(unittest.TestCase):
 
     def test_a_hangup_at_the_question_leaves_no_temporary_folder(self):
         import pty
+        import select
         import signal
         import time
         primary, secondary = pty.openpty()
@@ -305,7 +337,11 @@ class InstallTest(unittest.TestCase):
         seen = b""
         deadline = time.time() + 60
         while b"[y/N]" not in seen and time.time() < deadline:
-            seen += os.read(process.stdout.fileno(), 4096)
+            ready, _, _ = select.select([process.stdout], [], [], max(0.0, deadline - time.time()))
+            chunk = os.read(process.stdout.fileno(), 4096) if ready else b""
+            if not chunk:
+                break
+            seen += chunk
         self.assertIn(b"[y/N]", seen)
         self.assertNotEqual(list(self.scratch.iterdir()), [])
         process.send_signal(signal.SIGHUP)

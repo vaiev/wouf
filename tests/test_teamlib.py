@@ -598,5 +598,15 @@ class ReExportTest(unittest.TestCase):
             self.assertIn("\nfrom __future__ import annotations\n", path.read_text(), path.name)
 
 
+class DieOrderTest(unittest.TestCase):
+    def test_what_was_said_before_a_stop_comes_before_it_in_combined_output(self) -> None:
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from teamlib import core; "
+                "core.say('first'); core.die('second')")
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(SOURCE / "bin")], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertEqual(done.stdout.splitlines(), ["first", "team: second"])
+
+
 if __name__ == "__main__":
     unittest.main()

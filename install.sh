@@ -73,16 +73,17 @@ ARCHIVE=wouf-$VERSION.tar.gz
 
 # ---- the three release files, into the temporary folder
 LIMIT=67108864
-# A redirect must keep to the same rule as the address: https, or plain http only to localhost; no name or password.
+# A redirect must keep to the same rule as the address: https, or plain http only to localhost (curl follows none
+# there, since --proto-redir cannot name a host); no name or password.
 fetch() {
   case $RELEASES in
     *@*) refuse "download: the release address must hold no name or password" ;;
-    https://*) proto='=https' ;;
-    http://localhost:*|http://localhost/*) proto='=http' ;;
+    https://*) proto='=https' hops=10 ;;
+    http://localhost:*|http://localhost/*) proto='=http' hops=0 ;;
     *) refuse "download: the release host must use https" ;;
   esac
   if have curl; then
-    curl -fsSL --proto "$proto" --proto-redir "$proto" --max-filesize "$LIMIT" -o "$TMP/$1" \
+    curl -fsSL --proto "$proto" --proto-redir "$proto" --max-redirs "$hops" --max-filesize "$LIMIT" -o "$TMP/$1" \
       "$RELEASES/v$VERSION/$1" 2>/dev/null || return 1
   else
     python3 -I -c '

@@ -318,12 +318,31 @@ class RefusalTest(Export):
         named = self.land({"x.md": "x\n"}, "fix: follow-ups to #7 (#14)")
         self.attest(named)
         self.assertEqual(self.export("--dry-run").returncode, 1)
+        refused = {f"{named}=still #7": (1, "names a pull request"),
+                   f"{named}=by noreply@example.org": (1, "trailer or a noreply address"),
+                   f"{named[:12]}=short id": (2, "--subject takes FULL_ID=TEXT"),
+                   "nothing": (2, "--subject takes FULL_ID=TEXT"),
+                   f"{named}=ok \x1b[2Jclear": (2, "--subject takes FULL_ID=TEXT"),
+                   f"{named}=tab\there": (2, "--subject takes FULL_ID=TEXT")}
+        for value, (code, reason) in refused.items():
+            with self.subTest(value=value):
+                before = self.state()
+                done = self.export("--subject", value)
+                self.assert_untouched(before, done, code)
+                self.assertIn(reason, done.stderr)
         done = self.export("--subject", f"{named}=fix: follow-ups to the earlier change")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(run_git(self.public, "log", "-1", "--format=%s", "main"), "fix: follow-ups to the earlier change")
-        for value in (f"{named}=still #7", f"{named}=by noreply@example.org", f"{named[:12]}=short id", "nothing"):
-            with self.subTest(value=value):
-                self.assertNotEqual(self.export("--subject", value, "--dry-run").returncode, 0)
+
+    def test_only_the_envelope_loses_its_base64_fields(self):
+        payload = json.dumps({"payload": DENIED, "sig": DENIED, "predicate": {}}).encode()
+        (self.receipts / f"{self.changes[1]}.json").write_text(json.dumps(
+            {"payload": base64.b64encode(payload).decode(), "payloadType": "application/vnd.in-toto+json",
+             "signatures": [{"keyid": "", "sig": "c2ln"}]}))
+        before = self.state()
+        done = self.export()
+        self.assert_untouched(before, done, 1)
+        self.assertIn(f"leak: attestation {self.changes[1][:12]}: --deny line 2", done.stderr)
 
     def test_a_trailer_in_the_first_paragraph_never_reaches_the_subject(self):
         self.land({"x.md": "x\n"}, "feat: thing (#14)\nCo-Authored-By: Claude <noreply@anthropic.com>", body="")

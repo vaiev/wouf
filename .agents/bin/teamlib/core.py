@@ -482,6 +482,10 @@ def dumps(data, **kwargs) -> str:
 
 def die(message: str, code: int = 2) -> None:
     LAST_ERROR[0] = mask_secrets(message, KNOWN)
+    try:
+        sys.stdout.flush()  # what was said before the stop comes before it, also in combined output
+    except (OSError, ValueError):
+        pass
     say(f"team: {message}", err=True)
     raise SystemExit(code)
 

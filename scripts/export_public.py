@@ -118,7 +118,7 @@ def replacements(given, commits):
     replaced = {}
     for item in given or ():
         commit, sep, subject = item.partition("=")
-        if not sep or commit not in commits or "\n" in subject or not subject.strip():
+        if not sep or commit not in commits or not subject.isprintable() or not subject.strip():
             raise Stop("--subject takes FULL_ID=TEXT, the full id of a commit in the range and one line of text", 2)
         replaced[commit] = subject
     return replaced
@@ -271,20 +271,26 @@ def decoded(data):
 
 
 def plain(value):
-    """value without its base64 fields (payload, sig), which hold no word but match short ones by chance."""
-    if isinstance(value, dict):
-        return {key: plain(item) for key, item in value.items() if key not in ("payload", "sig")}
-    if isinstance(value, list):
-        return [plain(item) for item in value]
-    return value
+    """The stored value without the envelope's base64 fields (its payload, the sig of each signature, a v1 file's
+    sig), which hold no word but match short ones by chance; a field of that name in the body stays."""
+    kept = without(value, ("payload", "sig"))
+    if isinstance(kept, dict) and isinstance(kept.get("signatures"), list):
+        kept["signatures"] = [without(entry, ("sig",)) for entry in kept["signatures"]]
+    return kept
+
+
+def without(value, keys):
+    """A dict without the keys named; anything else as it is."""
+    return {key: item for key, item in value.items() if key not in keys} if isinstance(value, dict) else value
 
 
 def scan_attestations(attestations, words):
     """Each attestation as stored and, for a DSSE envelope, its decoded payload: they go public as they are."""
     for landed, data in attestations.items():
         rules = findings(data, ())  # the stored bytes: base64 would match short deny words by chance
-        for value in decoded(data):
-            rules |= findings(json.dumps(plain(value), ensure_ascii=False).encode("utf-8"), words)
+        for at, value in enumerate(decoded(data)):  # the stored value without its base64, then the payload whole
+            rules |= findings(json.dumps(plain(value) if at == 0 else value, ensure_ascii=False).encode("utf-8"),
+                              words)
         if rules:
             raise Stop(f"leak: attestation {landed[:12]}: {sorted(rules)[0]}", 1)
 
