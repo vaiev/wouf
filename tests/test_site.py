@@ -40,7 +40,7 @@ TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': '
           '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card',
           'docs-getting-started.html': 'WOUF: Getting started', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
           'docs-method.html': 'WOUF: Method', 'docs-safety.html': 'WOUF: Safety', 'docs-limits.html': 'WOUF: Limits',
-          'docs-public-sector.html': 'WOUF: Public sector',
+          'docs-public-sector.html': 'WOUF: Public sector in detail',
           'docs-sources.html': 'WOUF: Sources', **{n: t for _, n, t in PUBLIC_SECTOR}}
 LONG_DASHES = ('—', '–')
 # The head of index.html, lines 7 to 23, byte for byte: W3 three times, W1 as the one description, W4 in the alt text.

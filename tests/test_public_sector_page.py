@@ -94,7 +94,7 @@ class FrameTest(unittest.TestCase):
 
     def test_the_page_names_no_host_of_a_real_office_or_provider(self):
         hosts = set(re.findall(r'\b[a-z0-9.-]+\.(?:ch|com|org|net|dev|io)\b', self.text.lower()))
-        self.assertEqual(hosts - {'github.com', 'gateway.example.org'}, set())
+        self.assertEqual(hosts - {'github.com', 'wouf.dev', 'gateway.example.org'}, set())
 
 
 class SourcesTest(unittest.TestCase):
@@ -113,5 +113,26 @@ class SourcesTest(unittest.TestCase):
                     self.assertTrue(names(path, symbol), f'{path}::{symbol}')
 
 
+class CrossLinkTest(unittest.TestCase):
+    """The guide page and the four short pages of the site point at each other."""
+
+    SHORT = ('public-sector.html', 'oeffentliche-hand.html', 'secteur-public.html', 'settore-pubblico.html')
+
+    def test_the_guide_page_names_the_short_page(self):
+        self.assertIn('(https://wouf.dev/public-sector.html)', PAGE.read_text(encoding='utf-8'))
+
+    def test_each_short_page_links_the_guide_page(self):
+        for name in self.SHORT:
+            with self.subTest(page=name):
+                self.assertIn('href="docs-public-sector.html"', (ROOT / 'site' / name).read_text(encoding='utf-8'))
+
+    def test_the_two_english_pages_have_different_titles(self):
+        guide = (ROOT / 'site' / 'docs-public-sector.html').read_text(encoding='utf-8')
+        short = (ROOT / 'site' / 'public-sector.html').read_text(encoding='utf-8')
+        self.assertIn('<title>WOUF: Public sector in detail</title>', guide)
+        self.assertIn('<title>WOUF: Public sector</title>', short)
+
+
 if __name__ == '__main__':
     unittest.main()
+

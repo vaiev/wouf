@@ -1,6 +1,6 @@
 # WOUF in the public sector
 
-This page is for an authority, for a supplier that writes software for one, and for any team that has to show where its data went. It uses the Swiss federal administration as its example, because the rules there are public. The example is a scenario: no federal office uses or endorses WOUF.
+This page is for an authority, for a supplier that writes software for one, and for any team that has to show where its data went. It uses the Swiss federal administration as its example, because the rules there are public. The example is a scenario: no federal office uses or endorses WOUF. A short overview, also in German, French and Italian, is [WOUF for the public sector](https://wouf.dev/public-sector.html); this page gives the details, and Sources lists the code and test behind each of its statements about WOUF.
 
 ## Two questions, and the one WOUF answers
 

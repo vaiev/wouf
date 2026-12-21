@@ -423,7 +423,7 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
                             ('contribute.html', 'WOUF: Contribute'), ('docs-getting-started.html', 'WOUF: Getting started'),
                             ('docs-first-ten-minutes.html', 'WOUF: The first ten minutes'), ('docs-method.html', 'WOUF: Method'),
                             ('docs-safety.html', 'WOUF: Safety'), ('docs-limits.html', 'WOUF: Limits'),
-                            ('docs-public-sector.html', 'WOUF: Public sector'),
+                            ('docs-public-sector.html', 'WOUF: Public sector in detail'),
                             ('docs-sources.html', 'WOUF: Sources')):
             with self.subTest(page=name):
                 html = generated[name].decode('utf-8')
