@@ -631,6 +631,15 @@ requirements
 ok
 step "4 team doctor (no container engine)"
 helpers
+step "4 team setup --yes --mode host, then team doctor (T-62)"
+check "team setup --yes --mode host" -s 0,1 -m '^Bots run: host \(no sandbox: to try things out only\)$' \
+  -m '^Name: WOUF, autonomy: ask, test gate: Paths only; no tests configured$' -m '^Still missing: ' \
+  -- .agents/bin/team setup --yes --mode host --runner local
+SETUP_OUT=$OUTPUT
+check "team setup wrote mode = host" -- grep -qx 'mode = host' .agents/team/config.ini
+check "team doctor after team setup" -s 0,1 -- .agents/bin/team doctor
+[ "${SETUP_OUT%"$OUTPUT"}" != "$SETUP_OUT" ] || fail "team setup did not end with team doctor's output"
+ok
 standin_run
 
 echo "all install steps ok"
