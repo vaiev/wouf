@@ -684,8 +684,12 @@ def recipe_parts(ini) -> dict:
     def digest(text):
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
+    def install(name):  # the line with its pin, as engine.recipe takes it; unpinned the same digest as before 0.2.5
+        line, pin = core.get(ini, f"runner.{name}", "install"), core.get(ini, f"runner.{name}", "version")
+        return line + "\0" + pin if pin else line
+
     runners, _ = engine.image_runners(ini)
-    installs = {name: digest(core.get(ini, f"runner.{name}", "install")) for name in sorted(runners)}
+    installs = {name: digest(install(name)) for name in sorted(runners)}
     tools = {"base image": digest(engine.image(ini)), "image user": digest(engine.user(ini)),
              "environment setup": digest(core.get(ini, "environment", "setup"))}
     for name in engine.image_tools(ini, runners):

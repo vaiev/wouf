@@ -953,6 +953,8 @@ class CodexKeyProxyTest(SwitchOnCase):
             result = self.routed()
             spec = dict(result["spec"], nonce="<nonce>")
             spec["script"] = spec["script"].replace(CODEX_KEY_LINE, "")  # T-31 adds it with the switch off
+            # T-48's version step (a printf over several lines, up to its "|| echo unknown)" end) is not on main
+            spec["script"] = re.sub(r"printf 'wouf-cli-version .*?\|\| echo unknown\)\"\n", "", spec["script"], flags=re.S)
             seen = self.started(result)
             self.assertEqual(seen["code"], 0, seen["stderr"])
             self.assertEqual(seen["config"], kept)

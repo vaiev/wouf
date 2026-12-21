@@ -514,6 +514,39 @@ def get(ini, section: str, key: str, default: str = "") -> str:
     return ini.get(section, key, fallback=default).strip()
 
 
+# ---- a runner CLI's pinned version ([runner.X] version) ----
+# The one version of the agent CLI the team runs: install may name it as {version}, a boxed run stops before the agent
+# CLI starts when the CLI reports another one (usage.cli_version_step), team doctor compares it. A digit first, so a
+# pin is never unknown; letters, digits and . + - only, so it is plain text in a shell pattern and an npm spec.
+PIN = re.compile(r"[0-9][0-9A-Za-z.+-]{0,39}")
+
+
+def runner_pin(ini, runner: str | None) -> str:
+    """[runner.X] version, empty when the runner pins none; a value that is not PIN stops."""
+    value = get(ini, f"runner.{runner}", "version") if runner else ""
+    if value and not PIN.fullmatch(value):
+        die(f"[runner.{runner}] version {visible(value)!r} is not a version: a digit first, then letters, digits and "
+            f". + - only, at most 40")
+    return value
+
+
+def install_line(ini, runner: str) -> str:
+    """[runner.X] install with {version} replaced by the pin; an install that names {version} without a pin stops."""
+    install = get(ini, f"runner.{runner}", "install")
+    if "{version}" not in install:
+        return install
+    pin = runner_pin(ini, runner)
+    if not pin:
+        die(f"[runner.{runner}] install names {{version}}: set [runner.{runner}] version to the version you checked")
+    return install.replace("{version}", pin)
+
+
+def pin_matches(printed: str, pin: str) -> bool:
+    """Whether what `<cli> --version` printed names the pin as one of its words (parentheses are spaces), as is or
+    with a leading v. The run script's step checks the same in sh (usage.cli_version_step)."""
+    return bool(pin) and any(word in (pin, f"v{pin}") for word in printed.replace("(", " ").replace(")", " ").split(" "))
+
+
 def egress_proxy_file(ini) -> Path | None:
     """The file [egress] proxy names, which the setup copies into this project: a regular file read below the
     project's own folder, the name relative to it (an absolute name only where it is written below it), with no ..

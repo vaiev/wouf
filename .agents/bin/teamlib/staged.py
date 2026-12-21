@@ -65,6 +65,7 @@ def report(spec: dict, result: dict) -> int:
     files = sorted(str(path.relative_to(stage)) for path in out.rglob("*") if path.is_file()) if out.is_dir() else []
     for name in files:
         say(f"file: {shown_line(name)}")
+    say(run.cli_version_line(spec))
     if subjects:
         say(f"team: nothing is in the repository yet; bring it back with .agents/bin/team apply {member} {task}",
             err=True)

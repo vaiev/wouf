@@ -9,6 +9,7 @@ import math
 import shlex
 
 from teamlib.core import *  # noqa: F401,F403
+from teamlib.engine import runner_tools
 
 # ---------------------------------------------------------------- the adapter line
 
@@ -100,6 +101,112 @@ def usage_of(lines: list[str], adapter: str | None) -> tuple[str, int]:
             found = USAGE_LINE.fullmatch(line)
             return (found.group(1), int(found.group(2))) if found else ("unknown", 0)
     return "unknown", 0
+
+# ---------------------------------------------------------------- the runner CLI's version
+
+def cli_version(cli):
+    """Run inside the box, as its own program: the first line `cli --version` prints (stdout and stderr), each byte
+    outside printable ASCII as ?, at most 80 characters, spaces around it removed; unknown when the CLI is missing,
+    fails or prints nothing. Only the first 80 bytes are kept; the rest is drained in 4096-byte chunks (the step's
+    timeout bounds a flood), so later output never overrides the first line. The CLI gets PATH and HOME only (no
+    key, no other variable) and no stdin; only the version text is printed."""
+    import os, subprocess  # noqa: E401
+    env = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+    try:
+        with subprocess.Popen([cli, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, env=env) as proc:
+            head = proc.stdout.read(80)
+            while proc.stdout.read(4096):
+                pass
+            code = proc.wait()
+    except (OSError, ValueError):
+        return "unknown"
+    text = "".join(chr(b) if 0x20 <= b <= 0x7E else "?" for b in head.split(b"\n", 1)[0]).strip(" ")
+    return text if code == 0 and text else "unknown"
+
+
+# A boxed run's script runs `<cli> --version` once in the box, after its setup and before the agent CLI starts, and
+# prints one marker line; the first marker line of the output is the version, so a line the bot prints later never
+# counts. A host run has no step and records unknown.
+CLI_VERSION_MARK = "wouf-cli-version "
+CLI_VERSION_SECONDS = 10
+CLI_VERSION = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]{0,78}[\x21-\x7e])?")
+CLI_VERSION_LINE = re.compile(re.escape(CLI_VERSION_MARK) + "(" + CLI_VERSION.pattern + ")")
+
+
+def version_cli(command: str) -> str | None:
+    """The program of a runner's command, wrappers removed (engine.runner_tools, as cli_of finds it); the caller
+    gives the command the run starts, in a box the boxed one."""
+    return (runner_tools(command) or [None])[-1] if command else None
+
+
+def version_program() -> str:
+    """cli_version as its own program (argument: the CLI), for the run script's step and team doctor."""
+    return inspect.getsource(cli_version) + "\nimport sys\nsys.stdout.write(cli_version(sys.argv[1]) + '\\n')\n"
+
+
+def cli_version_step(cli: str | None, pin: str = "") -> str:
+    """The run script's line that prints the marker line with the CLI's version, unknown when it fails or runs over
+    CLI_VERSION_SECONDS; without a pin it never fails the run (set -e) and prints nothing else. With a pin
+    ([runner.X] version, PIN) the version is kept in V and the run stops with PIN_EXIT before the agent CLI starts when
+    V does not name the pin as one of its words (core.pin_matches), unknown included, after one PIN_MARK line."""
+    if not cli:
+        asked = "unknown"
+    else:
+        asked = (f"$(timeout -k 2 {CLI_VERSION_SECONDS} python3 -I -c {shlex.quote(version_program())} {shlex.quote(cli)} "
+                 f"2>/dev/null || echo unknown)")
+    if not pin:
+        return f"printf '{CLI_VERSION_MARK}unknown\\n'" if not cli else f"printf '{CLI_VERSION_MARK}%s\\n' \"{asked}\""
+    if not PIN.fullmatch(pin):
+        die(f"version {visible(pin)!r} is not a version")
+    return (f"V=\"{asked}\"; printf '{CLI_VERSION_MARK}%s\\n' \"$V\"; "
+            f"case \" $(printf '%s' \"$V\" | tr '()' '  ') \" in *' {pin} '*|*' v{pin} '*) ;; "
+            f"*) printf '{PIN_MARK}%s\\n' {shlex.quote(PIN_SAID.format(pin=pin))}; exit {PIN_EXIT};; esac")
+
+
+# What a pinned run prints and ends with when its CLI reports another version: no agent CLI has started.
+PIN_MARK = "wouf-cli-pin "
+PIN_SAID = "the runner CLI does not report version {pin}, which [runner] version pins; the agent CLI did not start"
+PIN_EXIT = 78
+
+
+def cli_version_steps(boxed: bool, command: str, pin: str = "") -> list[str]:
+    """The run script's version step: in a box only (a host run has none), for the program of the boxed command,
+    with the runner's pin when it has one."""
+    return [cli_version_step(version_cli(command), pin)] if boxed else []
+
+
+def cli_version_of(lines: list[str], boxed: bool) -> tuple[str, list[str]]:
+    """(the version, the output without its marker lines) from a run's collected, masked output: the first marker
+    line's text when it is CLI_VERSION, else unknown; a host run (no step) is unknown whatever it printed."""
+    marked = [line for line in lines if line.startswith(CLI_VERSION_MARK.strip())]
+    found = CLI_VERSION_LINE.fullmatch(marked[0]) if boxed and marked else None
+    return found.group(1) if found else "unknown", [line for line in lines
+                                                    if not line.startswith(CLI_VERSION_MARK.strip())]
+
+
+def cli_version_kept(stage: Path, lines: list[str], boxed: bool) -> list[str]:
+    """At the run's collection: run.json's one field written after the run, cli_version (cli_version_of; unknown
+    for a host run), and the output without the marker lines. run.json is read again from the stage, never taken
+    from the supervisor's spec, which holds the argv and the route from the pipe, unmasked."""
+    version, rest = cli_version_of(lines, boxed)
+    spec = read_json(Path(stage) / "run.json")
+    if spec:
+        write_json(Path(stage) / "run.json", {**spec, "cli_version": version})
+    return rest
+
+
+def cli_version_line(spec: dict) -> str:
+    """team result's line of a finished run: its runner and the version run.json keeps, unknown for anything that is
+    not CLI_VERSION (a run of before the field, a hand-edited record)."""
+    kept = read_json(Path(spec["stage"]) / "run.json").get("cli_version")
+    version = kept if isinstance(kept, str) and CLI_VERSION.fullmatch(kept) else "unknown"
+    return f"team: runner CLI {visible(str(spec.get('runner') or 'unknown'))[:120]}: {version}"
+
+
+# The lines of the run script's own that team result and the return block never show.
+OUTPUT_MARKS = (USAGE_MARK.strip(), CLI_VERSION_MARK.strip())
+
 
 def receipt(task: str, outcome: str, signal: str, tokens: str) -> None:
     """The lead's receipt of a run's end, as lead_log, with the run's numbers as its cost."""

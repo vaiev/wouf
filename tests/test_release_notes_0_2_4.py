@@ -1,13 +1,12 @@
 """The release notes of 0.2.4 (T-44), in the form of tests/test_release_notes_0_2_3.py, which keeps the 0.2.3 pins:
-the body of the changelog section is pinned byte for byte, Unreleased is there once and empty and the 0.2.4 section
-follows it, every task of the release (T-7 to T-43, as the collected entries name them) has its entry, no banned word
-and no long dash, every version line and every other text that names the latest release names 0.2.4 and the date of
-the heading, no text names 0.2.3 the latest release, and every item of the roadmap's section "New in 0.2.4" cites a
-`file::symbol` that is defined. The heading may say `2026-12-DD` or a real date, so that the date is set without a
-change to this test."""
+the body of the changelog section is pinned byte for byte, nothing from `## [0.2.4]` down changed, every task of the
+release (T-7 to T-43, as the collected entries name them) has its entry, no banned word and no long dash, the roadmap's
+section "New in 0.2.4" stands as pinned, and every item of it cites a `file::symbol` that is defined. The pins of the
+texts that name the latest release moved to tests/test_release_notes_0_2_5.py with 0.2.5."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 import unittest
@@ -20,6 +19,9 @@ from test_release_notes import read, section, symbols  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 HEADING = re.compile(r"^## \[0\.2\.4\] - (2026-12-DD|\d{4}-\d{2}-\d{2})\n", re.M)
 NEXT = "## [0.2.3] - 2026-12-12\n"
+OLD = "## [0.2.4] - 2026-12-19\n"
+# sha256 of CHANGELOG.md from its line `## [0.2.4] - 2026-12-19` to the end, as at d73c41c, the base of 0.2.5.
+OLD_SHA256 = "ac064ccf02e2f3c3a67b5a002912e383054415c5df817fd4300f90bc59130f40"
 TASKS = ("T-7", "T-8", "T-10", "T-12", "T-13", "T-14", "T-15", "T-17", "T-18", "T-31", "T-32", "T-34", "T-35", "T-36",
          "T-37", "T-38", "T-39", "T-40", "T-41", "T-42", "T-43")
 
@@ -351,20 +353,9 @@ BODY = (
     '',
 )
 
-# Where each file says that 0.2.4 is the latest release, with the date of the heading.
-VERSION_LINES = {
-    "SECURITY.md": "Version 0.2.4, dated {date}, is the latest release (`.agents/VERSION`, `CHANGELOG.md`).",
-    "docs/ROADMAP.md": "Version 0.2.4 is the latest release, dated {date} (`.agents/VERSION`, `CHANGELOG.md`); it "
-                       "follows 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10,",
-    "docs/guide/overview.md": "Version 0.2.4, dated {date}, is the latest release.",
-    "docs/guide/limits.md": "Version 0.2.4, dated {date}, is the latest release; 0.2.3, dated 2026-12-12,",
-    "docs/guide/SOURCES.md": "- Version 0.2.4, dated {date}, is the latest release, guide describes `main`: "
-                             "`CHANGELOG.md::[0.2.4] - {date}`",
-}
-
-# The texts that name the latest release or what comes after it, moved here from tests/test_release_notes_0_2_3.py
-# with the wording of 0.2.4, and the roadmap's new section, as they stand in their files; "{date}" stands for the date
-# of the heading.
+# The roadmap's section "New in 0.2.4" and the sentence that points to it, as they stand in their file; "{date}"
+# stands for the date of the heading. The texts that name the latest release or what comes after it moved to
+# tests/test_release_notes_0_2_5.py.
 ROADMAP_NEW = (
     '## New in 0.2.4\n'
     '\n'
@@ -433,112 +424,13 @@ ROADMAP_NEW = (
     '\n'
 )
 
-ROADMAP_AFTER = (
-    '## After 0.2.4\n'
-    '\n'
-    'Plans, not promises. Nothing here has a date.\n'
-    '\n'
-    "- Waves 4 to 6 of the key proxy in `docs/plans/KEY-PROXY.md`, waiting for the owner's decision: step 10, "
-    'the trial\n'
-    '  on bwrap, which comes next; step 11, the key proxy in container mode; step 12, the trial on Podman and '
-    'Docker.\n'
-    '  Whether the key proxy becomes the default under `egress` is decided after step 12.\n'
-)
-
-LIMITS = (
-    '## Version 0.2.4\n'
-    '\n'
-    'Version 0.2.4, dated {date}, is the latest release; 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, '
-    '0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide '
-    'describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3 and '
-    '0.2.4.\n'
-    '\n'
-    '0.2.4 has one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its '
-    "command to `python3 -I .agents/bin/guard hook` in its CLI's settings, since a guard started without `-I` "
-    'runs code from `PYTHONPATH`, such as a `sitecustomize`, before its first line; `team update` does not edit '
-    "a CLI's settings. The key proxy is in, behind `[egress] keys = proxy`, off by default and only in `bwrap` "
-    'mode with `network = egress`; with the switch off no key proxy runs and the model key reaches the bot as '
-    'before. `.agents/team/config.ini` is kept as it is; its new keys, `[egress] keys`, `[egress] key_proxy`, '
-    '`[budget] requests_per_run` and `[runner.<runner>] key_route`, are documented in its comments and set to '
-    'nothing. Since 0.2.4, `team doctor` names a git older than 2.31 or one whose version it cannot read, and in '
-    '`bwrap` mode checks a set `[egress] proxy` also with `network = none`.\n'
-    '\n'
-    '0.2.3 needs no config edit, except where an existing team meets one of three things. `[egress] proxy` must '
-    'name a regular file in the project, with no `..` and no link on the way: a name outside the project, '
-    'through a link or with `..` is refused, so a run with `network = egress` stops before it starts, and the '
-    'prefix build and a login get no network. `team bot login` in `bwrap` mode has network only through that '
-    "proxy, which is given the runner's own hosts; the catalog's `egress_proxy.py` lets only those through, and "
-    'without it the login has none and says so. Git 2.31 or newer is needed, for `git fetch --atomic`.\n'
-    '\n'
-)
-
-SOURCES_NEW = (
-    '### Version 0.2.4\n'
-    '\n'
-    '- Dated {date}, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.4] - '
-    '{date}`. Test not found.\n'
-    "- One upgrade step, done by hand: the guard hook's command `python3 -I .agents/bin/guard hook` in a CLI's "
-    'settings, which `team update` does not edit, so the note has no `Step:` line: '
-    '`.agents/upgrade/0.2.4.md::0.2.4`, `INSTALL.md::2. Adapters for the CLI`, '
-    '`.agents/bin/teamlib/update.py::upgrade_path`. Tests: '
-    '`tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_is_a_release_entry_with_one_manual_step`, '
-    '`tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_tells_a_team_to_register_the_guard_hook_with_dash_i`.\n'
-    '- The key proxy behind `[egress] keys = proxy`, off by default, only in `bwrap` mode with `network = '
-    'egress`; config.ini and bot storages kept by the update; its four keys documented in comments and none set: '
-    '`.agents/bin/teamlib/keyroute.py::where_served`, `.agents/team/config.ini::[egress]`. Tests: '
-    '`tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_the_path_from_0_2_3_to_0_2_4_keeps_the_config_bytes`, '
-    '`tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_nothing_changes_until_the_team_sets_the_switch`, '
-    '`tests/test_upgrade_0_2_4.py::ShippedConfigTest.test_no_key_of_the_key_proxy_is_set`.\n'
-    '- No config edit except the three things, no config key new, config.ini and bot storages kept by the '
-    'update: `.agents/upgrade/0.2.3.md::0.2.3`. Tests: '
-    '`tests/test_upgrade_0_2_3.py::UpgradeTo023Test.test_the_real_path_from_0_2_2_to_0_2_3`, '
-    '`tests/test_upgrade_0_2_3.py::NoteTest.test_the_note_names_each_of_the_three_points`.\n'
-)
-
 NEW_TEXT = {
-    'SECURITY.md': (
-        ("- The known gaps of landing attestations and of the gate's config-path rule that `docs/DESIGN.md` lists "
-         'under "Known gaps (0.2.2)", and the known limits of 0.2.4, of 0.2.3 and of 0.2.2 in `CHANGELOG.md`.\n'),
-    ),
     'docs/ROADMAP.md': (
         ROADMAP_NEW,
-        ROADMAP_AFTER,
         ('- An optional egress allowlist for bot containers: a proxy limits outbound hosts and model API paths, and '
          "each run gets only its own CLI's model hosts (`teamlib/engine.py::egress_prepare`). Keys still reach the bot "
          'unless `[egress] keys = proxy` is set ("New in 0.2.4", below).\n'),
-        ('## In progress\n'
-         '\n'
-         '- `team update` in real use (T-0107).'),
-        ("- One source for tiers: today a run takes the tier from the command, then the bot's declaration, then "
-         '`[tiers]` in `config.ini` (`teamlib/run.py::prepare_model`).\n'
-         '- Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign can check '
-         'an attestation (a spike first).\n'
-         '- An attestation body whose `runs[]` holds every finished run of the task, so that `independence` '
-         'speaks of all of them.\n'
-         "- Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature.\n"
-         '- Tool results kept outside the record and bound into the attestation by their digest.\n'),
     ),
-    'docs/guide/limits.md': (LIMITS,),
-    'docs/guide/SOURCES.md': (
-        SOURCES_NEW,
-        ('`team doctor` in `bwrap` mode, with `network = egress`, and since 0.2.4 a set one with `network = none` '
-         'too: `.agents/bin/teamlib/status.py::bwrap_doctor`. Tests: '
-         '`tests/test_doctor_bwrap.py::FirstBotDoctorTest.test_egress_requires_a_proxy_file_in_the_project`, '
-         '`tests/test_doctor_bwrap.py::FirstBotDoctorTest.test_offline_checks_a_set_proxy_file_in_the_project_for_the_login`.\n'),
-        ('Since 0.2.4 `team doctor` names a git older than 2.31, or one with no version it can read: '
-         '`.agents/bin/teamlib/status.py::git_doctor`. Test: '
-         '`tests/test_doctor_git.py::DoctorGitVersionTest.test_old_git_is_one_item_naming_both_versions`; a real git '
-         'older than 2.31 was not tried.\n'),
-    ),
-}
-
-# Sentences of 0.2.3 that 0.2.4 made untrue (T-8, T-17): they stand nowhere in the latest release's texts.
-GONE = {
-    'docs/guide/limits.md': ('`team doctor` checks `[egress] proxy` only with `network = egress`.',
-                             '`team doctor` does not check the version.'),
-    'docs/guide/SOURCES.md': ('`team doctor` checks that git runs, not its version',
-                              '`team doctor` in `bwrap` mode, only with `network = egress`'),
-    'docs/ROADMAP.md': ('there is no key proxy yet',),
 }
 
 
@@ -561,10 +453,9 @@ class ChangelogTest(unittest.TestCase):
     def test_the_section_body_is_pinned_byte_for_byte(self) -> None:
         self.assertEqual(self.body(), "\n".join(BODY).replace("{date}", self.date) + "\n")
 
-    def test_unreleased_is_there_once_and_empty_and_the_section_follows_it(self) -> None:
-        self.assertEqual(self.text.count("## [Unreleased]\n"), 1)
-        start = self.text.index("## [Unreleased]\n")
-        self.assertEqual(self.text[start:HEADING.search(self.text).start()], "## [Unreleased]\n\n")
+    def test_nothing_from_0_2_4_down_changed(self) -> None:
+        old = self.text[self.text.index(OLD):]
+        self.assertEqual(hashlib.sha256(old.encode("utf-8")).hexdigest(), OLD_SHA256)
         self.assertLess(HEADING.search(self.text).start(), self.text.index(NEXT))
 
     def test_every_task_of_the_release_has_its_entry(self) -> None:
@@ -598,45 +489,13 @@ class ChangelogTest(unittest.TestCase):
 
 
 class OtherTextTest(unittest.TestCase):
-    def test_every_version_line_names_0_2_4_and_the_date_of_the_heading(self) -> None:
-        when = date()
-        for name, line in VERSION_LINES.items():
-            with self.subTest(file=name):
-                self.assertIn(line.replace("{date}", when), read(name))
-        self.assertEqual(read(".agents/VERSION"), "0.2.4\n")
-        self.assertIn("## Now: what 0.2.4 contains\n", read("docs/ROADMAP.md"))
-        self.assertIn("\n## Version 0.2.4\n\nVersion 0.2.4, dated %s" % when, read("docs/guide/limits.md"))
-        self.assertIn("\n### Version 0.2.4\n\n- Dated %s, the latest release" % when, read("docs/guide/SOURCES.md"))
-
-    def test_every_new_or_moved_text_stands_as_pinned(self) -> None:
+    def test_the_new_roadmap_section_stands_as_pinned(self) -> None:
         when = date()
         for name, pieces in NEW_TEXT.items():
             text = read(name)
             for piece in pieces:
                 with self.subTest(file=name, start=piece[:40]):
                     self.assertEqual(text.count(piece.replace("{date}", when)), 1)
-
-    def test_no_text_names_0_2_3_or_0_2_2_the_latest_release(self) -> None:
-        for name in VERSION_LINES:
-            with self.subTest(file=name):
-                self.assertNotRegex(read(name), r"0\.2\.[23][^.\n]{0,40}(is )?the latest release")
-
-    def test_no_sentence_that_0_2_4_made_untrue_stands(self) -> None:
-        for name, sentences in GONE.items():
-            for sentence in sentences:
-                with self.subTest(file=name, sentence=sentence[:40]):
-                    self.assertNotIn(sentence, " ".join(read(name).split()))
-
-    def test_the_key_proxy_left_in_progress_and_its_waves_4_to_6_wait_after_0_2_4(self) -> None:
-        roadmap = read("docs/ROADMAP.md")
-        self.assertNotIn("key proxy", section(roadmap, "## In progress").lower())
-        self.assertNotIn("## After 0.2.3\n", roadmap)
-        after = " ".join(section(roadmap, "## After 0.2.4").split())
-        for words in ("Waves 4 to 6 of the key proxy", "waiting for the owner's decision",
-                      "step 10, the trial on bwrap", "step 11, the key proxy in container mode",
-                      "step 12, the trial on Podman and Docker"):
-            with self.subTest(words=words):
-                self.assertEqual(after.count(words), 1)
 
     def test_the_new_roadmap_section_has_no_long_dash_and_names_defined_symbols(self) -> None:
         new = section(read("docs/ROADMAP.md"), "## New in 0.2.4")

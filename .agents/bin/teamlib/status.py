@@ -13,9 +13,11 @@ from teamlib.core import *  # noqa: F401,F403
 from teamlib.engine import (NEEDS_RUNNER, cli_of, connector, egress_clean, engine, image_runners, image_tag, image_tools,
                             login_check, pick_runner, runner_names, runner_tools, running, sh, tier_models, unknown,
                             uses_login, where)
-from teamlib.flow import flow_line
+from teamlib.flow import FLOW_RUN, flow_line
+from teamlib import keyroute  # BARE_SAID, OAUTH_TOKEN, bare_claude by attribute: a main keyroute.py still loads
 from teamlib.keyroute import key_route, keys_on, where_served
 from teamlib.run import BOX, RESERVED, STORE, TEAM_SENDERS, reserved, shown
+from teamlib.usage import CLI_VERSION_SECONDS, version_cli, version_program
 
 # teamlib.signer plugs its doctor item in here, as teamlib.bwrap plugs into run.BOX: status imports no leaf module.
 DOCTOR: list = []
@@ -221,6 +223,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
             check(bool(stored(keys)), f"key for {name} ({' or '.join(keys)})",
                   f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {keys[0]}")
     key_doctor(ini, current, runners, check)
+    pin_doctor(ini, current, runners, check, lambda cli: observed_version(ini, current, cli, bwrap_usable, built))
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
             needs = words(connector(name).get("secrets", ""))
@@ -231,6 +234,82 @@ def cmd_doctor(ini, clean: bool = False) -> int:
         item(ini, check)
     say("all good" if not problems else f"{problems} item(s) to fix")
     return 1 if problems else 0
+
+
+def pin_doctor(ini, current: str, runners: set, check, observed) -> None:
+    """Per runner: a version that is not a pin, an install that names {version} without one, Claude Code with --bare
+    and no stored key it reads; with a pin, what `<cli> --version` says where its bots run (observed: None where it
+    cannot be asked) against it, as a run's version step compares them (core.pin_matches)."""
+    for name in sorted(runners):
+        section = f"runner.{name}"
+        try:
+            pin = runner_pin(ini, name)
+        except SystemExit:
+            check(False, f"{name}: version is not a version", f"set [{section}] version to the version you checked")
+            continue
+        if "{version}" in get(ini, section, "install") and not pin:
+            check(False, f"{name}: install names {{version}} but [{section}] version is empty",
+                  f"set [{section}] version to the version you checked (.agents/bin/team update-cli)")
+        command = get(ini, section, "host_command" if current == "host" else "command") or get(ini, section, "command")
+        if keyroute.bare_claude(command):
+            auth = [] if uses_login(ini, name) else words(get(ini, section, "auth"))
+            check(bool(stored([key for key in auth if key != keyroute.OAUTH_TOKEN])), f"{name}: claude --bare has a key it reads",
+                  keyroute.BARE_SAID)
+        if not pin:
+            continue
+        printed = observed(version_cli(command))
+        if printed is None:
+            say(f"note {name}: version {pin} is pinned; this doctor could not ask the CLI where its bots run")
+            continue
+        host = current == "host"  # a host run has no version step: nothing stops it
+        check(pin_matches(printed, pin), f"{name} CLI reports version {pin}, the pin" if pin_matches(printed, pin)
+              else f"{name} CLI reports {visible(printed)[:80]!r}, not {pin}, the pin: "
+                   + ("host runs do not check it" if host else "its runs stop before the agent CLI"),
+              (f"install version {pin} on this computer ([{section}] install)" if host
+               else "rebuild with the pin (.agents/bin/team image)")
+              + f", or set [{section}] version to the version you checked")
+
+
+def asked_here(argv: list[str]) -> subprocess.CompletedProcess:
+    """argv in its own process group, killed as a group after CLI_VERSION_SECONDS (TimeoutExpired), so a CLI that
+    hangs, or a child it leaves holding the pipe, cannot hold doctor (no `timeout` on every host)."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as proc:
+        try:
+            out, _ = proc.communicate(timeout=CLI_VERSION_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)
+            raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, b"")
+
+
+def observed_version(ini, current: str, cli: str | None, usable: bool, built: bool) -> str | None:
+    """What `<cli> --version` says where the bots run, read as a run's version step reads it (usage.cli_version, the
+    same seconds, unknown when it runs over), but outside a run (no task folder, so not the run's HOME): in the team
+    prefix's sandbox (bwrap), the team image (container) or on this computer (host); None where it cannot be asked
+    (no CLI, no usable bwrap, no image)."""
+    if not cli:
+        return None
+    ask = ["python3", "-I", "-c", version_program(), cli]
+    inside = ["timeout", "-k", "2", str(CLI_VERSION_SECONDS), *ask]  # as the run's step: a CLI that hangs is unknown
+    try:
+        if current == "host":
+            done = asked_here([sys.executable, *ask[1:]])
+        elif current == "bwrap" and usable:
+            bwrap = BOX[0]
+            argv = bwrap.box_argv({"prefix": str(bwrap.prefix_dir() / "opt")}, "none")
+            done = subprocess.run([*argv[:-1], "--setenv", "PATH", bwrap.INSIDE_PATH, "--", *inside],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=CLI_VERSION_SECONDS + 20)
+        elif current == "container" and built:
+            done = sh(ini, ["run", "--rm", "--network", "none", *HARDEN, image_tag(ini), *inside], check=False)
+        else:
+            return None
+    except subprocess.TimeoutExpired:
+        return "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = done.stdout if isinstance(done.stdout, str) else os.fsdecode(done.stdout or b"")
+    return text.splitlines()[0][:80] if done.returncode == 0 and text.strip() else "unknown"
 
 
 KEY_REFUSED = "; no run with its key in the bot while [egress] keys = proxy"  # the tail of keyroute.refuse
@@ -307,6 +386,11 @@ def cmd_status(ini) -> None:
             run_line(last.get(member), True)
         extra = f"ended {decl['until']}" if days is not None and days < 0 else until_notice(member, decl, days)
         say((line.rstrip() + (f"  {extra}" if extra else "")))
+    view, _ = store_view()
+    quiet = [] if view is None else quiet_claims(view["tasks"], datetime.now(timezone.utc),
+                                                 [*view.get("runs", []), *view.get("flows", [])])
+    if quiet:
+        say(QUIET_HEAD[0].lower() + QUIET_HEAD[1:] + ":\n" + "\n".join(f"  {line[2:]}" for line in quiet))
 
 
 def cmd_runners(ini) -> None:
@@ -516,6 +600,9 @@ def store_lines(view: dict, room: int = CONTEXT_LIMIT) -> list[str]:
                        key=lambda q: state.natural(q["id"]))
     if questions:
         lines += ["## Questions for the human", *(question_line(q) for q in questions)]
+    quiet = quiet_claims(tasks, datetime.now(timezone.utc), [*view.get("runs", []), *view.get("flows", [])])
+    if quiet:
+        lines += [f"## {QUIET_HEAD}", *quiet]
     flows = []
     for f in sorted(view["flows"], key=lambda f: state.natural(f["id"])):
         task = f.get("task") or f["id"]
@@ -529,6 +616,57 @@ def store_lines(view: dict, room: int = CONTEXT_LIMIT) -> list[str]:
     if flows:
         lines += ["## Flows not finished", *flows]
     return with_rows(lines, at, rows, room)
+
+
+# A task someone holds (state working) with no state change, run or flow step for this long is shown as a claim gone
+# quiet: the lead checks it and frees it or lets it run on. Nothing is released by itself: the store changes only
+# through team task. At most QUIET_SHOWN short lines under one heading that says what to do.
+CLAIM_QUIET, QUIET_SHOWN = timedelta(hours=24), 10
+QUIET_SAID = "no state change, run or flow step"
+QUIET_HEAD = (f"Claims gone quiet ({QUIET_SAID} for 24 h or more): check each, then free it with team task todo "
+              "<task> --reason \"claim gone quiet\", or let it run on")
+LATE = timedelta(minutes=5)  # a clock a little ahead is still now; a time further ahead is not a change
+
+
+def last_change(text) -> datetime | None:
+    """A store time (bin/log writes UTC with Z) as an aware UTC time; a time without a zone is UTC; None if
+    unreadable."""
+    try:
+        when = datetime.fromisoformat(str(text or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when.astimezone(timezone.utc) if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def quiet_claims(tasks: list, now: datetime, activity: list = ()) -> list[str]:
+    """One line per working task whose last state change, run or flow step is CLAIM_QUIET or more before now, oldest
+    first, at most QUIET_SHOWN. activity: the store's runs and flows rows, each with its task and time; a flow's own
+    runs (T-1.r2, T-1.scout) count for its task, a merge row is no run, and a time ahead of now (a bot's receipt can
+    say anything) is no change. A task whose own time cannot be read is left out. Owner and id are cell text."""
+    latest: dict = {}
+    for row in activity:
+        if row.get("outcome") in ("proposed", "marked"):
+            continue
+        task, when = str(row.get("task")), last_change(row.get("updated"))
+        task = (FLOW_RUN.fullmatch(task) or [None, task])[1]
+        if when is not None and when <= now + LATE and (task not in latest or when > latest[task]):
+            latest[task] = when
+    found = []
+    for task in tasks:
+        when = last_change(task.get("updated"))
+        if (task.get("state") or "todo") != "working" or when is None:
+            continue
+        when = max(when, latest.get(str(task["id"]), when))
+        if now - when >= CLAIM_QUIET:
+            found.append((when, task))
+    lines = []
+    for when, task in sorted(found, key=lambda pair: pair[0])[:QUIET_SHOWN]:
+        ident, owner = one_line(str(task["id"]), WORD_WIDTH), one_line(str(task.get("owner") or "nobody"), WORD_WIDTH)
+        lines.append(f"- {ident} (owner {owner}): {int((now - when).total_seconds() // 3600)} h, since "
+                     f"{when:%Y-%m-%d %H:%M} UTC")
+    if len(found) > QUIET_SHOWN:
+        lines.append(f"- {len(found) - QUIET_SHOWN} more: team/board.md")
+    return lines
 
 
 def more_rows(count: int) -> str:

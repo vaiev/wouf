@@ -16,8 +16,8 @@ from teamlib.engine import (NEEDS_RUNNER, READY, SETUP, box_command, box_ready, 
                             refuse_out_input, image_runners, image_tag, keep_others, labels, mcp_entry, mode, rejoin,
                             others_step, pick_runner, recipe, relative_repo, send_box, sh, stamp_clear, stamp_of,
                             tier_model, unknown, uses_login, volume, watch_stop, where, login_link_steps, login_paths)
-from teamlib.keyroute import (bot_stdin, codex_config, codex_steps, end_check, key_choice, key_plan, key_spec,
-                              key_split, pipe, request_cap, served_first, unpipe)
+from teamlib.keyroute import (OAUTH_TOKEN, bare_claude, bare_secrets, bot_stdin, codex_config, codex_steps, end_check,
+                              key_choice, key_plan, key_spec, key_split, pipe, request_cap, served_first, unpipe)
 from teamlib.others import others_lines, others_signal
 from teamlib.usage import *  # noqa: F401,F403  (the run's numbers: the adapter line, out/usage.json, the receipt)
 
@@ -471,7 +471,7 @@ def prepare_bot(ini, o: dict) -> tuple[dict, dict, str, tuple[str, str, str]]:
         served_first(ini, current, pick)  # [egress] keys = proxy: its reason before bwrap's own checks
         sandbox().check(ini, o["dry"])  # network = none only, before anything is staged
     runner = pick()  # after the mode's checks, as with the switch off before keys = proxy
-    section = f"runner.{runner}"
+    section = f"runner.{runner}" if runner_pin(ini, runner) is not None else ""  # a bad pin stops before staging
     command = get(ini, section, "command" if current in BOXED else "host_command") or get(ini, section, "command")
     if not command:
         die(f"[{section}] has no command; fill it in in team/config.ini")
@@ -621,7 +621,8 @@ def stage_run(ini, o: dict, v: dict):
     # auth names are alternatives (the first stored one, with keys = proxy the route's); connector secrets: all needed.
     auth, needed, found = v["auth"], v["needed"], v["found"]
     chosen = key_choice(v["keys"], auth, found, v["command"])
-    secrets = {k: found[k] for k in ([chosen] if chosen else []) + needed if k in found and ENV_NAME.match(k)}
+    secrets = {k: found[k] for k in bare_secrets(v["command"], ([chosen] if chosen else []) + needed)
+               if k in found and ENV_NAME.match(k)}
     for key in [k for k, val in secrets.items() if "\n" in val or "\r" in val]:
         say(f"team: the stored value of {key} has a line break; store it again with .agents/bin/secret set {key}", err=True)
         del secrets[key]
@@ -633,20 +634,18 @@ def stage_run(ini, o: dict, v: dict):
     mail = git("config", "user.email", check=False, at=v["repo_dir"]).stdout.strip() or f"{member}@invalid"
     mcp_path = get(ini, section, "mcp_path")
     limit = limit_seconds(ini)
-    steps = [
-        "set -e",
+    steps = ["set -e",
         # Keys arrive as NAME=value lines on standard input, ended by an empty line; never in the container config.
         "while IFS= read -r line; do [ -z \"$line\" ] && break; k=${line%%=*}; v=${line#*=}; export \"$k=$v\"; done",
         *codex_steps(v["keys"], v["command"], secrets), f"T={shlex.quote(work)}", f"LIMIT={limit}",  # CODEX_API_KEY
-        f"MARK={'/tmp/wouf-timeout' if current in BOXED else shlex.quote(str(stage / '.timeout'))}", "rm -f \"$MARK\"",
-    ]
+        f"MARK={'/tmp/wouf-timeout' if current in BOXED else shlex.quote(str(stage / '.timeout'))}", "rm -f \"$MARK\""]
     if current in BOXED:
         steps += ["export HOME=/bot/home WOUF_LOG_DIR=/bot/logs WOUF_KNOWLEDGE_DB=/wouf/knowledge.sqlite", "mkdir -p \"$HOME\" /bot/logs",
                   "rm -rf \"$T/in\" \"$T/out\"", "mkdir -p \"$T/out\"", "cp -R /inbox \"$T/in\"", *v["links"][0]]
     steps.append("cd \"$T\"")
     steps += codex_config(v["keys"])  # keys = proxy: Codex's base URL in its user config, before the CLI
     usage_before, usage_after = run_steps_usage(v["usage"], work, v["usage_command"])
-    steps += usage_before
+    steps += usage_before + cli_version_steps(current in BOXED, v["command"], runner_pin(ini, v["runner"]))  # its pin
     if connectors and mcp_path:
         steps.append(f"mkdir -p \"$(dirname {shlex.quote(mcp_path)})\" && cp in/mcp.json {shlex.quote(mcp_path)}")
     if repo:
@@ -684,7 +683,7 @@ def stage_run(ini, o: dict, v: dict):
             "runner": v["runner"], "tier": v["tier"], "model": v["model"] or "default",
             "effort": v["effort"] or "default", "stage": str(stage),
             "script": "\n".join(steps), "argv": v["argv"], "binary_inputs": binary_inputs, "limit": limit, "repo": repo, "branch": v["branch"],
-            "commit": v["commit"], "repo_dir": str(v["repo_dir"]) if v["repo_dir"] else None,
+            "commit": v["commit"], "repo_dir": str(v["repo_dir"]) if v["repo_dir"] else None, **({"bare": True} if bare_claude(v["command"]) else {}),
             "limit_patterns": get(ini, section, "limit_patterns") or LIMIT_PATTERNS,
             "container": v["cname"], "log_dir": str(env_dir() / member / "logs"), "nonce": os.urandom(4).hex(),
             "usage": v["usage"], "per_run": v["per_run"], "staged": v["staged"]}
@@ -705,7 +704,7 @@ def stage_run(ini, o: dict, v: dict):
     spec.update(key_spec(v["keys"], spec.get("egress")))  # keys = proxy: the route, by name; egress.keys
     if LOGIN:  # in/LOGIN.md, in/CONTEXT_GRAPH.md and (container) the pack's knowledge index
         LOGIN[0].build(task, member, v["runner"], v["tier"], v["brief"], v["commit"], stage, v["repo_dir"], spec.get("pack"))
-    write_json(stage / "run.json", spec)
+    write_json(stage / "run.json", {**spec, "cli_version": "unknown"})  # until collect reads the run's version
     effort = f" effort {v['effort']}" if v["effort"] else ""
     lead_log(task, "started", f"{member} via {v['runner']} {v['tier']} {v['model'] or 'default'}{effort} ({current})")
     record([run_event(spec, "run.started", "started", v["commit"] or None)])
@@ -838,7 +837,8 @@ def attach(spec: dict, stdin_text: str, masks: list) -> tuple[int, bool, str]:
         # A Claude Code lead marks its session; a bot started from it is its own session, not a nested one. The lead's
         # SSH agent and askpass stay with the lead. A host bot's own log helper masks the same values (WOUF_MASK).
         env = {k: v for k, v in {**os.environ, "WOUF_LOG_DIR": spec["log_dir"], "WOUF_MASK": json.dumps(KNOWN)}.items()
-               if k not in ("CLAUDECODE", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")}
+               if k not in ("CLAUDECODE", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")
+               + ((OAUTH_TOKEN,) if spec.get("bare") else ())}  # claude --bare: not the lead's OAuth token either
         cwd, kill, pack, errors = stage, None, None, subprocess.STDOUT
     # Host runs get their own process group, so a stop ends the agent CLI and everything it started.
     proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -947,6 +947,7 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     state = "stopped" if (stage / "stopped").exists() else "timeout" if timed_out else "done" if code == 0 else "failed"
     output = stage / "output.log"
     lines = output.read_text(encoding="utf-8", errors="replace").splitlines() if output.is_file() else []
+    lines = cli_version_kept(stage, lines, spec["mode"] in BOXED)  # run.json's cli_version: the first marker line
     tokens, unread, numbers, lines = run_numbers(stage, lines, spec)  # usage.json > the adapter line > unknown
     over = over or over_run(spec, tokens)  # marked only: a CLI cannot be stopped cleanly mid-run
     until, capped = None, over_unit(over)[2] == "requests_per_run"  # its 429 is no usage limit: no fallback runner
@@ -1003,7 +1004,7 @@ def report(spec: dict, result: dict) -> int:
     if result.get("staged") and result.get("state") == "done" and STAGED:
         return STAGED[0].report(spec, result)
     output = stage / "output.log"
-    lines = [line for line in masked_lines(output) if not line.startswith(USAGE_MARK.strip())]
+    lines = [line for line in masked_lines(output) if not line.startswith(OUTPUT_MARKS)]
     start = return_block(lines, name, task)
     if start is None:
         say(f"team: no return block found; the last {TAIL_LINES} lines of {name}'s output follow", err=True)
@@ -1020,7 +1021,7 @@ def report(spec: dict, result: dict) -> int:
     say(f"--- end of output [{nonce}] ---")
     out = stage / "out"
     files = sum(1 for p in out.rglob("*") if p.is_file()) if out.is_dir() else 0
-    say(f"team: results in {shown(out)} ({files} files); full output in {shown(output)}")
+    say(f"team: results in {shown(out)} ({files} files); full output in {shown(output)}\n{cli_version_line(spec)}")
     if result.get("branch"):
         say(f"team: {name}'s commits are on branch {result['branch']}")
     egress_report(stage, task, nonce)

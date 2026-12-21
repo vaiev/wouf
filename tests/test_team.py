@@ -66,8 +66,10 @@ class SettingsTest(unittest.TestCase):
         values = json.dumps({s: dict(ini[s]) for s in ini.sections()}, sort_keys=True)
         # T-0126 (P01): one key added, `usage = builtin:claude` in [runner.claude]; nothing else changed.
         # T-0167-2: `login_paths` for agy ships commented out, so it adds no key; the hash is the usage-only set.
+        # T-50: `version` in [runner.claude], [runner.codex] (pinned) and [runner.agy] (empty), and the install lines of
+        # claude and codex take it as @{version}; nothing else changed.
         self.assertEqual(hashlib.sha256(values.encode()).hexdigest(),
-                         "ce41812b6e40862f73ab34aa68262b4c7d8c7a67f616da0e82c327e426fae869")
+                         "39f9d72ddd703c0ec7d10060da51f8e82a2665821b558a971b53afdf85437361")
         comments = "\n".join(ln for ln in read(TEAM / "config.ini").splitlines() if ln.startswith("#"))
         for phrase in ("[knowledge]", "sources =", "team ask", "[classify]", "security_globs", "keywords.<class>",
                        "team goal new"):

@@ -141,7 +141,7 @@ jobs:
           # The test modules import their siblings by name, as scripts/test-parallel.py lets them.
           PYTHONPATH: tests
         run: |
-          python3 -m unittest tests.test_dsse_outside tests.test_dsse_sign tests.test_verify -v 2>&1 | tee /tmp/interop.log
+          python3 -m unittest tests.test_dsse_outside tests.test_dsse_sign tests.test_verify tests.test_wouf_verify -v 2>&1 | tee /tmp/interop.log
           if grep -Eq '\.\.\. skipped|skipped=' /tmp/interop.log; then
             echo "::error::an interop test was skipped"
             exit 1

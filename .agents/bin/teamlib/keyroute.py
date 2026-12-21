@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import stat
 
 from teamlib.core import *  # noqa: F401,F403
@@ -203,7 +204,9 @@ def key_plan(ini, current: str, runner: str, found: dict, needed: list, caps: di
     its command line (--model, the brief), in its route's fields, in the key proxy's file name or in a connector's
     secret included, a stored value with a line mark, a route whose dummy is a connector's secret, or a Codex command
     (argv; more: the other words bound for the bot, --model and the brief) whose options could move its calls. In
-    bwrap mode (member given), either way: a box of member whose key mode is not this run's (box_kept)."""
+    bwrap mode (member given), either way: a box of member whose key mode is not this run's (box_kept). Before all
+    of it: Claude Code with --bare and no stored key it reads (bare_check)."""
+    bare_check(ini, current, runner, found)
     if not keys_on(ini):
         return box_kept(current, member, "bot", runner)
     where_served(ini, current, runner)
@@ -314,11 +317,54 @@ def codex_cli(command: str | None) -> bool:
     return Path((runner_tools(command or "") or [""])[-1]).name == "codex"
 
 
+OAUTH_TOKEN = OAUTH  # the sign-in token bare mode never reads
+BARE_SAID = ("claude --bare reads neither CLAUDE_CODE_OAUTH_TOKEN nor a login, only ANTHROPIC_API_KEY: remove --bare "
+             "from the runner's command, or name and store ANTHROPIC_API_KEY in its auth")
+
+
+def bare_claude(command: str | None) -> bool:
+    """Whether the command may start Claude Code with --bare: claude and --bare anywhere in its text or in its shell
+    words (a wrapper such as timeout, nice or npx, a quoted script, --ba''re all count; more is safe, it only keeps
+    the OAuth token away). Not seen: a --bare the shell builds by expansion, or one that only effort_arg, mcp_arg or
+    model_flag adds; such a run gets the token and bare mode ignores it. Bare mode reads ANTHROPIC_API_KEY only.
+    The headless docs say --bare will become the default for -p in a later release; [runner.claude] version keeps
+    the team on the version it checked until then."""
+    text = command or ""
+    try:
+        said = [text, re.sub(r"['\"\\]", "", text), *shlex.split(text)]  # quotes and \ dropped: nested scripts too
+    except ValueError:
+        said = [text, re.sub(r"['\"\\]", "", text)]
+    return any("claude" in word for word in said) and any(BARE.search(word) for word in said)
+
+
+def bare_secrets(command: str | None, names: list) -> list:
+    """The secret names a run hands its bot: without the OAuth token for bare claude, a connector's need included."""
+    return [name for name in names if name != OAUTH_TOKEN] if bare_claude(command) else names
+
+
+def bare_check(ini, current: str, runner: str, found: dict) -> None:
+    """Stops a run whose command (the boxed one in container and bwrap mode, else host_command) starts Claude Code
+    with --bare while no stored key of its auth but the OAuth token is there (auth = login counts as none)."""
+    section = f"runner.{runner}"
+    command = get(ini, section, "host_command" if current == "host" else "command") or get(ini, section, "command")
+    auth = [] if uses_login(ini, runner) else words(get(ini, section, "auth"))
+    if bare_claude(command) and not [name for name in auth if name in found and name != OAUTH_TOKEN]:
+        die(BARE_SAID)
+
+
+BARE = re.compile(r"(?<![\w-])--bare(?![\w-])")
+
+
 def key_choice(plan: dict | None, auth: list, found: dict, command: str | None = None) -> str | None:
     """The auth name a run reads: the route's key with the switch on, whatever the auth order (so never Claude's
     OAuth token); else a stored CODEX_API_KEY its auth names for a Codex CLI, taken as it is; else the first stored
-    one, as always."""
-    return plan["route"]["key"] if plan else next((name for name in codex_first(auth, command) if name in found), None)
+    one, as always. Claude Code with --bare never gets the OAuth token: without another stored key the run stops."""
+    if plan:
+        return plan["route"]["key"]
+    names = [name for name in codex_first(auth, command) if name in found]
+    if bare_claude(command):
+        names = [name for name in names if name != OAUTH_TOKEN] or die(BARE_SAID)
+    return next(iter(names), None)
 
 
 def codex_first(auth: list, command: str | None) -> list:

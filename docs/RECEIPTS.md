@@ -744,3 +744,56 @@ other namespace. One entry that verifies is enough here; `team attest verify` wa
 
 **Tools.** Tested with OpenSSH 9.6 (`-O verify-time` needs 8.7 or newer), jq 1.7 (`gsub` needs 1.5 or newer),
 GNU coreutils `base64` and bash 5.
+
+### One file
+
+`verifier/wouf-verify.py` checks a stored DSSE attestation the way `team attest verify` checks it, compared with a
+clone, and is one file: it needs Python 3.9 or newer (the standard library alone), git and `ssh-keygen` from OpenSSH
+8.7 or newer, and no other WOUF code. Download that file alone and keep it outside the clone you check: a copy
+inside the clone, such as its own `verifier/wouf-verify.py`, is the clone's, and so is any Python file beside it.
+Run it with `-I`, which keeps the clone's folders off Python's module path, and name the clone with `--repo`:
+
+```sh
+python3 -I /path/to/wouf-verify.py receipts/<landed>.json --repo . --key SHA256:<fingerprint> --commit <full id>
+```
+
+Without `-I` the file still drops its own folder from the module path before it imports anything.
+
+`--repo PATH` names another clone, `--signers FILE` another signers file (by default `receipts/allowed_signers` of
+the clone, which is no trust root: the key you pin is), and `--brief FILE` compares a brief with `brief.sha256`. It
+runs the checks of "Offline verification and limits" in their order: form, the team's signature (exactly one entry
+over the PAE under `wouf-receipt-v2`, by a plain Ed25519 line for the body's team, at the body's time), the key pin,
+the commit or tree binding for the three states of a clone, landed and reviewed commit, gate, approvals, flags and
+brief. Its lines name the same checks as those of `team attest verify`, without `ok secrets` and with other note
+lines, and for an attestation of the DSSE form that `team attest make` stored, given the same `--key` and
+`--signers`, its final line and exit code are the same. `tests/test_wouf_verify.py` runs both on the same
+attestations, clones and signers files and compares exit code and final line; the CI job `interop` runs that test
+on every pull request, and the job `test` runs it on Python 3.9 there.
+
+Checked by hand on 2026-12-20, not by a test: in a clone of the public vaiev/wouf repository the two attestations
+that 0.2.4 added end the same with either tool: `partial` (exit 3) without `--commit` or with their own landed id,
+since the signature and the record check out but the export holds neither commit they name, and `refused: subject:
+tree binding` (exit 1) with the release commit, whose tree is not theirs.
+
+Where it differs from `team attest verify`, on purpose:
+
+- `--key SHA256:...` is required. Without it the result is a setup error (exit 2), also where the landed commit
+  is in the clone.
+- The target is a file. A commit id, `pr:N` and the notes ref are not read; a target of 4 to 40 hex characters is a
+  setup error (write `./<name>` for a file of such a name).
+- It reads the DSSE form only: a file of the 0.2.1 form is refused (`refused: form`).
+- The body is checked for the fields it reads and their types, not by the full checker of `wouf.receipt.v2`, and
+  the secret rule does not run. Only a key holder can make a signed body the checker refuses, since `team attest
+  make` checks the schema before it signs. Such a body ends `refused: form` with `team attest verify`; here it can
+  end at another check, or pass where the fields this file reads hold together (a body with one more key, say, or
+  without `usage`): exit 0 here and exit 1 there.
+- A person's countersignature is not checked. Further entries are carried, as without `--human-signers`, and one
+  line `note: <n> further signature entr(ies) not checked here` counts them.
+- No revocation file is read: pin a key you still trust. `valid-after` and `valid-before` of a signers line hold,
+  but they protect only in a `--signers` file you bring: the clone writes its own `receipts/allowed_signers`, and
+  there the `--key` pin is the one protection.
+- The signers file is `--signers` or the clone's `receipts/allowed_signers`, never the one of a team folder on
+  this machine, which `team attest verify` reads first where it exists.
+- Options are written in full (no `--re` for `--repo`), and those it lacks (`--revoked`, `--human-signers`,
+  `--human-revoked`) end 2.
+- `--help` ends 2, not 0: exit 0 always means a check.

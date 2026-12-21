@@ -405,7 +405,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_job_runs_the_three_modules_and_fails_on_a_skip(self) -> None:
         job = self.job()
-        self.assertIn("python3 -m unittest tests.test_dsse_outside tests.test_dsse_sign tests.test_verify -v", job)
+        self.assertIn("python3 -m unittest tests.test_dsse_outside tests.test_dsse_sign tests.test_verify "
+                      "tests.test_wouf_verify -v", job)
         self.assertRegex(job, r"WOUF_REQUIRE_OUTSIDE: ['\"]?1['\"]?\n")
         self.assertIn("permissions:\n      contents: read\n", job)
         self.assertIn("skipped", job)

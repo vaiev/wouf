@@ -29,6 +29,7 @@ Code, comments, docs, commit messages and PRs: English.
 - `.agents/`: the pack (`START.md`, `rules.md`, `roles/`, `skills/`) and its catalogs (`bots/`, `connectors/`: examples, off by default)
 - `.agents/bin/team`, `.agents/bin/log`, `.agents/bin/secret`, `.agents/bin/federate`, `.agents/bin/project`, `.agents/bin/guard`: helpers (standard-library Python, Python 3.9+; tested in `tests/test_team_cli.py`, `tests/test_log.py`, `tests/test_secret.py`, `tests/test_federate.py`, `tests/test_project_phases.py`, `tests/test_guard.py`; container tests need Docker or Podman)
 - `.agents/team/`: the team layer users copy as defaults (config, core bots, empty board); keep it free of example data
+- `verifier/wouf-verify.py`: the verifier in one file for people without WOUF (standard library, git, `ssh-keygen`); `tests/test_wouf_verify.py` compares it with `team attest verify`
 - `docs/`: roadmap and design notes for the repository
 - `tests/`: test suite
 - `scripts/pre-gate.sh`: this repository's fast check of an agent branch before review (helpers parse, suite passes); `team flow` runs it only where `[flow] gate` names it (the shipped `.agents/team/config.ini` leaves `gate` empty: Paths only)

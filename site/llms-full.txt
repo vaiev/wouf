@@ -44,7 +44,7 @@ The safety part of this guide explains the sandbox modes and their trade-offs, a
 
 ## Status
 
-This guide describes the repository as it is on `main`. Version 0.2.4, dated 2026-12-19, is the latest release. See the changelog for what it contains.
+This guide describes the repository as it is on `main`. Version 0.2.5, dated 2026-12-21, is the latest release. See the changelog for what it contains.
 
 # Getting started
 
@@ -440,9 +440,11 @@ What ran for real, what was only tried with stand-ins, and what does not exist y
 
 These are plans, not promises; `docs/ROADMAP.md` in the repository lists them.
 
-## Version 0.2.4
+## Version 0.2.5
 
-Version 0.2.4, dated 2026-12-19, is the latest release; 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3 and 0.2.4.
+Version 0.2.5, dated 2026-12-21, is the latest release; 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3, 0.2.4 and 0.2.5.
+
+0.2.5 has no upgrade step. One config key is new and optional, `[runner.<runner>] version`, the one version of a runner's CLI that the team runs: the shipped `config.ini` sets it for Claude Code and Codex, and a team's own `config.ini` is kept as it is, so it pins nothing until the team sets the key. With a pin, a run in `bwrap` or container mode asks the CLI for its version in the box, before the agent CLI starts, and stops when it reports another one; a host run is not checked, and the pin is a check of what the CLI prints, not of its bytes. `team update-cli` shows the release npm offers and the changelog lines to read before a team takes it, and changes nothing. A runner command that starts Claude Code with `--bare` no longer gets `CLAUDE_CODE_OAUTH_TOKEN`, which bare mode does not read. `team status` and `team context` list the claims gone quiet, tasks in state working with no state change, run or flow step for 24 hours or more; nothing frees itself.
 
 0.2.4 has one upgrade step, done by hand: a team that registered the guard hook before 0.2.4 changes its command to `python3 -I .agents/bin/guard hook` in its CLI's settings, since a guard started without `-I` runs code from `PYTHONPATH`, such as a `sitecustomize`, before its first line; `team update` does not edit a CLI's settings. The key proxy is in, behind `[egress] keys = proxy`, off by default and only in `bwrap` mode with `network = egress`; with the switch off no key proxy runs and the model key reaches the bot as before. `.agents/team/config.ini` is kept as it is; its new keys, `[egress] keys`, `[egress] key_proxy`, `[budget] requests_per_run` and `[runner.<runner>] key_route`, are documented in its comments and set to nothing. Since 0.2.4, `team doctor` names a git older than 2.31 or one whose version it cannot read, and in `bwrap` mode checks a set `[egress] proxy` also with `network = none`.
 

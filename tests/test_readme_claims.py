@@ -67,6 +67,7 @@ BLOCKS = (
     (
      'WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`.',
      'You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux.',
+     "WOUF's own team runs its bots in `bwrap`; the container flow is tested with Docker and a stand-in agent CLI (see Status).",
      'Bots run on Claude Code, Codex CLI or Antigravity.',
      'WOUF is only the example name; call your team whatever you like.',),
     (
@@ -92,7 +93,9 @@ BLOCKS = (
      '[Checking without WOUF](docs/RECEIPTS.md#checking-without-wouf) is a recipe for bash with `jq`, `base64`, `printf` and `ssh-keygen` and no WOUF code; CI runs it on every pull request.',
      'It shows that this key signed these bytes for this team, with the fingerprint you take from outside the repository, and compares nothing with a clone.',
      'Generic DSSE tools such as cosign cannot check the SSH signature an attestation carries.',
-     'A person can countersign the stored bytes with their own SSH key, which the lead adds with `team attest countersign`, and the option `--human-signers FILE` of `team attest verify` checks it against a file of people you keep yourself: it shows that a key holder countersigned.',),
+     'A person can countersign the stored bytes with their own SSH key, which the lead adds with `team attest countersign`, and the option `--human-signers FILE` of `team attest verify` checks it against a file of people you keep yourself: it shows that a key holder countersigned.',),    ('[One file](docs/RECEIPTS.md#one-file), `verifier/wouf-verify.py`, also compares the record with a clone and needs Python 3.9+, git and `ssh-keygen` but no other WOUF code: download that file alone, keep it outside the clone you check, and give it the fingerprint with `--key`.',
+     'For an attestation of the DSSE form that `team attest make` stored, given the same `--key` and `--signers`, it ends with the same exit code and final line as `team attest verify`, and a test runs both on the same attestations and clones on every pull request.',
+     "It does not check a person's countersignature, refuses a file of the 0.2.1 form, and checks the body for the fields it reads, not against the full schema.",),
 )
 PROSE = tuple(block for block in BLOCKS if isinstance(block, tuple))
 # The section after the scope.
@@ -113,6 +116,17 @@ NEVER = ("verified by anyone", "a person approved", "a human approved")
 
 # Each new or changed sentence of the README up to the end of SECTION: its key phrase and the tests that back it.
 CLAIMS = (
+    # One file (verifier/wouf-verify.py)
+    ("needs Python 3.9+, git and `ssh-keygen` but no other WOUF code", (
+        "tests/test_wouf_verify.py::OneFileTest::test_it_parses_as_python_3_9_and_imports_the_standard_library_alone",
+        "tests/test_wouf_verify.py::SameResultTest::test_both_landed_and_reviewed_here")),
+    ("the same exit code and final line as `team attest verify`", (
+        "tests/test_wouf_verify.py::SameResultTest::test_case_b_a_tree_match_on_a_commit_named_by_id",
+        "tests/test_wouf_verify.py::SameResultTest::test_signatures_that_do_not_hold")),
+    ("It does not check a person's countersignature, refuses a file of the 0.2.1 form", (
+        "tests/test_wouf_verify.py::SameResultTest::test_a_further_entry_is_carried_and_not_judged",
+        "tests/test_wouf_verify.py::KnownDifferenceTest::test_a_file_of_the_0_2_1_form_is_refused",
+        "tests/test_wouf_verify.py::KnownDifferenceTest::test_a_body_the_full_checker_refuses_is_read_for_what_it_holds")),
     ("Verifiable, contained agent work", (
         "tests/test_demo.py::DemoTest::test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy",
         "tests/test_engine_calls.py::EngineArgvTest::test_every_container_uses_only_allow_listed_flags_and_volume_name_mounts")),
@@ -166,6 +180,12 @@ CLAIMS = (
     ("a Docker or Podman container, or `bwrap` on Linux", (
         "tests/test_engine_calls.py::EngineArgvTest::test_every_container_uses_only_allow_listed_flags_and_volume_name_mounts",
         "tests/test_bwrap_isolation.py::BoxArgvTest::test_exactly_the_mount_table_is_bound_and_nothing_else")),
+    ("WOUF's own team runs its bots in `bwrap`", (
+        "tests/test_bwrap_run.py::BwrapRunTest::test_a_run_returns_its_result_and_commits",
+        "tests/test_bwrap_run.py::BwrapRunTest::test_only_the_mount_table_of_the_run_is_bound")),
+    ("the container flow is tested with Docker and a stand-in agent CLI", (
+        "tests/test_team_cli_export.py::ContainerRunTest::test_1_run_in_the_sandbox",
+        "tests/test_team_cli_export.py::ContainerRunTest::test_8_the_container_has_no_capabilities_and_no_way_to_gain_them")),
     # The attestation section
     ("the lead runs `team attest make`", (
         "tests/test_demo.py::DemoTest::test_receipt_step_prints_its_commands_and_no_private_key",)),

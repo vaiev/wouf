@@ -241,6 +241,12 @@ These hold for the release as a whole; `CHANGELOG.md` lists each limit of 0.2.2 
 - Generic DSSE tools such as cosign cannot check the SSH signature; `ssh-keygen -Y verify` over the PAE can, as the recipe in `docs/RECEIPTS.md` does.
 - The lead's guard is a tripwire on the lead's own tool calls, also for the signing key, not a sandbox.
 
+### Known gaps (0.2.5)
+
+- A runner's pin (`[runner.X] version`) is a check of what `<cli> --version` prints, in the box before the agent CLI starts, not of the binary's bytes. `npm install` at a version pins the package, not the digests of what it downloads; agy ships without a pin, because its installer takes no version. Only boxed runs (bwrap, container) have the check: a host run starts whatever CLI this computer has, and `team doctor` names a host CLI that differs from the pin. A pinned CLI whose `--version` fails or takes longer than 10 seconds also stops the run (exit 78); the reason is the `wouf-cli-pin` line in the run's output.
+- A `--bare` is found in the runner's command (wrappers, quoting and nested quoted scripts included; not a script file it calls), not when the shell builds it by expansion or only `effort_arg`, `mcp_arg` or `model_flag` adds it: such a run gets the OAuth token, which bare mode ignores.
+- Inside a box, the commands an agent CLI runs share its process tree and can read its environment, the stored key included (a boxed Claude Code worker printed its OAuth token this way on 2026-12-17). Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` would hide it, but it starts its own sandbox for each command, and in a WOUF box (no user namespace inside, `--disable-userns`) every command then failed closed (a probe on 2026-12-19). WOUF leaves it off. The structural answer is the key proxy, where the bot holds a stand-in only; it takes API keys, not a subscription's token.
+
 ## What it is not
 
 Not a sandbox technology, a workflow engine, or a hosted service. It organises the tools you already have.

@@ -36,7 +36,7 @@ refused: subject: tree binding
 PASS
 ```
 
-WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`. You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux. Bots run on Claude Code, Codex CLI or Antigravity. WOUF is only the example name; call your team whatever you like.
+WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`. You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux. WOUF's own team runs its bots in `bwrap`; the container flow is tested with Docker and a stand-in agent CLI (see Status). Bots run on Claude Code, Codex CLI or Antigravity. WOUF is only the example name; call your team whatever you like.
 
 ## A landing attestation for each landed change
 
@@ -53,6 +53,8 @@ team attest verify receipts/<landed id>.json --commit <full id of the release co
 Accept it only when it ends 0 and its final line starts `verified-tree` followed by the full id you passed. Checked without a named commit, the other attestations end `partial` (exit 3): the signature and the record check out, but no commit of the clone carries what they name; named against a release commit with another tree, they are refused (`refused: subject: tree binding`).
 
 [Checking without WOUF](docs/RECEIPTS.md#checking-without-wouf) is a recipe for bash with `jq`, `base64`, `printf` and `ssh-keygen` and no WOUF code; CI runs it on every pull request. It shows that this key signed these bytes for this team, with the fingerprint you take from outside the repository, and compares nothing with a clone. Generic DSSE tools such as cosign cannot check the SSH signature an attestation carries. A person can countersign the stored bytes with their own SSH key, which the lead adds with `team attest countersign`, and the option `--human-signers FILE` of `team attest verify` checks it against a file of people you keep yourself: it shows that a key holder countersigned.
+
+[One file](docs/RECEIPTS.md#one-file), `verifier/wouf-verify.py`, also compares the record with a clone and needs Python 3.9+, git and `ssh-keygen` but no other WOUF code: download that file alone, keep it outside the clone you check, and give it the fingerprint with `--key`. For an attestation of the DSSE form that `team attest make` stored, given the same `--key` and `--signers`, it ends with the same exit code and final line as `team attest verify`, and a test runs both on the same attestations and clones on every pull request. It does not check a person's countersignature, refuses a file of the 0.2.1 form, and checks the body for the fields it reads, not against the full schema.
 
 ## Quickstart (no technical background needed)
 
@@ -96,7 +98,7 @@ flowchart LR
 
 The team shares one computer image that holds the agent CLIs and tools, installed once. Every bot has its own storage, so its notes and work survive between tasks and stay apart from the other bots. A bot's container exists only while it works on a task: nothing runs and nothing is used while the team is idle, several bots can work at the same time, and a bot that runs too long is stopped. Your files, your keys and your other projects are never mounted.
 
-This needs a container engine: Docker, Podman, OrbStack or Colima on your computer, or Docker on a small VM or server. If you have none, the setup recommends one for your system and installs it with you. To only try things out, `host` mode runs the bots on your computer without a sandbox.
+On Linux, `mode = bwrap` needs no container engine, and it is the mode that ran for real: WOUF's own team runs its bots in it. Container mode needs a container engine: Docker, Podman, OrbStack or Colima on your computer, or Docker on a small VM or server; it is tested with Docker and a stand-in agent CLI. If you have none, the setup recommends one for your system and installs it with you. To only try things out, `host` mode runs the bots on your computer without a sandbox.
 
 ## Set it up (technical)
 

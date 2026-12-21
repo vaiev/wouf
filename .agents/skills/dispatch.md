@@ -22,6 +22,9 @@ Approval: none within `team/config.ini`. The human first for a CLI or provider t
 7. Read the return block: questions to the human (`team question add <task> "text" --from <bot>`), answers back in the brief; flags per `rules.md`, section 4; `team task review <task>` or `team task block <task> --reason "…"`.
 8. **VERIFY**: per `ready` flow `team merge propose <task> --head <commit>` records head, branch and review verdict (`APPROVE <sha>` only on that head); the rest is `skills/review-merge.md`.
 9. A bot needs a connector: `skills/toolkit.md`. Token use: `team stats --transcripts <dir>`.
+10. **Shared usage**: when bots and you share one usage window: one lead session, at most two reviewed flows at once (step 4: split a big wave via PLAN.md's Wave column); stop dispatching before it runs low, so no review gets cut (`[budget]` caps bots only).
+11. **Blind reviews**: a later round gives each reviewer the head and the brief (by hand also the findings to check), never the other verdict; one who saw it is no longer independent. `team flow` briefs hold brief and head only.
+12. **Claims gone quiet** (`team status`): working, but no state change, run or flow step for 24 h. Check it, then `team task todo <task> --reason "claim gone quiet"` or let it run on. Nothing frees itself.
 
 ## How to validate the result
 

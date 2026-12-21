@@ -737,6 +737,21 @@ class FlowTest(unittest.TestCase):
         self.assertIn("[change] say more", brief)
         self.assertEqual(self.p.git("log", "--format=%s", "wouf/T-40").count("work by WOUF Worker"), 2)
 
+    def test_a_later_review_round_is_blind_to_the_earlier_verdict(self) -> None:
+        # skills/dispatch.md step 11: a review brief holds the task's brief and the head only, never an earlier
+        # review's verdict or findings (blind reviews).
+        self.plan("changes", "approve")
+        self.assertEqual(self.start().returncode, 0)
+        folder = self.p.root / ".agents" / "team" / "flows" / "T-40"
+        first, second = (folder / "brief-03-review.md").read_text(), (folder / "brief-06-review.md").read_text()
+        self.assertNotIn("say more", second)
+        self.assertNotIn("CHANGES\n", second)
+        self.assertNotIn("findings", second.lower())
+        # The whole brief, its review section included, is the first round's but for the head and the round.
+        same = [re.sub(r"\bT-40\.r[0-9]+\b", "T-40.r<n>", re.sub(r"\b[0-9a-f]{40}\b", "<head>", text))
+                for text in (first, second)]
+        self.assertEqual(same[1], same[0])
+
     def test_a_bug_goes_to_the_bugfixer(self) -> None:
         self.plan("bug", "approve")
         result = self.start()

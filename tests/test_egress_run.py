@@ -680,7 +680,7 @@ class BridgeTest(EgressCase):
     KEYS = {"mode", "member", "task", "name", "lead", "role", "runner", "tier", "model", "effort", "stage", "script",
             "argv", "binary_inputs", "limit", "repo", "branch", "commit", "repo_dir", "limit_patterns", "container",
             "log_dir", "nonce", "usage", "per_run", "staged", "build", "where", "image", "recipe", "image_labels",
-            "storage", "volume_labels", "run_labels", "network", "cpus", "memory", "pack"}
+            "storage", "volume_labels", "run_labels", "network", "cpus", "memory", "pack", "cli_version"}
 
     def check(self, network: str) -> None:
         done = self.run_worker(brief="Egress: registry.npmjs.org\nObjective: change file.txt\n")

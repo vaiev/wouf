@@ -31,7 +31,7 @@ from teamlib import engine, gate, keyroute, run
 from teamlib.core import (active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put, read_json,
                           say, team_dir, visible, words)
 from teamlib.core import (LAST_ERROR, egress_proxy_text, folder_below, mkdir_below, put_below, read_below, sink,
-                          task_problem)
+                          install_line, task_problem)
 
 # Always on: every namespace of its own (user, PID, network, IPC, UTS, cgroup), no host environment variable, no
 # controlling terminal, no capability, and the sandbox dies with the process that started it. --unshare-user is
@@ -983,7 +983,7 @@ def prefix_recipe(ini) -> tuple[list[str], list[str]]:
         say(f"team: {warning}", err=True)
     if "auto" in runners:
         die(engine.NEEDS_RUNNER)
-    lines = [get(ini, f"runner.{runner}", "install") for runner in sorted(runners)]
+    lines = [install_line(ini, runner) for runner in sorted(runners)]  # {version}: the runner's pin
     for name in sorted({c for decl in active_bots() for c in words(decl.get("connectors", ""))}):
         try:
             lines.append(engine.connector(name).get("install", ""))

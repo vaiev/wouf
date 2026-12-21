@@ -271,7 +271,7 @@ def recipe(ini) -> str:
     if setup:
         lines.append(f"RUN {setup}")
     for runner in sorted(runners):
-        install = get(ini, f"runner.{runner}", "install")
+        install = install_line(ini, runner)  # {version}: the runner's pin
         if install:
             lines.append(f"RUN {install}")
     connectors = sorted({c for decl in active_bots() for c in words(decl.get("connectors", ""))})
@@ -922,7 +922,7 @@ def budget_skip(caps: dict, member: str, task: str, stage: Path, name: str) -> t
         used = tokens_today(who) if cap is not None else 0
         if cap is not None and used >= cap:
             why, until = f"over budget: {used}/{cap} tokens today", next_midnight()
-            spec = {"member": member, "task": task, "name": name, "stage": str(stage)}
+            spec = {"member": member, "task": task, "name": name, "stage": str(stage), "cli_version": "unknown"}
             result = {"state": "skipped", "error": why, "until": until, "started": now(), "ended": now()}
             write_json(stage / "run.json", spec)
             write_json(stage / "result.json", result)

@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.4 contains, what is being built now, and what may come after. Version 0.2.4 is the latest release, dated 2026-12-19 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.5 contains, what is being built now, and what may come after. Version 0.2.5 is the latest release, dated 2026-12-21 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.4 contains
+## Now: what 0.2.5 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3 and 0.2.4 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3" and "New in 0.2.4", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4 and 0.2.5 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3", "New in 0.2.4" and "New in 0.2.5", below).
 
 ### The team
 
@@ -121,11 +121,23 @@ Not in 0.2.3; `CHANGELOG.md` lists them under "[0.2.4] - 2026-12-19", with the k
 - The gate's list of host-executed configuration also names the project files of Amp, ratchet, Grok Build, Factory Droid, Kilo Code and Warp, and Antigravity's older `.agent/` (`teamlib/core.py::CONFIG_ROOTS`).
 - Two `federate pack` runs to one peer take one lock, so they no longer send the same seq; `team import` of a migration file loads `bin/log` without `load_module`, which Python 3.15 removed (`bin/federate::pack_lock`, `teamlib/porting.py::cmd_import`).
 
+## New in 0.2.5
+
+Not in 0.2.4; `CHANGELOG.md` lists them under "[0.2.5] - 2026-12-21", with the known limits. There is no upgrade step. One config key is new and optional, `[runner.<runner>] version`: a team's own `config.ini` is kept, so it pins nothing until the team sets the key (`.agents/upgrade/0.2.5.md`).
+
+- The version each run's runner CLI reports, as `cli_version` in the run's `run.json`, and in `team result`: in container and bwrap mode the run script asks the boxed CLI once with `--version`, in the box, before the agent CLI starts; a host run, a run skipped over its budget and one that never started record `unknown` (`teamlib/usage.py::cli_version_step`, `teamlib/usage.py::cli_version_kept`, `teamlib/usage.py::cli_version_line`, `teamlib/run.py::stage_run`, `teamlib/run.py::collect`).
+- One version per runner CLI, `[runner.X] version`: the shipped config pins Claude Code and Codex (their install lines take `{version}`), a boxed run stops before the agent CLI starts when the CLI reports another version, unknown included, and `team doctor` compares the pin where the bots run; a host run is not checked (`teamlib/core.py::runner_pin`, `teamlib/core.py::install_line`, `teamlib/core.py::pin_matches`, `teamlib/usage.py::cli_version_step`, `teamlib/status.py::pin_doctor`, `teamlib/status.py::observed_version`).
+- A runner command that starts Claude Code with `--bare` never gets the OAuth token, which bare mode does not read: without another stored key of its `auth` the run stops before anything is staged, and `team doctor` names it (`teamlib/keyroute.py::bare_claude`, `teamlib/keyroute.py::bare_secrets`, `teamlib/keyroute.py::bare_check`, `teamlib/keyroute.py::key_choice`).
+- `team update-cli` is the checked update step of the runner CLIs: for each pinned runner whose install line takes an npm package at `{version}`, the release npm offers, the releases since the pin and the lines of their changelog to read, then the steps that take it; it changes nothing (`teamlib/upkeep.py::do_update_cli`, `teamlib/upkeep.py::runner_report`, `teamlib/upkeep.py::marked`).
+- `team status` and `team context` list the claims gone quiet: every task in state working with no state change, run or flow step for 24 hours or more, with how to free one by hand; nothing frees itself (`teamlib/status.py::quiet_claims`, `teamlib/status.py::last_change`).
+- The lead's dispatch skill has three more steps: shared usage, blind reviews and claims gone quiet. They are instructions to the lead; the brief `team flow` writes for a later review round is the first round's but for the head and the round (`skills/dispatch.md`, `teamlib/flow.py::flow_brief`).
+- The verifier in one file, `verifier/wouf-verify.py`, for people without WOUF: Python 3.9 or newer, git and `ssh-keygen`, no other WOUF code. For an attestation of the DSSE form that `team attest make` stored, given the same `--key` and `--signers`, it ends with the same exit code and final line as `team attest verify`, and `tests/test_wouf_verify.py` compares the two; where it differs on purpose is listed in `docs/RECEIPTS.md` under "One file" (`verifier/wouf-verify.py::main`, `teamlib/verify.py::do_verify`).
+
 ## In progress
 
-- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps) and 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), so no upgrade step from one release to the next has run yet.
+- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3 (`.agents/upgrade/0.2.3.md`, from 0.2.2, no steps), 0.2.4 (`.agents/upgrade/0.2.4.md`, from 0.2.3, one step that a team does by hand; no script) and 0.2.5 (`.agents/upgrade/0.2.5.md`, from 0.2.4, no steps), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.4
+## After 0.2.5
 
 Plans, not promises. Nothing here has a date.
 

@@ -54,6 +54,17 @@ FAKE_LOGIN = """#!/bin/sh
 mkdir -p "$HOME/.fake" && echo signed-in > "$HOME/.fake/auth.json"
 { echo "home $HOME"; test -e "$1" && echo SEES-PROJECT; test -t 0 && echo TTY; } > /bot/login-saw
 """
+# A CLI that answers --version (T-48) with where it runs: in the box (/inbox) and before the bot started; as the bot,
+# it prints a marker line of its own, which is never read.
+VERSION_CLI = """#!/bin/sh
+if [ "$1" = "--version" ]; then
+  if [ -d /inbox ] && [ ! -e /bot/started ]; then echo "vcli 9.8.7 boxed"; else echo "vcli 9.8.7 outside"; fi
+  exit 0
+fi
+: > /bot/started
+echo "wouf-cli-version forged-6.6"
+echo "WOUF Worker · T-48 · ready-for-review"
+"""
 LOGIN_RUNNER = ("light =\nauth = login\nlogin = sh /bot/fake-login.sh {root}\n"
                 "login_check = test -s \"$HOME/.fake/auth.json\" && echo \"$HOME\" > /bot/checked\n")
 
@@ -320,6 +331,18 @@ class BwrapRunTest(unittest.TestCase):
         self.assertEqual((stage / "out" / "partial.txt").read_text(), "partial\n")
         self.assertTrue((stage / "out" / "result.bundle").is_file())
         self.assertIn("wip(T-20)", self.p.git("log", "--oneline", "wouf/T-20"))
+
+    def test_the_cli_version_is_asked_in_the_box_before_the_bot(self) -> None:
+        cli = self.env / "worker" / "box" / "vcli"
+        cli.write_text(VERSION_CLI)
+        cli.chmod(0o755)
+        self.p.set("command = sh /bot/fake-cli.sh {prompt}", "command = /bot/vcli {prompt}")
+        result = self.p.team("run", "worker", "T-48", "--brief", str(self.p.brief))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(json.loads((self.stage("T-48") / "run.json").read_text())["cli_version"], "vcli 9.8.7 boxed")
+        self.assertIn("team: runner CLI fake: vcli 9.8.7 boxed\n", result.stdout)
+        self.assertNotIn("forged-6.6", result.stdout + result.stderr)
+        self.assertEqual(len(self.started()), 1, "one sandbox: the step runs in the bot's own")
 
     def test_login_and_its_check_run_in_a_sandbox_on_the_box(self) -> None:
         self.p.set("light =\nauth = ALPHA_KEY\n", LOGIN_RUNNER.format(root=self.p.root))

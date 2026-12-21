@@ -36,7 +36,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ### Status
 
-- Version 0.2.4, dated 2026-12-19, is the latest release, guide describes `main`: `CHANGELOG.md::[0.2.4] - 2026-12-19`, `.agents/VERSION`. Publishing a release needs owner approval: `AGENTS.md::Guardrails`. Test not found.
+- Version 0.2.5, dated 2026-12-21, is the latest release, guide describes `main`: `CHANGELOG.md::[0.2.5] - 2026-12-21`, `.agents/VERSION`. Publishing a release needs owner approval: `AGENTS.md::Guardrails`. Test not found.
 
 ## Method
 
@@ -255,12 +255,17 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ### Status
 
-- The three lists are those of `README.md::Status`, word for word; the lines under "Not checked yet" and "Not built yet" repeat `README.md::Limits`, `docs/ROADMAP.md::In progress`, `docs/ROADMAP.md::New in 0.2.4` and `docs/ROADMAP.md::After 0.2.4`. Test: `tests/test_readme_status.py::ReadmeStatusTest.test_the_guides_limits_page_carries_the_same_lists`, `tests/test_readme_status.py::ReadmeStatusTest.test_every_line_repeats_a_sentence_that_stands_elsewhere`.
+- The three lists are those of `README.md::Status`, word for word; the lines under "Not checked yet" and "Not built yet" repeat `README.md::Limits`, `docs/ROADMAP.md::In progress`, `docs/ROADMAP.md::New in 0.2.4` and `docs/ROADMAP.md::After 0.2.5`. Test: `tests/test_readme_status.py::ReadmeStatusTest.test_the_guides_limits_page_carries_the_same_lists`, `tests/test_readme_status.py::ReadmeStatusTest.test_every_line_repeats_a_sentence_that_stands_elsewhere`.
 - Used so far by its author: a statement of the maintainer. Test not found.
 
-### Version 0.2.4
+### Version 0.2.5
 
-- Dated 2026-12-19, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.4] - 2026-12-19`. Test not found.
+- Dated 2026-12-21, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.5] - 2026-12-21`. Test not found.
+- No upgrade step; `[runner.<runner>] version` new and optional, set by the shipped config for Claude Code and Codex, a team's own config.ini kept: `.agents/upgrade/0.2.5.md::0.2.5`, `.agents/team/config.ini::[runner.claude]`. Tests: `tests/test_upgrade_0_2_5.py::UpgradeTo025Test.test_the_path_from_0_2_4_to_0_2_5_keeps_the_config_bytes`, `tests/test_upgrade_0_2_5.py::NoteTest.test_the_note_is_a_release_entry_without_steps`, `tests/test_upgrade_0_2_5.py::ShippedConfigTest.test_claude_code_and_codex_are_pinned_and_agy_is_not`.
+- With a pin, a boxed run asks the CLI in the box before the agent CLI starts and stops on another version; a host run is not checked; a check of what the CLI prints: `.agents/bin/teamlib/usage.py::cli_version_step`, `.agents/bin/teamlib/core.py::pin_matches`, `docs/DESIGN.md::Known gaps (0.2.5)`. Tests: `tests/test_runner_pin.py::Step.test_the_pin_goes_on_and_another_version_stops`, `tests/test_runner_pin.py::Step.test_unknown_and_no_cli_stop`, `tests/test_runner_pin.py::Run.test_a_boxed_run_carries_the_pinned_step`. A run with a real agent CLI and a pin: test not found; on 2026-12-20 `npm install` at the two shipped pins gave CLIs that report them (by hand).
+- `team update-cli` shows the release npm offers and the changelog lines to read, and changes nothing: `.agents/bin/teamlib/upkeep.py::runner_report`. Tests: `tests/test_runner_pin.py::UpdateCli.test_newer_releases_their_keyword_lines_and_the_steps`, `tests/test_runner_pin.py::UpdateCli.test_up_to_date_no_pin_no_npm_and_unread_sources`; they read stand-in documents, not npm.
+- Claude Code with `--bare` gets no `CLAUDE_CODE_OAUTH_TOKEN`: `.agents/bin/teamlib/keyroute.py::bare_check`, `.agents/bin/teamlib/keyroute.py::bare_secrets`. Tests: `tests/test_runner_pin.py::Bare.test_the_token_is_never_chosen_for_bare_claude`, `tests/test_runner_pin.py::Bare.test_a_run_stops_before_staging`.
+- Claims gone quiet in `team status` and `team context`, nothing frees itself: `.agents/bin/teamlib/status.py::quiet_claims`. Tests: `tests/test_quiet_claims.py::Lines.test_only_working_tasks_quiet_for_24_hours_oldest_first`, `tests/test_quiet_claims.py::Commands.test_context_and_status_name_the_quiet_claim_only`.
 - One upgrade step, done by hand: the guard hook's command `python3 -I .agents/bin/guard hook` in a CLI's settings, which `team update` does not edit, so the note has no `Step:` line: `.agents/upgrade/0.2.4.md::0.2.4`, `INSTALL.md::2. Adapters for the CLI`, `.agents/bin/teamlib/update.py::upgrade_path`. Tests: `tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_is_a_release_entry_with_one_manual_step`, `tests/test_upgrade_0_2_4.py::NoteTest.test_the_note_tells_a_team_to_register_the_guard_hook_with_dash_i`.
 - The key proxy behind `[egress] keys = proxy`, off by default, only in `bwrap` mode with `network = egress`; config.ini and bot storages kept by the update; its four keys documented in comments and none set: `.agents/bin/teamlib/keyroute.py::where_served`, `.agents/team/config.ini::[egress]`. Tests: `tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_the_path_from_0_2_3_to_0_2_4_keeps_the_config_bytes`, `tests/test_upgrade_0_2_4.py::UpgradeTo024Test.test_nothing_changes_until_the_team_sets_the_switch`, `tests/test_upgrade_0_2_4.py::ShippedConfigTest.test_no_key_of_the_key_proxy_is_set`.
 - No config edit except the three things, no config key new, config.ini and bot storages kept by the update: `.agents/upgrade/0.2.3.md::0.2.3`. Tests: `tests/test_upgrade_0_2_3.py::UpgradeTo023Test.test_the_real_path_from_0_2_2_to_0_2_3`, `tests/test_upgrade_0_2_3.py::NoteTest.test_the_note_names_each_of_the_three_points`.

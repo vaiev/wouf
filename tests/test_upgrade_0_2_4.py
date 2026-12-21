@@ -86,7 +86,7 @@ class UpgradeTo024Test(fixture.UpgradeTo023Test):
         for words in KEY_WORDS:
             with self.subTest(words=words):
                 self.assertNotIn(words, after)
-        self.assertEqual(after.replace('0.2.4', '0.2.3'), before.replace('0.2.4', '0.2.3'))
+        self.assertEqual(after.replace(self.release.strip(), '0.2.3'), before.replace(self.release.strip(), '0.2.3'))
 
     def test_a_team_with_the_switch_on_and_no_key_proxy_copy_is_named(self) -> None:
         self.update()
