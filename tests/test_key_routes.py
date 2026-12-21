@@ -734,13 +734,23 @@ class RefusalTest(SwitchOnCase):
         self.store("ANTHROPIC_API_KEY")
         self.refusal("claude ", "there is no key proxy start for bwrap", seam="drop")
 
+    def name_key_proxy(self, value: str) -> None:
+        self.p.set(next(line for line in self.p.config.read_text().splitlines()
+                        if line.startswith("key_proxy =")), f"key_proxy = {value}".rstrip())
+
     def test_a_key_proxy_that_is_not_a_regular_file_in_the_project_is_refused(self) -> None:
         self.store("ANTHROPIC_API_KEY")
-        for value in ("tools/missing.py", "../key_proxy.py", ""):
+        for value in ("tools/missing.py", "../key_proxy.py"):
             with self.subTest(key_proxy=value):
-                self.p.set(next(line for line in self.p.config.read_text().splitlines()
-                                if line.startswith("key_proxy =")), f"key_proxy = {value}")
-                self.refusal("claude ", "[egress] key_proxy")
+                self.name_key_proxy(value)
+                self.refusal("claude ", f"[egress] key_proxy {value!r} is not a regular file in this project")
+
+    def test_a_pack_without_its_key_proxy_is_refused_by_the_same_words(self) -> None:
+        # An empty name is the pack's own file (T-60).
+        self.store("ANTHROPIC_API_KEY")
+        self.name_key_proxy("")
+        (self.p.root / ".agents" / "tools" / "key_proxy.py").unlink()
+        self.refusal("claude ", "the pack's .agents/tools/key_proxy.py is not a regular file in this project")
 
     def test_a_connector_value_holding_a_protected_value_is_refused(self) -> None:
         self.store("ANTHROPIC_API_KEY")

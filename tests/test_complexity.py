@@ -90,6 +90,48 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('1 functions, 0 failures', result.stdout)
 
+    def move(self, old, new, source=None):
+        target = self.repo / new
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.git('mv', old, new)
+        if source is not None:
+            target.write_text(source)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'move')
+        return self.git('rev-parse', 'HEAD')
+
+    def test_a_moved_file_is_compared_with_the_file_it_was(self):
+        filler = ''.join('def g%s(x):\n    return x\n' % i for i in range(30))
+        base = self.commit(filler + function(20, 'legacy'))
+        moved = self.move('code.py', 'pack/tools/code.py')
+        result = self.check(base, moved)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('31 functions, 0 failures', result.stdout)
+
+    def test_a_moved_file_still_meets_the_ratchet(self):
+        filler = ''.join('def g%s(x):\n    return x\n' % i for i in range(30))
+        base = self.commit(filler + function(3))
+        moved = self.move('code.py', 'pack/tools/code.py', filler + function(7))
+        result = self.check(base, moved)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL pack/tools/code.py:61 f: complexity 3 -> 7', result.stdout)
+
+    def test_a_file_moved_from_a_path_never_measured_is_new(self):
+        base = self.commit(function(41), path='notes.txt')
+        moved = self.move('notes.txt', 'code.py')
+        result = self.check(base, moved)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL code.py:1 f: complexity new -> 41', result.stdout)
+
+    def test_a_new_file_beside_a_deleted_one_is_new(self):
+        base = self.commit(function(20, 'legacy'))
+        self.git('rm', '-q', 'code.py')
+        head = self.commit(function(16, 'other') + 'def more(x):\n    return [x, x, x]\n' * 1,
+                           path='pack/tools/else.py')
+        result = self.check(base, head)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('complexity new -> 16', result.stdout)
+
     def test_escape_is_exact_and_head_only(self):
         base = self.commit(function(3), 'Complexity: f previous excuse')
         head = self.commit(function(7), 'Complexity: foo unrelated')

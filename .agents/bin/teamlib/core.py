@@ -547,20 +547,48 @@ def pin_matches(printed: str, pin: str) -> bool:
     return bool(pin) and any(word in (pin, f"v{pin}") for word in printed.replace("(", " ").replace(")", " ").split(" "))
 
 
+# The egress proxy and the key proxy ship in the pack. An empty [egress] proxy or key_proxy means these files, named
+# below the project like a name the team wrote, so every reader checks and reads them by the one rule below.
+PACK_PROXIES = {"proxy": ".agents/tools/egress_proxy.py", "key_proxy": ".agents/tools/key_proxy.py"}
+
+
+def egress_proxy_name(ini, key: str = "proxy") -> str:
+    """[egress] proxy (or key_proxy) as written; empty, the pack's own file. A name that is written wins, also one
+    that is refused: the pack's file never stands in for it."""
+    return get(ini, "egress", key) or PACK_PROXIES[key]
+
+
+def egress_proxy_said(ini, key: str = "proxy") -> str:
+    """How a message names that file: `[egress] proxy <name>` as written, or `the pack's <path>`."""
+    written = get(ini, "egress", key)
+    return f"[egress] {key} {visible(written)}" if written else f"the pack's {PACK_PROXIES[key]}"
+
+
+def egress_proxy_fix(key: str = "proxy") -> str:
+    """What to do where that file is refused; the same words for a run, a login, the prefix build and doctor."""
+    return (f"leave [egress] {key} empty for the pack's own {PACK_PROXIES[key]} (team update restores it), or name a "
+            "regular file in this project (no link or .. is followed)")
+
+
+PROXY_FIX = egress_proxy_fix()
+
+
 def egress_proxy_file(ini) -> Path | None:
-    """The file [egress] proxy names, which the setup copies into this project: a regular file read below the
+    """The file [egress] proxy names (empty: the pack's own, egress_proxy_name): a regular file read below the
     project's own folder, the name relative to it (an absolute name only where it is written below it), with no ..
     and no link at any step. None for anything else, so no link and nothing outside the project is ever followed,
     for a run, the prefix build, a login and doctor. Each step is looked up with lstat, never following, and only
     once the step before it is a folder; a lookup error (a name too long, say) is a refusal, not an error. It names
     the file (messages, doctor, a run's spec); its text is read only through egress_proxy_text."""
-    return egress_proxy_path(get(ini, "egress", "proxy"))
+    return egress_proxy_path(egress_proxy_name(ini))
 
 
 def key_proxy_file(ini) -> Path | None:
-    """The file [egress] key_proxy names (the key proxy, docs/plans/KEY-PROXY.md), by egress_proxy_file's rule: a
-    regular file below the project's own folder, no .. and no link at any step; None for anything else."""
-    return egress_proxy_path(get(ini, "egress", "key_proxy"))
+    """The file [egress] key_proxy names (the key proxy, docs/plans/KEY-PROXY.md; empty: the pack's own), by
+    egress_proxy_file's rule: a regular file below the project's own folder, no .. and no link at any step; None for
+    anything else."""
+    return egress_proxy_path(egress_proxy_name(ini, "key_proxy"))
+
 
 def egress_proxy_way(name: str) -> tuple[Path, tuple] | None:
     """(the project's folder, the steps below it) of an [egress] proxy name, as written; None for an empty name,

@@ -330,11 +330,13 @@ KEY_PROXY_CLAIMS = (
     (DESIGN, "`ok <runner>: key proxy (route <prefix>)`", (
         f"{DOCTOR}::test_doctor_names_a_runner_without_a_route_as_an_item_to_fix",
         f"{DOCTOR}::test_doctor_names_a_claude_with_only_a_token")),
-    (DESIGN, "`fix key proxy`", (f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy",)),
+    (DESIGN, "`fix key proxy: <name>`", (f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy",)),
     (DESIGN, "with the switch off it says nothing about keys", (
         f"{DOCTOR}::test_doctor_is_silent_on_keys_with_the_switch_off",)),
-    (TOOL, "Two files", ("catalog/tools/egress-proxy/test_key_proxy.py::KeyProxyTest::"
-                         "test_its_address_checks_refuse_what_egress_proxy_refuses",)),
+    (TOOL, "Two files", ("tests/test_key_proxy.py::KeyProxyTest::"
+                         "test_its_address_checks_refuse_what_egress_proxy_refuses",
+                         "tests/test_egress_pack.py::ShippedFilesTest::"
+                         "test_the_pack_holds_the_two_programs_and_no_test")),
     (TOOL, "`team` runs it in `bwrap` mode when a team sets `[egress] keys = proxy`", (
         f"{BWRAP_KEYS}::test_the_bot_reaches_the_model_route_with_a_dummy_and_the_upstream_sees_the_real_key",)),
     (TOOL, "the key proxy holds API keys only", (
@@ -349,7 +351,8 @@ KEY_PROXY_CLAIMS = (
     (".agents/team/config.ini", "requests_per_run:", (
         f"{KEY_ROUTES}::RequestCapTest::test_requests_per_run_in_budget_caps",
         f"{RECORDS}::RequestCapTest::test_a_request_cap_is_marked_over_budget_and_is_no_usage_limit")),
-    ("INSTALL.md", "also copy `key_proxy.py` of the same tool", (
+    ("INSTALL.md", "the pack's `.agents/tools/key_proxy.py` is used the same way", (
+        "tests/test_egress_pack.py::FallbackTest::test_an_empty_name_is_the_packs_file",
         f"{KEY_ROUTES}::KeyProxyFileTest::test_key_proxy_file_follows_the_egress_proxy_rule",
         f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy")),
 )

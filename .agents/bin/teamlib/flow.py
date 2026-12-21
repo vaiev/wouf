@@ -396,11 +396,10 @@ def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     if private:  # every run that uses the exception says so at start
         say(f"team: egress: private host:port of this run ({runner}): {' '.join(private)}; the proxy lets exactly "
             "these through ([egress] private) and refuses every other private address", err=True)
-    proxy, source = get(ini, "egress", "proxy"), egress_proxy_file(ini)
+    source = egress_proxy_file(ini)
     if source is None:
-        said = f" ([egress] proxy {visible(proxy)} is not a regular file in this project)" if proxy else ""
-        die(f"network = egress needs the egress proxy{said}: copy egress_proxy.py of the egress-proxy tool in the "
-            "catalog into this project and name its path in [egress] proxy")
+        die(f"network = egress needs the egress proxy ({egress_proxy_said(ini)} is not a regular file in this "
+            f"project): {PROXY_FIX}")
     return {"allow": allow, "private": private, "source": str(source)}
 
 

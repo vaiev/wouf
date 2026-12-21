@@ -1060,8 +1060,8 @@ def egress_up(spec: dict) -> None:
     tag = [*spec["run_labels"], "--label", f"wouf.egress={spec['container']}"]
     program = egress_proxy_text(egress["source"])  # the run's checked path, opened again only through the helper
     if program is None:
-        die(f"the egress proxy {visible(egress['source'])} is not a regular file; name egress_proxy.py in "
-            "[egress] proxy")
+        die(f"the egress proxy {visible(egress['source'])} is not a regular file; leave [egress] proxy empty for "
+            "the pack's own")
     sh(at, ["network", "create", "--internal", *tag, egress["in"]])
     sh(at, ["network", "create", *tag, egress["out"]])
     allow = [arg for host in egress["allow"] for arg in ("--allow", host)]

@@ -1,7 +1,7 @@
 """mode = bwrap: the team prefix env/_prefix that stands in for the team image (PLAN T-0060, package 7).
 
 The recipe, the install hosts and the bot sandbox's mount need no bubblewrap; the builds and runs are skipped when
-bwrap_usable() is false (the bwrap CI job fails on any skip). The build's proxy is the catalog's egress_proxy.py."""
+bwrap_usable() is false (the bwrap CI job fails on any skip). The build's proxy is a copy of the pack's egress_proxy.py."""
 
 from __future__ import annotations
 

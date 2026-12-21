@@ -1,7 +1,8 @@
 """The upgrade from 0.2.3 to 0.2.4 (T-34, step 9 of docs/plans/KEY-PROXY.md; the release, T-44) on the fixture of
 tests/test_upgrade_0_2_3.py: config.ini keeps its bytes, a second update changes nothing, nothing changes until a team
-sets `[egress] keys = proxy`, and a team with the switch on and no copy of `key_proxy.py` is named, by the shipped
-.agents/upgrade/0.2.4.md and by the `key proxy` line that `team doctor` has since step 6. The note has one upgrade
+sets `[egress] keys = proxy`, and a team with the switch on is told which key proxy file is used, by the shipped
+.agents/upgrade/0.2.4.md and by the `key proxy` line that `team doctor` has since step 6 (until 0.2.5 the team had to
+copy `key_proxy.py`; since T-60 it ships in the pack and the update brings it). The note has one upgrade
 step, which a team does by hand in its CLI's settings (the guard hook's command, T-37 and T-43): it comes first, and
 there is no `Step:` line, since `team update` runs a release script for each one and edits no CLI's settings. The
 source of the update is the pack, whose `.agents/VERSION` is 0.2.4 since the release (or a later one); nothing in
@@ -22,8 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTE = ROOT / '.agents' / 'upgrade' / '0.2.4.md'
 CONFIG = fixture.fixture.fixture.CONFIG
 SHIPPED = ROOT / CONFIG
-# What `team doctor` says about the key proxy's file with the switch on (teamlib/status.py::key_doctor, step 6).
-COPY = 'copy key_proxy.py from the egress-proxy tool into this project and set [egress] key_proxy'
 # The words of the key proxy's doctor lines; none is printed with the switch off.
 KEY_WORDS = ('key proxy', 'key route', 'keys = proxy', 'key_proxy')
 
@@ -88,14 +87,14 @@ class UpgradeTo024Test(fixture.UpgradeTo023Test):
                 self.assertNotIn(words, after)
         self.assertEqual(after.replace(self.release.strip(), '0.2.3'), before.replace(self.release.strip(), '0.2.3'))
 
-    def test_a_team_with_the_switch_on_and_no_key_proxy_copy_is_named(self) -> None:
+    def test_a_team_with_the_switch_on_gets_the_packs_key_proxy(self) -> None:
         self.update()
-        self.assertFalse(list(self.project.rglob('key_proxy.py')), 'the update copies no key_proxy.py')
+        self.assertEqual([path.relative_to(self.project).as_posix() for path in self.project.rglob('key_proxy.py')],
+                         ['.agents/tools/key_proxy.py'], 'the update brings the pack\'s key proxy and no other')
         self.switch_on()
         out = self.doctor()
-        self.assertIn('fix  key proxy\n', out)
-        self.assertIn(COPY, out)
-        self.assertNotIn('ok   key proxy\n', out)
+        self.assertIn("ok   key proxy: the pack's\n", out)
+        self.assertNotIn('fix  key proxy', out)
         # The note names the same: the switch, the copy and doctor's line.
         flat = ' '.join(NOTE.read_text(encoding='utf-8').split())
         for phrase in ('`[egress] keys = proxy`', '`key_proxy.py`', '`[egress] key_proxy`', '`team doctor`',

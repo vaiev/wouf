@@ -27,7 +27,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1] / ".agents" / "tools"  # the proxies ship in the pack; their tests do not
 sys.path.insert(0, str(HERE))
 
 import egress_proxy as ep  # noqa: E402

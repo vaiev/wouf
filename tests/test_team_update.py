@@ -121,6 +121,27 @@ class UpdateTest(unittest.TestCase):
             if name.startswith(('team/', '.agents/team/')) and name != MANIFEST:
                 self.assertEqual(after[name], data, name)
 
+    def test_a_team_from_a_pack_without_the_proxies_gets_them_as_pack_files(self):
+        # T-60: .agents/tools/ (the egress proxy and the key proxy) is part of the pack like .agents/bin/. A team whose
+        # pack came before it gets both files with the update, owned by the manifest, and a rollback takes them away.
+        tools = ('.agents/tools/egress_proxy.py', '.agents/tools/key_proxy.py')
+        self.git(self.project, 'rm', '-rq', '.agents/tools')
+        self.write(self.project, MANIFEST, '\n'.join(self.managed(self.project)) + '\n')
+        self.commit(self.project)
+        for name in tools:
+            self.assertFalse((self.project / name).exists())
+        plan = self.run_update()
+        self.assert_ok(plan)
+        added = plan.stdout.split('Added:', 1)[1].split('Changed:', 1)[0]
+        for name in tools:
+            self.assertIn(name, added)
+            self.assertFalse((self.project / name).exists(), 'a plan writes nothing')
+        self.assert_ok(self.run_update('--yes'))
+        owned = (self.project / MANIFEST).read_text().splitlines()
+        for name in tools:
+            self.assertEqual((self.project / name).read_bytes(), (self.source / name).read_bytes())
+            self.assertIn(name, owned)
+
     def test_retired_file_and_only_its_bytecode_are_removed(self):
         cache = '.agents/skills/__pycache__/'
         self.write(self.project, cache + 'retired.cpython-39.pyc', 'old bytecode')

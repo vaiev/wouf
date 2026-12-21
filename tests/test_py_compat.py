@@ -12,7 +12,7 @@ import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOTS = (".agents/bin", "catalog", "scripts", "tests")
+ROOTS = (".agents/bin", ".agents/tools", "catalog", "scripts", "tests")
 REMOVED = ".load" + "_module("  # split, so this file does not name it itself
 
 

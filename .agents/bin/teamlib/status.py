@@ -69,19 +69,23 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
     network = get(ini, "environment", "network", "bridge")
     check(network in ("none", "egress"), f"bwrap network: {visible(network)}",
           "set network = none or egress; other networks are refused")
+    proxy_ok, line = proxy_line(ini)
     if network == "egress":
-        check(egress_proxy_file(ini) is not None, "egress proxy",
-              "copy egress_proxy.py from the egress-proxy tool into this project and set [egress] proxy "
-              "(a regular file in it: no link or .. is followed)")
-    elif network == "none" and get(ini, "egress", "proxy"):
-        check(egress_proxy_file(ini) is not None, f"egress proxy for the login: {visible(get(ini, 'egress', 'proxy'))}",
+        check(proxy_ok, line, PROXY_FIX)
+    elif network == "none":
+        check(proxy_ok, line.replace("egress proxy:", "egress proxy for the login:", 1),
               "team bot login in bwrap mode reaches the runner's hosts only through it, and has no network while it "
-              "is refused: copy egress_proxy.py of the catalog's egress-proxy tool into this project and set "
-              "[egress] proxy (a regular file in it: no link or .. is followed)")
+              f"is refused: {PROXY_FIX}")
     stamp = read_json(bwrap.prefix_dir() / "stamp.json")
     for line in stamp.get("skipped", []):
         check(False, f"prefix skipped {visible(line)!r}", bwrap.NEEDS_ROOT)
     return usable
+
+
+def container_proxy_doctor(ini, check) -> None:
+    """Container mode with network = egress: which egress proxy file the runs use, as bwrap mode says it."""
+    if get(ini, "environment", "network", "bridge") == "egress":
+        check(*proxy_line(ini), PROXY_FIX)
 
 
 def bwrap_cli_doctor(ini, runner, runners, usable, check) -> None:
@@ -175,6 +179,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
             fix = ("add your user to the docker group (sudo usermod -aG docker $USER) and log in again, "
                    "or use rootless Podman")
         check(reach, f"container engine: {engine(ini)}" + ("" if found else " (not installed)"), fix)
+        container_proxy_doctor(ini, check)
         if reach:
             if clean:
                 gone = egress_clean(where(ini), base(ini))
@@ -325,6 +330,22 @@ def refusal(call, *args):
         return None, LAST_ERROR[0]
 
 
+def proxy_line(ini, key: str = "proxy") -> tuple[bool, str]:
+    """(whether the file can be used, doctor's one line on which file that is) for [egress] proxy or key_proxy: the
+    pack's own with an empty name, else the team's copy and whether its text is the pack's. A copy never updates
+    itself, so one that differs is said, not refused: the team may have changed it on purpose."""
+    kind, written = "egress proxy" if key == "proxy" else "key proxy", get(ini, "egress", key)
+    used = egress_proxy_text(egress_proxy_name(ini, key))
+    if not written:
+        return used is not None, f"{kind}: the pack's"
+    if used is None:
+        return False, f"{kind}: {visible(written)}"
+    packs = egress_proxy_text(PACK_PROXIES[key])
+    note = ("your copy; the pack has none" if packs is None else "your copy, the same as the pack's" if packs == used
+            else "your copy; it differs from the pack's, and a copy never updates itself")
+    return True, f"{kind}: {visible(written)} ({note})"
+
+
 def key_doctor(ini, current: str, runners: set, check) -> None:
     """With [egress] keys = proxy (step 6 of docs/plans/KEY-PROXY.md): the key proxy's file, and for each runner a bot
     uses whether its runs are served by the key proxy or refused, and why, by keyroute's own rules. Names only: a
@@ -334,9 +355,7 @@ def key_doctor(ini, current: str, runners: set, check) -> None:
         check(False, why, "set [egress] keys = proxy, or leave it empty for the key in the bot")
     if not on:
         return
-    check(key_proxy_file(ini) is not None, "key proxy",
-          "copy key_proxy.py from the egress-proxy tool into this project and set [egress] key_proxy "
-          "(a regular file in it: no link or .. is followed)")
+    check(*proxy_line(ini, "key_proxy"), egress_proxy_fix("key_proxy"))
     for name in sorted(runners):
         route, why = refusal(lambda: where_served(ini, current, name) or key_route(ini, name))
         why = why.replace(f"key proxy: {name} ", "", 1).replace(KEY_REFUSED, "")

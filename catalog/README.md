@@ -25,9 +25,9 @@ To use one, copy its folder into the team's skills: `cp -r catalog/skills/<name>
 | [hub](tools/hub/README.md) | A knowledge hub: SQLite full-text search over notes, decisions and documents, plus work claims and handoffs between agents |
 | [control-mcp](tools/control-mcp/README.md) | A template MCP server that lets an agent run only allow-listed actions, with approvals and an audit log |
 | [local-runner](tools/local-runner/README.md) | Check a local model server and generate a Codex runner section |
-| [egress-proxy](tools/egress-proxy/README.md) | A forward proxy that lets a bot container reach only the host names on an allowlist, at public addresses; `team run` starts it for `network = egress` |
+| [egress-proxy](tools/egress-proxy/README.md) | The manual of the egress proxy and the key proxy, which ship in the pack (`.agents/tools/`): a forward proxy that lets a bot reach only the host names on an allowlist, at public addresses; `team run` starts it for `network = egress` |
 
-To use one, copy its folder anywhere (for example `cp -r catalog/tools/hub ~/tools/`) and follow its README. hub, control-mcp and egress-proxy are standalone, and companion needs the WOUF pack beside the team folder (for its secret patterns); all need only Python 3.9+ (control-mcp reads TOML: Python 3.11+, or `pip install tomli`; its server also needs the MCP SDK from its `requirements.txt`); optional extras are named in their READMEs.
+To use one, copy its folder anywhere (for example `cp -r catalog/tools/hub ~/tools/`) and follow its README. hub and control-mcp are standalone, egress-proxy is a manual with nothing to copy, and companion needs the WOUF pack beside the team folder (for its secret patterns); all need only Python 3.9+ (control-mcp reads TOML: Python 3.11+, or `pip install tomli`; its server also needs the MCP SDK from its `requirements.txt`); optional extras are named in their READMEs.
 
 ## Tests
 

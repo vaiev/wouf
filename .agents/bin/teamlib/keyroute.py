@@ -197,6 +197,12 @@ def where_served(ini, current: str, runner: str) -> None:
         refuse(runner, "signs in with auth = login; the key proxy holds API keys only")
 
 
+def proxy_said(ini) -> str:
+    """How a refusal names the key proxy's file: `[egress] key_proxy '<name>'` as written, or the pack's own."""
+    written = get(ini, "egress", "key_proxy")
+    return f"[egress] key_proxy {visible(written)!r}" if written else f"the pack's {PACK_PROXIES['key_proxy']}"
+
+
 def key_plan(ini, current: str, runner: str, found: dict, needed: list, caps: dict, argv: list,
              more: tuple | list = (), member: str = "") -> dict | None:
     """Before anything is staged: None with the switch off (the run as today). On: what the run's spec carries for
@@ -228,8 +234,7 @@ def key_plan(ini, current: str, runner: str, found: dict, needed: list, caps: di
         codex_options(runner, argv)
     program = key_proxy_file(ini)
     if program is None:
-        refuse(runner, f"needs the key proxy: [egress] key_proxy {visible(get(ini, 'egress', 'key_proxy'))!r} is not "
-                       "a regular file in this project")
+        refuse(runner, f"needs the key proxy: {proxy_said(ini)} is not a regular file in this project")
     if current not in START:
         refuse(runner, f"cannot be served: there is no key proxy start for {current}")
     fields = [x for v in route.values() for x in (v if isinstance(v, list) else [v])]  # the prefix reaches the bot

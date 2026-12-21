@@ -92,9 +92,11 @@ class FirstBotDoctorTest(unittest.TestCase):
             self.ini['egress']['proxy'] = 'proxy.py'
             self.assertEqual(self.doctor()[0], 0)
 
-    EGRESS_OK = 'ok   egress proxy\n'
-    EGRESS_FIX = ('fix  egress proxy\n     → copy egress_proxy.py from the egress-proxy tool into this project and set '
-                  '[egress] proxy (a regular file in it: no link or .. is followed)\n')
+    # The project of these tests has no pack: its own copy is said as one, and an empty name finds no file.
+    EGRESS_OK = 'ok   egress proxy: proxy.py (your copy; the pack has none)\n'
+    EGRESS_FIX = ("fix  egress proxy: {name}\n     → leave [egress] proxy empty for the pack's own "
+                  '.agents/tools/egress_proxy.py (team update restores it), or name a regular file in this project (no '
+                  'link or .. is followed)\n')
 
     def proxy_project(self):
         project, outside = self.root / 'project', self.root / 'proxy.py'
@@ -112,7 +114,7 @@ class FirstBotDoctorTest(unittest.TestCase):
         self.ini['egress'] = {'proxy': 'proxy.py'}
         code, text = self.doctor()
         self.assertEqual(code, 0, text)
-        self.assertIn('ok   egress proxy for the login: proxy.py\n', text)
+        self.assertIn('ok   egress proxy for the login: proxy.py (your copy; the pack has none)\n', text)
         self.assertNotIn('fix  egress proxy', text)
 
     def test_offline_refused_proxy_is_one_item_naming_the_login(self):
@@ -126,7 +128,7 @@ class FirstBotDoctorTest(unittest.TestCase):
                 self.assertIn(f'fix  egress proxy for the login: {name}\n', text)
                 fix = text.split(f'for the login: {name}\n', 1)[1].splitlines()[0]
                 for words in ('team bot login', "runner's hosts only through it", 'egress_proxy.py',
-                              "catalog's egress-proxy tool", 'a regular file', 'no link or ..'):
+                              "the pack's own .agents/tools/egress_proxy.py", 'a regular file', 'no link or ..'):
                     self.assertIn(words, fix)
                 self.assertIn('1 item(s) to fix', text)
 
@@ -147,7 +149,7 @@ class FirstBotDoctorTest(unittest.TestCase):
         self.assertNotIn('\x1b', text)
         self.assertIn('fix  egress proxy for the login: proxy\\x1b[2J.py\n', text)
 
-    def test_offline_empty_proxy_says_nothing(self):
+    def test_offline_empty_proxy_is_the_packs_for_the_login(self):
         self.proxy_project()
         for proxy in (None, ''):
             with self.subTest(proxy=proxy):
@@ -156,8 +158,15 @@ class FirstBotDoctorTest(unittest.TestCase):
                 else:
                     self.ini['egress'] = {'proxy': proxy}
                 code, text = self.doctor()
-                self.assertEqual(code, 0, text)
-                self.assertNotIn('egress proxy', text)
+                self.assertEqual(code, 1, text)  # this project has no pack
+                self.assertIn("fix  egress proxy for the login: the pack's\n", text)
+                self.assertEqual(text.count('egress proxy'), 1, text)
+        tools = core.PROJECT / '.agents' / 'tools'
+        tools.mkdir(parents=True)
+        (tools / 'egress_proxy.py').write_text('# synthetic proxy stand-in\n')
+        code, text = self.doctor()
+        self.assertEqual(code, 0, text)
+        self.assertIn("ok   egress proxy for the login: the pack's\n", text)
 
     def test_egress_proxy_check_is_unchanged(self):
         outside = self.proxy_project()
@@ -172,7 +181,7 @@ class FirstBotDoctorTest(unittest.TestCase):
                 self.ini['egress']['proxy'] = name
                 code, text = self.doctor()
                 self.assertEqual(code, 1, text)
-                self.assertIn(self.EGRESS_FIX, text)
+                self.assertIn(self.EGRESS_FIX.format(name=name or "the pack's"), text)
                 self.assertEqual(text.count('egress proxy'), 1, text)
 
     def test_bwrap_checks_each_bots_login(self):

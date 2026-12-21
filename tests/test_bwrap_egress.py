@@ -2,7 +2,7 @@
 socket in a bubblewrap sandbox of its own that shares this computer's network, and the relay on the bot's loopback.
 
 The hand-off of the list and the refusal of bridge need no bubblewrap; the runs are skipped when bwrap_usable() is
-false (the bwrap CI job fails on any skip). The project's proxy is the catalog's egress_proxy.py with a fake resolver:
+false (the bwrap CI job fails on any skip). The project's proxy is a copy of the pack's egress_proxy.py with a fake resolver:
 the listed name resolves to a public address that it connects to a test server on this computer's loopback instead."""
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from support import TIME_FACTOR  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "bin"))
 from teamlib import bwrap, core, engine  # noqa: E402
 
-PROXY = Path(__file__).resolve().parents[1] / "catalog" / "tools" / "egress-proxy" / "egress_proxy.py"
+PROXY = Path(__file__).resolve().parents[1] / ".agents" / "tools" / "egress_proxy.py"
 KEY_PROXY = PROXY.with_name("key_proxy.py")
 LISTED, UNLISTED = "listed.example", "unlisted.example"
 # A public address, so the proxy lets it through (the fake connects it to the test server); from an integer, so the
@@ -685,10 +685,12 @@ class BwrapLoginEgressTest(EgressProject, unittest.TestCase):
         self.assertEqual(proxies, [], "no proxy started")
 
     def test_without_the_proxy_the_login_has_no_network_and_says_so(self) -> None:
-        self.p.set("proxy = tools/egress_proxy.py\n", "")
+        # An empty name is the pack's own file since T-60; a login is without a proxy only where the file is refused.
+        self.p.set("proxy = tools/egress_proxy.py\n", "proxy = tools/none.py\n")
         done, shown = self.login()
         self.assertEqual(done.returncode, 0, done.stderr + shown)
-        self.assertIn("no [egress] proxy: the login of worker has no network", done.stderr)
+        self.assertIn("[egress] proxy tools/none.py is not a regular file in this project: the login of worker has "
+                      "no network", done.stderr)
         net = self.net()
         self.assertTrue(net.get("listed", "").startswith("failed"), net)
         self.assertEqual(net.get("proxy"), "none", net)

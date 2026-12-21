@@ -5,7 +5,8 @@ Depth counts decision blocks, including conditional expressions and comprehensio
 filters; boolean operands add complexity but no nesting. Elif is a sibling
 branch. Nested functions/classes have independent metrics. Invalid base source
 is reported and head functions use the new-function ceilings; invalid head
-source fails closed. Renames are treated as removal plus addition.
+source fails closed. A file git sees as moved is compared with the file it
+was, so a move neither resets the ratchet nor counts old functions as new.
 """
 import ast
 import re
@@ -143,19 +144,30 @@ def describe(old, new):
     return 'complexity %s -> %s, depth %s -> %s' % (before, new[1], depth, new[2])
 
 
+def changed(base, head):
+    """Yield (status, path at base, path at head); a moved file is compared with the file it was."""
+    fields = git('diff', '-M', '--name-status', '-z', base, head).split(b'\0')
+    names = [field.decode('utf-8', 'surrogateescape') for field in fields]
+    index = 0
+    while index + 1 < len(names):
+        status = names[index][:1]
+        paths = 2 if status in ('R', 'C') else 1
+        yield status, names[index + 1], names[index + paths]
+        index += 1 + paths
+
+
 def compare(base, head):
     message = git('show', '-s', '--format=%B', head).decode('utf-8', 'replace')
     escapes = dict(re.findall(r'^Complexity: (\S+) ([^\s\n][^\n]*)$', message, re.M))
-    changes = git('diff', '--no-renames', '--name-status', '-z', base, head).split(b'\0')
     files = count = failures = 0
-    for status, raw_path in zip(changes[0::2], changes[1::2]):
-        path = raw_path.decode('utf-8', 'surrogateescape')
+    for status, before, path in changed(base, head):
         if not python_path(path):
             continue
         files += 1
-        if status == b'D':
+        if status == 'D':
             continue
-        old, _ = read_functions(base, path, status != b'A')
+        # A file moved from a path the ratchet never measured is new: its old text is no baseline.
+        old, _ = read_functions(base, before, status != 'A' and python_path(before))
         new, invalid = read_functions(head, path, True)
         failures += int(invalid)
         count += len(new)

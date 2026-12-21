@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "catalog"
 SKILLS = sorted(p.parent for p in (CATALOG / "skills").glob("*/SKILL.md"))
 # Each tool's own test folder, run in a child process so its module names and environment stay apart.
-TOOL_TESTS = ("catalog/tools/hub", "catalog/tools/control-mcp/tests", "catalog/tools/companion",
-              "catalog/tools/egress-proxy")
+# The egress proxy's programs ship in the pack (.agents/tools/) and their tests are tests/test_egress_proxy.py and
+# tests/test_key_proxy.py; its catalog folder keeps the manual.
+TOOL_TESTS = ("catalog/tools/hub", "catalog/tools/control-mcp/tests", "catalog/tools/companion")
 
 # Documentation and loopback ranges only (RFC 5737, loopback).
 ALLOWED_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]

@@ -8,15 +8,17 @@ when a team sets `[egress] keys = proxy`, which is off by default (see "Key prox
 One narrow exception, `--private HOST:PORT`, lets a bot reach a model server on the host: exactly that address and
 port, nothing else private (see "Private pairs").
 
-Two files, each standard library only, Python 3.9+: `egress_proxy.py`, the allowlist proxy, which opens no TLS (the
-bot's TLS goes end to end), and `key_proxy.py`, the key proxy. The setup copies `egress_proxy.py` into the project
-and names it in `[egress] proxy`; with `[egress] keys = proxy` it copies `key_proxy.py` too and names it in
-`[egress] key_proxy`. Both copies are read by one rule: a regular file in the project, no link and no `..`.
+Two files, each standard library only, Python 3.9+, both in the pack: `.agents/tools/egress_proxy.py`, the allowlist
+proxy, which opens no TLS (the bot's TLS goes end to end), and `.agents/tools/key_proxy.py`, the key proxy. A team
+uses them as they ship while `[egress] proxy` and `[egress] key_proxy` are empty, and `team update` keeps them
+current. A path in either names a copy of the team's own: a copy never updates itself, and `team doctor` says which
+file is used and whether a copy differs from the pack's. Either way the file is read by one rule: a regular file in
+the project, no link and no `..`. This page is their manual; the programs are not in this folder.
 
 ## Run
 
 ```sh
-python3 egress_proxy.py --bind '*' --port 3128 --allow-file allow.txt --log /run/egress/egress.log
+python3 .agents/tools/egress_proxy.py --bind '*' --port 3128 --allow-file allow.txt --log /run/egress/egress.log
 ```
 
 The bot then gets `HTTPS_PROXY=http://<proxy>:3128` and `HTTP_PROXY=http://<proxy>:3128`. `--bind` defaults to
@@ -134,10 +136,11 @@ is not a plain host name is logged as `-`, so a request cannot write its own log
 ## Tests
 
 ```sh
-python3 -m unittest discover -s catalog/tools/egress-proxy
+python3 -m unittest tests.test_egress_proxy tests.test_key_proxy
 ```
 
-They use loopback only: names resolve through a fake resolver, and the proxy's connect goes to a local server
+The tests are `tests/test_egress_proxy.py` and `tests/test_key_proxy.py` in the repository; no test ships in the
+pack. They use loopback only: names resolve through a fake resolver, and the proxy's connect goes to a local server
 while the test records which checked address it was asked for.
 
 ## What it does not do
@@ -152,12 +155,12 @@ while the test records which checked address it was asked for.
 proxy, and the proxy forwards each one over TLS with the real key in place of the dummy. It is a file of its own,
 self-contained (it imports nothing of `egress_proxy.py` and carries its own copy of the address checks, run with
 `python3 -I -c` from its text), standard library only, Python 3.9+. `team` uses it in `bwrap` mode with
-`[egress] keys = proxy` (off by default): the copy named in `[egress] key_proxy` runs in a sandbox of its own with the
-run's routed real key on its standard input, and the bot gets a dummy key and a base URL (`docs/DESIGN.md`, sections
-2 and 6). Container mode is a later step of the plan.
+`[egress] keys = proxy` (off by default): the file `[egress] key_proxy` names (empty: the pack's own) runs in a
+sandbox of its own with the run's routed real key on its standard input, and the bot gets a dummy key and a base
+URL (`docs/DESIGN.md`, sections 2 and 6). Container mode is a later step of the plan.
 
 ```sh
-printf 'ANTHROPIC_API_KEY=%s\n\n' "$KEY" | python3 key_proxy.py --key-port 8080 \
+printf 'ANTHROPIC_API_KEY=%s\n\n' "$KEY" | python3 .agents/tools/key_proxy.py --key-port 8080 \
   --route /anthropic=api.anthropic.com,x-api-key,ANTHROPIC_API_KEY,/v1/messages --max-requests 500
 ```
 
@@ -258,7 +261,7 @@ the tail released at the end included). No query, header, body or key is logged.
 logs `key-proxy: request cap N reached` once.
 
 `--private` and `--ca-file` exist for the tests (a local TLS upstream with a CA made in the test); `team` never
-passes them, since a local model server takes no real key. The tests are `test_key_proxy.py`, run with the
+passes them, since a local model server takes no real key. The tests are `tests/test_key_proxy.py`, run with the
 command under "Tests"; without the `openssl` command the TLS tests are skipped with that reason.
 
 ## What a subscription-login CLI still needs

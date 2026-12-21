@@ -30,8 +30,8 @@ from pathlib import Path
 from teamlib import engine, gate, keyroute, run
 from teamlib.core import (active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put, read_json,
                           say, team_dir, visible, words)
-from teamlib.core import (LAST_ERROR, egress_proxy_text, folder_below, mkdir_below, put_below, read_below, sink,
-                          install_line, task_problem)
+from teamlib.core import (LAST_ERROR, PROXY_FIX, egress_proxy_name, egress_proxy_said, egress_proxy_text,
+                          folder_below, mkdir_below, put_below, read_below, sink, install_line, task_problem)
 
 # Always on: every namespace of its own (user, PID, network, IPC, UTS, cgroup), no host environment variable, no
 # controlling terminal, no capability, and the sandbox dies with the process that started it. --unshare-user is
@@ -289,7 +289,7 @@ def collect(spec: dict, binary: list, skipped: list, masks=()) -> None:
 
 # ---------------------------------------------------------------- network = egress (the run path)
 
-# The bot has no network. The egress proxy, the project's copy named in [egress] proxy, listens on ctl/egress.sock in
+# The bot has no network. The egress proxy ([egress] proxy, empty: the pack's own), listens on ctl/egress.sock in
 # a sandbox of its own that shares this computer's network; in the bot's sandbox the same program with --relay takes
 # 127.0.0.1:3128 to that socket (ctl/ is /run/wouf in both, read-only in the bot's), and only loopback goes around
 # it, as in a container run (teamlib.engine.EGRESS_ENV).
@@ -320,8 +320,8 @@ PROXY_WAIT = 20
 PROXY_END = 10
 INFO: dict = {}
 
-# [egress] keys = proxy (step 4 of docs/plans/KEY-PROXY.md): the key proxy, the project's copy named in [egress]
-# key_proxy, in a second sandbox beside the egress proxy's, sharing this computer's network like it and listening on
+# [egress] keys = proxy (step 4 of docs/plans/KEY-PROXY.md): the key proxy ([egress] key_proxy, empty: the pack's
+# own), in a second sandbox beside the egress proxy's, sharing this computer's network like it and listening on
 # ctl/key.sock; a second relay in the bot's sandbox takes 127.0.0.1:8080 there. The routed real key reaches it on its
 # stdin only; the bot gets the route's dummy (teamlib.keyroute.key_split) and the base URL.
 KEY_SOCKET, KEY_PROGRAM, KEY_PORT = "key.sock", "key_proxy.py", 8080
@@ -353,7 +353,7 @@ def egress_stage(stage_dir: Path) -> dict:
     source = EGRESS[0]["source"]  # the path the run's check gave; opened again only through egress_proxy_text
     program = egress_proxy_text(source)
     if program is None:
-        die(f"the egress proxy {visible(source)} is not a regular file; name egress_proxy.py in [egress] proxy")
+        die(f"the egress proxy {visible(source)} is not a regular file; leave [egress] proxy empty for the pack's own")
     put(stage_dir / "ctl" / PROGRAM, program)
     lists = {"allow": list(EGRESS[0]["allow"]), "private": list(EGRESS[0].get("private", []))}
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
@@ -898,16 +898,14 @@ def login_check(member: str, test: str) -> bool:
 
 
 def login_proxy(ini, member: str, runner: str, stage: Path) -> dict | None:
-    """The proxy of a login: [egress] proxy into ctl/, and of the network only the runner's model and login hosts
-    ([egress] needs.<runner>, else the built-in list of its CLI), never [egress] allow; None without [egress] proxy,
-    and the login then has no network. The box never shares this computer's network (FLAGS)."""
-    proxy = get(ini, "egress", "proxy")
-    program = egress_proxy_text(proxy)
+    """The proxy of a login: [egress] proxy (empty: the pack's own) into ctl/, and of the network only the runner's
+    model and login hosts ([egress] needs.<runner>, else the built-in list of its CLI), never [egress] allow; None
+    where that file is refused, and the login then has no network. The box never shares this computer's network
+    (FLAGS)."""
+    program = egress_proxy_text(egress_proxy_name(ini))
     if program is None:
-        said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
-                else "no [egress] proxy")
-        say(f"team: {said}: the login of {member} has no network; a runner that signs in online needs "
-            "the egress proxy (egress_proxy.py of the catalog's egress-proxy tool, named in [egress] proxy)", err=True)
+        say(f"team: {egress_proxy_said(ini)} is not a regular file in this project: the login of {member} has no "
+            f"network; a runner that signs in online needs the egress proxy: {PROXY_FIX}", err=True)
         return None
     put(stage / "ctl" / PROGRAM, program)
     allow = engine.egress_needs(ini, runner)
@@ -1082,14 +1080,12 @@ def build_lines(ini, lines: list[str], new: Path, skipped: list[str], log: list[
 
 
 def build_proxy(ini, lines: list[str], stage: Path) -> dict | None:
-    """The proxy of a build: [egress] proxy into ctl/, the list [egress] allow plus the install hosts; None without
-    [egress] proxy (the lines then have no network at all)."""
-    proxy = get(ini, "egress", "proxy")
-    program = egress_proxy_text(proxy)
+    """The proxy of a build: [egress] proxy (empty: the pack's own) into ctl/, the list [egress] allow plus the
+    install hosts; None where that file is refused (the lines then have no network at all)."""
+    program = egress_proxy_text(egress_proxy_name(ini))
     if program is None:
-        said = (f"[egress] proxy {visible(proxy)} is not a regular file in this project" if proxy
-                else "no [egress] proxy")
-        say(f"team: {said}: the prefix build has no network", err=True)
+        say(f"team: {egress_proxy_said(ini)} is not a regular file in this project: the prefix build has no "
+            f"network; {PROXY_FIX}", err=True)
         return None
     put(stage / "ctl" / PROGRAM, program)
     allow = engine.egress_base(ini)

@@ -88,7 +88,7 @@ class DoctorKeyProxyTest(unittest.TestCase):
         self.assertLine(f"fix  other: no key route{REFUSED}", out)
         self.assertLine("ok   codex: key proxy (route /openai)", out)
         self.assertLine(f"fix  sub: signs in with auth = login; the key proxy holds API keys only{REFUSED}", out)
-        self.assertLine("ok   key proxy", out)
+        self.assertLine("ok   key proxy: tools/key_proxy.py (your copy; the pack has none)", out)
         self.assertTrue(out.splitlines()[-1].endswith("item(s) to fix"))
         self.assertNoValue(out, err)
         # A route of its own serves it; a refusal inside keyroute (a bad key_route) is an item, not the end of doctor.
@@ -134,19 +134,25 @@ class DoctorKeyProxyTest(unittest.TestCase):
         (elsewhere / "key_proxy.py").write_text("# outside the project\n")
         (self.root / "tools" / "linked.py").symlink_to(elsewhere / "key_proxy.py")
         (self.root / "tools" / "folder.py").mkdir()
-        fix = "set [egress] key_proxy (a regular file in it: no link or .. is followed)"
+        fix = ("leave [egress] key_proxy empty for the pack's own .agents/tools/key_proxy.py (team update restores "
+               "it), or name a regular file in this project (no link or .. is followed)")
+        # This project has no pack: an empty name finds no file, and the team's own copy is said as one.
         for name in ("", "tools/linked.py", "tools/folder.py", "tools/missing.py", "../key_proxy.py",
                      "tools/../tools/key_proxy.py", str(elsewhere / "key_proxy.py")):
             with self.subTest(name=name):
                 code, out, _ = self.doctor(self.ini({"keys": "proxy", "key_proxy": name}), bots=("codex",))
                 self.assertEqual(code, 1)
-                self.assertLine("fix  key proxy", out)
+                self.assertLine(f"fix  key proxy: {name or 'the pack' + chr(39) + 's'}", out)
                 self.assertTrue(fix in out)
-                self.assertFalse("ok   key proxy" in out.splitlines())
+                self.assertFalse(any(line.startswith("ok   key proxy") for line in out.splitlines()))
         for name in ("tools/key_proxy.py", str(self.root / "tools" / "key_proxy.py")):
             with self.subTest(name=name):
                 code, out, _ = self.doctor(self.ini({"keys": "proxy", "key_proxy": name}), bots=("codex",))
-                self.assertLine("ok   key proxy", out)
+                self.assertLine(f"ok   key proxy: {name} (your copy; the pack has none)", out)
+        (self.root / ".agents" / "tools").mkdir(parents=True)
+        (self.root / ".agents" / "tools" / "key_proxy.py").write_text("# the pack's key proxy stand-in\n")
+        code, out, _ = self.doctor(self.ini({"keys": "proxy", "key_proxy": ""}), bots=("codex",))
+        self.assertLine("ok   key proxy: the pack's", out)
 
     def test_doctor_is_silent_on_keys_with_the_switch_off(self):
         # The project main sees: no keys, key_proxy or key_route at all. Every switch-off spelling, with the key
