@@ -19,7 +19,11 @@ FOOTER_HOST = 'vaiev.com'  # only as the href of an <a> in the site-foot footer 
 # the guide: one page for each part (scripts/build_site_docs.py::PAGES), docs.html is its first
 GUIDE_PAGES = ('docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
                'docs-limits.html', 'docs-sources.html')
-SITE_PAGES = ('index.html', '404.html', 'examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES  # the pages people read; og-card.html is only rendered to og.png
+# the public sector page in four languages (hand-written): language, file, title
+PUBLIC_SECTOR = (('en', 'public-sector.html', 'WOUF: Public sector'), ('de', 'oeffentliche-hand.html', 'WOUF: Öffentliche Hand'),
+                 ('fr', 'secteur-public.html', 'WOUF: Secteur public'), ('it', 'settore-pubblico.html', 'WOUF: Settore pubblico'))
+SITE_PAGES = (('index.html', '404.html', 'examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES
+              + tuple(n for _, n, _ in PUBLIC_SECTOR))  # the pages people read; og-card.html is only rendered to og.png
 VENDOR = {'css/' + n + '.css' for n in ('materials', 'components', 'patterns')} | {'js/vt.js', 'js/vaiev.js'}
 GITHUB = 'https://github.com/vaiev/wouf'
 GITHUB_LABEL = 'WOUF on GitHub'
@@ -28,14 +32,15 @@ OG_IMAGE = 'https://wouf.dev/og.png'
 RENDERED = {'apple-touch-icon.png'}
 LEGAL = '\u00a9 2026 VAIEV \u00b7 WOUF is open source under the Apache 2.0 license'
 OTHER_PAGE = {'index.html': {'Docs': 'docs.html'}, 'docs.html': {'Home': 'index.html'},
-              '404.html': {'Home': '/', 'Docs': '/docs.html'}, **{n: {'Home': 'index.html', 'Docs': 'docs.html'} for n in ('examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES[1:]}}
+              '404.html': {'Home': '/', 'Docs': '/docs.html'}, **{n: {'Home': 'index.html', 'Docs': 'docs.html'} for n in ('examples.html', 'changelog.html', 'contribute.html') + GUIDE_PAGES[1:]
+                  + tuple(n for _, n, _ in PUBLIC_SECTOR)}}
 # CLAIMS.md W3 and W3a (owner-approved, 2026-12-04): the title, og:title and twitter:title of every page.
 TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': 'WOUF: Guide',
           'changelog.html': 'WOUF: Changelog', 'contribute.html': 'WOUF: Contribute', 'examples.html': 'WOUF: Examples',
           '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card',
           'docs-getting-started.html': 'WOUF: Getting started', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
           'docs-method.html': 'WOUF: Method', 'docs-safety.html': 'WOUF: Safety', 'docs-limits.html': 'WOUF: Limits',
-          'docs-sources.html': 'WOUF: Sources'}
+          'docs-sources.html': 'WOUF: Sources', **{n: t for _, n, t in PUBLIC_SECTOR}}
 LONG_DASHES = ('—', '–')
 # The head of index.html, lines 7 to 23, byte for byte: W3 three times, W1 as the one description, W4 in the alt text.
 HOME_HEAD = (
@@ -570,6 +575,28 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertEqual(next(n for n in docs.all() if n.attrs.get('id') == 'setup-line').text(), expected_sentence)
         self.assertEqual([n.tag for n in next(tree('404.html').all('section', 'hero')).children if isinstance(n, Node)], ['div'])
         # examples.html is no placeholder any more: tests/test_site_examples.py pins it (F18)
+
+    def test_the_public_sector_page_stands_in_four_languages_that_name_each_other(self):
+        files = {code: name for code, name, _ in PUBLIC_SECTOR}
+        for code, name, _ in PUBLIC_SECTOR:
+            with self.subTest(page=name):
+                page = parse(SITE / name)
+                html = next(a for t, a in page.tags if t == 'html')
+                self.assertEqual(html.get('lang'), code)
+                alternates = {a.get('hreflang'): a.get('href') for t, a in page.tags
+                              if t == 'link' and a.get('rel') == 'alternate'}
+                self.assertEqual(alternates, {**{c: 'https://wouf.dev/' + n for c, n in files.items()},
+                                              'x-default': 'https://wouf.dev/public-sector.html'})
+                canonical = [a.get('href') for t, a in page.tags if t == 'link' and a.get('rel') == 'canonical']
+                self.assertEqual(canonical, ['https://wouf.dev/' + name])
+                self.assertEqual(metas(name).get('og:url'), 'https://wouf.dev/' + name)
+                switch = next(n for n in tree(name).all('nav') if 'lang-switch' in (n.attrs.get('class') or '').split())
+                links = [(a.attrs.get('hreflang'), a.attrs.get('href'), a.attrs.get('aria-current')) for a in switch.all('a')]
+                self.assertEqual(links, [(c, n, 'page' if c == code else None) for c, n in files.items()])
+                text = (SITE / name).read_text(encoding='utf-8')
+                # the check against your own list is not in a release before 0.2.6, and the page says so
+                self.assertIn('--egress-policy</code>', text)
+                self.assertIn('0.2.6', text)
 
     def test_no_title_holds_a_long_dash(self):
         for page in sorted(SITE.glob('*.html')):

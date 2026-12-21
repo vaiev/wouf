@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="it" data-brand="wouf" data-theme="dark" data-icons="icons.svg" data-vaiev-manual>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>WOUF: Settore pubblico</title>
+<meta name="description" content="Agenti IA che escono solo dalla vostra porta, con un registro firmato che i vostri responsabili della sicurezza delle informazioni verificano da sé, offline.">
+<link rel="icon" href="brand/wouf-icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://wouf.dev/settore-pubblico.html">
+<link rel="alternate" hreflang="en" href="https://wouf.dev/public-sector.html">
+<link rel="alternate" hreflang="de" href="https://wouf.dev/oeffentliche-hand.html">
+<link rel="alternate" hreflang="fr" href="https://wouf.dev/secteur-public.html">
+<link rel="alternate" hreflang="it" href="https://wouf.dev/settore-pubblico.html">
+<link rel="alternate" hreflang="x-default" href="https://wouf.dev/public-sector.html">
+<meta property="og:title" content="WOUF: Settore pubblico">
+<meta property="og:description" content="Agenti IA che escono solo dalla vostra porta, con un registro firmato che i vostri responsabili della sicurezza delle informazioni verificano da sé, offline.">
+<meta property="og:url" content="https://wouf.dev/settore-pubblico.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WOUF">
+<meta property="og:locale" content="it_CH">
+<meta property="og:image" content="https://wouf.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="WOUF: Verifiable, contained agent work. An agent team in a folder, set up with the AI tool you already use. wouf.dev">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="WOUF: Settore pubblico">
+<meta name="twitter:description" content="Agenti IA che escono solo dalla vostra porta, con un registro firmato che i vostri responsabili della sicurezza delle informazioni verificano da sé, offline.">
+<meta name="twitter:image" content="https://wouf.dev/og.png">
+<meta name="theme-color" content="#0a0c11">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/site-fonts.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/materials.css">
+<link rel="stylesheet" href="css/components.css">
+<link rel="stylesheet" href="css/patterns.css">
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="css/docs.css">
+<link rel="expect" href="#end" blocking="render">
+<script src="js/vt.js"></script>
+<script src="js/vaiev.js" defer></script>
+<script src="js/site.js" defer></script>
+</head>
+<body>
+<div class="field" aria-hidden="true"></div>
+<a class="skip" href="#doc">Vai al contenuto</a>
+<header class="site-bar lens" data-collapsible>
+  <a class="lockup brand-word" href="index.html" aria-label="WOUF, home"><svg class="logo" aria-hidden="true"><use href="icons.svg#wouf-word"/></svg></a>
+  <nav class="site-links" aria-label="Sections"><a class="home-link" href="index.html">Home</a><a href="examples.html">Examples</a><a href="docs.html">Docs</a></nav>
+  <a class="icon-btn press gh" href="https://github.com/vaiev/wouf" aria-label="WOUF on GitHub"><svg class="icon" aria-hidden="true"><use href="icons.svg#github"/></svg></a>
+</header>
+<main class="page site wide" id="top">
+<div class="docs docs-generated docs-paged public-sector"><nav class="docs-nav" aria-label="In questa pagina"><p class="docs-group">In questa pagina</p><a href="#perche">Perché</a><a href="#una-porta">Una porta, due registri</a><a href="#limiti">Cosa non mostra</a><a href="#configurazione">Configurazione</a><a href="#svizzera">Esempio: la Svizzera</a><a href="#insieme">Costruire insieme</a><a href="#domande">Domande</a></nav><article class="prose" id="doc" tabindex="-1">
+<p class="docs-crumb">WOUF per il settore pubblico</p>
+<h1 id="settore-pubblico">Settore pubblico</h1>
+<nav class="lang-switch cluster" aria-label="Lingua"><a class="btn btn-text press" href="public-sector.html" hreflang="en" lang="en">English</a><a class="btn btn-text press" href="oeffentliche-hand.html" hreflang="de" lang="de">Deutsch</a><a class="btn btn-text press" href="secteur-public.html" hreflang="fr" lang="fr">Français</a><a class="btn btn-tonal press" href="settore-pubblico.html" hreflang="it" lang="it" aria-current="page">Italiano</a></nav>
+<p class="docs-lead">Agenti IA che escono solo dalla vostra porta, e un registro che i vostri responsabili della sicurezza delle informazioni possono verificare da sé.</p>
+<h2 id="perche">Perché è importante</h2>
+<p>Le amministrazioni vogliono usare agenti IA per il software e per i compiti specialistici. Le loro regole sull’IA però sono per lo più scritte su carta: niente dati confidenziali né dati personali negli strumenti di IA, risultati verificati da una persona, la responsabilità resta in capo alle persone. Gli agenti agiscono da soli: leggono file, avviano strumenti e aprono connessioni. A posteriori, pochi sanno dire che cosa è andato dove.</p>
+<p>Due domande decidono se un ufficio può usare un modello. WOUF risponde solo alla seconda.</p>
+<ul><li><p><strong>Diritto applicabile e contratto.</strong> Quale fornitore può ricevere quali dati. Una regione svizzera o europea di un fornitore cloud statunitense resta un fornitore statunitense. Lo decide l’ufficio con la propria analisi del bisogno di protezione; per il lavoro confidenziale la risposta è spesso un modello nei propri locali o presso un fornitore del proprio paese.</p></li>
+<li><p><strong>Controllo e prova.</strong> Anche dove un modello è ammesso: l’ufficio può imporre che gli agenti prendano solo la via ammessa, e verificarlo dopo? WOUF serve a questo.</p></li></ul>
+<h2 id="una-porta">Una porta, due registri</h2>
+<ul><li><p><strong>La porta (WOUF).</strong> Ogni bot lavora nella propria sandbox. Con <code>network = egress</code> raggiunge solo gli host della sua lista. In un ufficio la lista contiene il gateway: lasciare vuoto <code>allow</code> e impostare il gateway in <code>needs.&lt;runner&gt;</code>. Una CLI di agenti che accede presso il suo produttore ha bisogno anche degli host di accesso di quest’ultimo.</p></li>
+<li><p><strong>Le regole (l’ufficio).</strong> Il gateway decide quale modello, quale regione e quale account può usare un lavoro, e registra ogni richiesta.</p></li>
+<li><p><strong>Registro uno (WOUF).</strong> Per ogni modifica integrata, un’attestazione firmata indica, per ogni esecuzione di bot, la sandbox, la modalità di rete e ogni destinazione (<code>host:port</code>) raggiunta attraverso il proxy di uscita.</p></li>
+<li><p><strong>Registro due (l’ufficio).</strong> Il log del gateway stesso.</p></li></ul>
+<p>Dove si trova il gateway conta. Un gateway con un nome pubblico (porta 443) entra con il suo nome nella lista del team, il registro lo indica e il vostro file di policy lo ammette come <code>host NAME:443</code>. Un gateway nella vostra rete si raggiunge con <code>[egress] private</code> (un indirizzo IP numerico e una porta): il registro conta queste connessioni ma non le indica, e la vostra lista può rispondere solo <code>private allowed</code>.</p>
+<p>Chi verifica porta la propria lista di destinazioni ammesse e verifica offline, con la chiave pubblica del team, senza codice WOUF e senza doversi fidare del clone:</p>
+<pre><code>python3 -I wouf-verify.py receipts/&lt;landed&gt;.json --repo . --commit &lt;landed-commit&gt; \
+  --key SHA256:&lt;fingerprint&gt; --egress-policy &lt;your-list&gt;
+</code></pre>
+<pre><code># cosa il nostro ufficio ammette per questo tipo di lavoro
+host gateway.office.example:443
+</code></pre>
+<p>Il risultato termina con una riga: verificato, che termina con <code>bot runs within your policy file</code>, oppure un rifiuto con il motivo: nessuna esecuzione di bot, un bot fuori da una sandbox, una rete aperta, un log mancante, una destinazione che non è nella vostra lista, connessioni private che la vostra lista non ammette, un gate eseguito con accesso alla rete. Il registro resta la parola del team, e un team può ometterne uno: considerate un’attestazione mancante come un errore. <code>--egress-policy</code> arriva con WOUF 0.2.6, in entrambi gli strumenti di verifica: <code>team attest verify</code> e il file unico <code>verifier/wouf-verify.py</code>, che richiede solo Python, git e <code>ssh-keygen</code>.</p>
+<h2 id="limiti">Cosa mostra il registro, e cosa no</h2>
+<ul><li><p>Una destinazione è un nome e una porta. Il registro non mostra quale modello ha risposto, con quale account né che cosa è stato inviato: questo lo mostra il log del gateway. Dove il fornitore elabora i dati lo stabilisce il suo contratto.</p></li>
+<li><p>Indica gli host raggiunti, non la lista del team. Una lista più ampia della vostra passa finché sono stati usati solo host ammessi.</p></li>
+<li><p>La sessione del lead, la CLI di agenti che pianifica, distribuisce il lavoro e firma, gira fuori dalle sandbox e non è nel registro. La controllate con le vostre regole di rete.</p></li>
+<li><p>Il registro è quello del team: un lead compromesso può firmare qualsiasi cosa. Per questo il secondo registro è quello del gateway, non quello di WOUF.</p></li>
+<li><p>I due registri non condividono ancora un identificativo di esecuzione; confrontarli richiede marche temporali e valutazione. Un identificativo comune è previsto.</p></li>
+<li><p>Il proxy delle chiavi, che tiene la chiave del modello lontana dai bot, è attivabile con un’opzione, spento per impostazione predefinita e rifiutato in modalità container; la sua prova su bwrap è il prossimo passo.</p></li>
+<li><p>Il proxy di uscita prende il nome dalla richiesta di connessione e non lo confronta con il nome nella connessione cifrata.</p></li>
+<li><p>Alla sandbox <code>bwrap</code> manca il filtro aggiuntivo delle chiamate di sistema di un container. Il flusso in container è testato con uno strumento sostitutivo, non ancora con quelli reali. Finora WOUF è stato usato solo dal suo autore.</p></li></ul>
+<h2 id="configurazione">Configurazione in un ufficio</h2>
+<ol><li><p><strong>Scegliere il gateway.</strong> Un gateway dei modelli con un log, presso un fornitore ammesso o nella vostra rete. Per il lavoro confidenziale, un modello nei vostri locali: un modello aperto come lo svizzero Apertus può girare dietro un server locale che parla l’API compatibile con OpenAI.</p></li>
+<li><p><strong>Chiudere la porta.</strong> Far girare i bot in una sandbox (<code>mode = bwrap</code> su Linux, oppure un container) con <code>network = egress</code> e solo il gateway, come sopra. Configurare ogni CLI di agenti perché usi il gateway.</p></li>
+<li><p><strong>Tenere la lista da sé.</strong> Il file di policy resta presso i vostri responsabili della sicurezza delle informazioni, fuori dal repository.</p></li>
+<li><p><strong>Verificare ogni consegna</strong> con <code>--egress-policy</code>, offline.</p></li>
+<li><p><strong>Far controfirmare da una persona.</strong> Una persona firma i byte dell’attestazione con la propria chiave SSH (<code>ssh-keygen -Y sign</code>), <code>team attest countersign</code> aggiunge questa firma e <code>team attest verify</code> con <code>--human-signers FILE</code> la verifica. Questo mostra che la chiave della persona ha firmato, non che la persona ha letto il codice. Lo strumento di verifica in un solo file non verifica le controfirme.</p></li></ol>
+<p>Questa configurazione non ha ancora girato in nessun ufficio. Un progetto pilota è il prossimo passo, e preferiamo farlo con voi piuttosto che per voi.</p>
+<h2 id="svizzera">Esempio: l’Amministrazione federale svizzera</h2>
+<p>Queste regole sono rilevanti:</p>
+<ul><li><p>Il promemoria della Cancelleria federale sull’IA generativa chiede di non inserire informazioni confidenziali né dati personali in strumenti di IA accessibili al pubblico e di verificare ogni risultato. WOUF limita le destinazioni a cui i bot possono connettersi (la sessione del lead non è coperta) e registra le revisioni. Le revisioni nel registro sono di bot; solo una controfirma è di una persona.</p></li>
+<li><p>L’articolo 9 della legge federale concernente l’impiego di mezzi elettronici per l’adempimento dei compiti delle autorità (LMeCA) chiede all’Amministrazione federale di pubblicare come open source il software che sviluppa o fa sviluppare, salvo che vi si oppongano diritti di terzi o motivi di sicurezza. WOUF è open source con licenza Apache 2.0, e ciò che un ufficio vi costruisce sopra può seguire la stessa via.</p></li>
+<li><p>Il 12 febbraio 2025 il Consiglio federale ha deciso che la Svizzera deve ratificare la Convenzione quadro del Consiglio d’Europa sull’intelligenza artificiale, con le sue esigenze di trasparenza e vigilanza, e ha fatto preparare un progetto per la consultazione. Un registro firmato di ciò che hanno fatto gli agenti IA, verificabile da chiunque, può servire da documentazione; da solo non adempie un obbligo.</p></li></ul>
+<p>Le stesse domande si pongono per cantoni, comuni, aziende pubbliche, ospedali e scuole universitarie, e per enti pubblici di altri paesi con regole simili.</p>
+<h2 id="insieme">Costruire insieme</h2>
+<p>WOUF è aperto, e questa parte è giovane. Se lavorate in un’amministrazione, in un’azienda o nella ricerca e volete provarlo, criticarlo o costruire con noi le parti mancanti, aprite una issue su <a href="https://github.com/vaiev/wouf">github.com/vaiev/wouf</a>: un progetto pilota, un gateway che usate, una regola che il vostro ufficio deve veder verificata. Una revisione della verifica stessa è benvenuta quanto il codice. L’italiano, il tedesco, il francese e l’inglese sono benvenuti.</p>
+<h2 id="domande">Domande</h2>
+<p><strong>Con WOUF un ufficio può usare Claude, Codex o un altro modello cloud per dati confidenziali?</strong> Non con WOUF da solo. WOUF fa sì che i bot raggiungano solo il vostro gateway, e lo mostra. Quale modello può stare dietro il gateway lo decidete voi.</p>
+<p><strong>Funziona senza internet?</strong> In linea di principio sì, con un modello locale: nella sandbox stessa con <code>network = none</code>, oppure nella vostra rete con <code>egress</code> e <code>[egress] private</code>. Un’esecuzione completa del team su un modello locale con chiamate di strumenti non è ancora testata, e anche la sessione del lead ha bisogno di un modello.</p>
+<p><strong>Quanto costa?</strong> Nulla: il software è open source con licenza Apache 2.0.</p>
+</article></div>
+  <footer class="site-foot">
+    <p class="foot-made"><a class="vaiev" href="https://vaiev.com"><svg class="logo" aria-hidden="true"><use href="icons.svg#vaiev-symbol"/></svg>VAIEV</a></p>
+    <p class="foot-legal"><span>© 2026 VAIEV · WOUF is open source under the Apache 2.0 license</span><a class="icon-btn press gh" href="https://github.com/vaiev/wouf" aria-label="WOUF on GitHub"><svg class="icon icon-s" aria-hidden="true"><use href="icons.svg#github"/></svg></a><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="contribute.html">Contribute</a><a href="https://vaiev.com/privacy/">Privacy &amp; contact</a></p>
+  </footer>
+</main>
+<span id="end" hidden></span>
+</body>
+</html>
