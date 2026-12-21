@@ -53,6 +53,9 @@ from pathlib import Path
 NAMESPACE = "wouf-release"
 PATHS = (".agents", "INSTALL.md", "LICENSE", "NOTICE")
 OPTIONAL = ("install.sh",)
+INSTALLER = "install.sh"
+# The two lines of the repository's install.sh that build writes for the release (and nothing else).
+PLACEHOLDERS = (b"VERSION=unreleased", b"SIGNERS=''")
 VERIFIER = "verifier/wouf-verify.py"
 SUMS, SIG = "SHA256SUMS", "SHA256SUMS.sig"
 NUMBER = r"(?:0|[1-9][0-9]{0,4})"
@@ -162,6 +165,24 @@ def as_committed(repo: Path, full: str, paths: list, tar: bytes, stem: str) -> N
                           "drops it); build where none does")
 
 
+def released_installer(repo: Path, full: str, version: str) -> bytes:
+    """install.sh of the commit with its two placeholder lines written: the version and the key lines of
+    .agents/release_signers at the commit."""
+    script = git(repo, "cat-file", "blob", f"{full}:{INSTALLER}")
+    try:
+        signers = signers_of(git(repo, "cat-file", "blob", f"{full}:.agents/release_signers"))
+    except Refused as why:  # no key line yet, or a line that is not one: such a script could check nothing
+        raise Refused(f"{INSTALLER} needs the key lines of .agents/release_signers at the commit "
+                      f"(docs/RELEASING.md): {why}") from None
+    lines = script.split(b"\n")
+    for placeholder, line in ((PLACEHOLDERS[0], f"VERSION={version}"),
+                              (PLACEHOLDERS[1], "SIGNERS='" + "\n".join(whole for _, whole in signers) + "'")):
+        if lines.count(placeholder) != 1:
+            raise Refused(f"{INSTALLER} must hold the line {placeholder.decode()} once")
+        lines[lines.index(placeholder)] = line.encode("ascii")
+    return b"\n".join(lines)
+
+
 def build_files(repo: Path, commit: str) -> tuple[str, dict]:
     """(the version, the release files by name) of a commit; the same bytes each time."""
     full, version, paths = release_of(repo, commit)
@@ -170,6 +191,8 @@ def build_files(repo: Path, commit: str) -> tuple[str, dict]:
     as_committed(repo, full, paths, tar, stem)
     files = {f"{stem}.tar.gz": gzipped(tar),
              "wouf-verify.py": git(repo, "cat-file", "blob", f"{full}:{VERIFIER}")}
+    if INSTALLER in paths:
+        files[INSTALLER] = released_installer(repo, full, version)
     listed = {**files, f"{stem}.tar": tar}
     files[SUMS] = "".join(f"{digest(listed[name])}  {name}\n" for name in sorted(listed)).encode("ascii")
     return version, files

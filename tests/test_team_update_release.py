@@ -18,10 +18,12 @@ import socketserver
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_install_sh as installer  # noqa: E402
 import test_team_update as base  # noqa: E402
 
 MANIFEST = base.MANIFEST
@@ -257,10 +259,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((self.project / SIGNERS).read_bytes(), installed)
 
     def test_a_release_built_by_release_pack_and_signed_as_released_is_planned(self):
-        """The owner's way end to end: scripts/release_pack.py build of this repository, ssh-keygen -Y sign."""
+        """The owner's way end to end: scripts/release_pack.py build of this repository's pack (with the owner's key
+        line, which install.sh needs), ssh-keygen -Y sign."""
         root = Path(__file__).resolve().parents[1]
         built = self.root / 'built'
-        done = subprocess.run([sys.executable, str(root / 'scripts/release_pack.py'), 'build', '--repo', str(root),
+        repo = installer.release_repo(self.root, [installer.signer_line('owner', self.owner)])
+        done = subprocess.run([sys.executable, str(root / 'scripts/release_pack.py'), 'build', '--repo', str(repo),
                                '--commit', 'HEAD', '--out', str(built)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.sign(built, self.owner)
@@ -375,14 +379,16 @@ class ReleasePackParityTest(unittest.TestCase):
             from teamlib import update
         finally:
             del sys.path[:2]
-        version, files = release_pack.build_files(root, 'HEAD')
+        with tempfile.TemporaryDirectory() as folder:
+            repo = installer.release_repo(Path(folder), [installer.signer_line('k', installer.key(Path(folder), 'k'))])
+            version, files = release_pack.build_files(repo, 'HEAD')
+            committed = subprocess.run(['git', '-C', str(repo), 'ls-tree', '-r', '--name-only', 'HEAD', '--',
+                                        '.agents'], capture_output=True, text=True, check=True).stdout.split()
         listed_version, listed = update.sums_of(files['SHA256SUMS'])
         self.assertEqual(listed_version, version)
         tar = update.gunzip(files[f'wouf-{version}.tar.gz'])
         self.assertEqual(hashlib.sha256(tar).hexdigest(), listed[f'wouf-{version}.tar'])
         unpacked = update.unpack(tar, version)
-        committed = subprocess.run(['git', '-C', str(root), 'ls-tree', '-r', '--name-only', 'HEAD', '--', '.agents'],
-                                   capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(sorted(name for name in unpacked if name.startswith('.agents/')), sorted(committed))
         self.assertEqual(unpacked['.agents/VERSION'][0].decode().strip(), version)
         self.assertEqual(unpacked['.agents/bin/team'][1], 0o755)

@@ -26,6 +26,7 @@ Code, comments, docs, commit messages and PRs: English.
 ## Layout
 
 - `INSTALL.md`: the setup the user's agent CLI follows
+- `install.sh`: the installer a stranger runs without an agent; the repository's copy carries placeholders, `scripts/release_pack.py build` writes the release's version and key lines into the released copy; tested in `tests/test_install_sh.py`
 - `.agents/`: the pack (`START.md`, `rules.md`, `roles/`, `skills/`) and its catalogs (`bots/`, `connectors/`: examples, off by default)
 - `.agents/bin/team`, `.agents/bin/log`, `.agents/bin/secret`, `.agents/bin/federate`, `.agents/bin/project`, `.agents/bin/guard`: helpers (standard-library Python, Python 3.9+; tested in `tests/test_team_cli.py`, `tests/test_log.py`, `tests/test_secret.py`, `tests/test_federate.py`, `tests/test_project_phases.py`, `tests/test_guard.py`; container tests need Docker or Podman)
 - `.agents/tools/`: programs the helpers run beside a bot (`egress_proxy.py`, `key_proxy.py`; standard library, tested in `tests/test_egress_proxy.py` and `tests/test_key_proxy.py`; no test ships in the pack); their manual is `catalog/tools/egress-proxy/README.md`

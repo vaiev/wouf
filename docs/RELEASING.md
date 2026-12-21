@@ -10,7 +10,8 @@ A release has these files, all made from the tagged commit:
 |---|---|
 | `wouf-X.Y.Z.tar.gz` | the pack: `.agents/`, `INSTALL.md`, `LICENSE`, `NOTICE`, and `install.sh` once the commit has one, below `wouf-X.Y.Z/` |
 | `wouf-verify.py` | the verifier in one file, `verifier/wouf-verify.py` at that commit |
-| `SHA256SUMS` | one line for each of the two, and one for `wouf-X.Y.Z.tar`, the archive unpacked by gzip |
+| `install.sh` | once the commit has one: the installer with its two placeholder lines written, `VERSION=X.Y.Z` and `SIGNERS='...'` from the key lines of `.agents/release_signers` at that commit; build refuses while that file holds no key |
+| `SHA256SUMS` | one line for each of these, and one for `wouf-X.Y.Z.tar`, the archive unpacked by gzip |
 | `SHA256SUMS.sig` | the owner's signature over `SHA256SUMS`, namespace `wouf-release` |
 
 The line for `wouf-X.Y.Z.tar` ties the download to the public history. Anyone with the tagged commit can make that tar and compare its digest, without the release files:
@@ -56,7 +57,7 @@ The key that signs releases is the owner's own. It is not the team's signing key
 
    The last line starts `verified-release X.Y.Z` and names the key's fingerprint. Anything else ends `refused: <reason>`.
 
-5. Upload the four files to the release.
+5. Upload the five files to the release: the archive, `wouf-verify.py`, `install.sh`, `SHA256SUMS` and `SHA256SUMS.sig` (four for a commit without `install.sh`).
 
 ## What a check proves, and what not
 

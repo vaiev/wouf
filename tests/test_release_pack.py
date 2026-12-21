@@ -189,12 +189,32 @@ class BuildTest(Fixture):
         self.assertFalse(os.access(top / ".agents/VERSION", os.X_OK))
 
     def test_install_sh_joins_the_archive_where_the_commit_has_it(self) -> None:
-        (self.repo / "install.sh").write_text("#!/bin/sh\n")
-        self.git("add", "install.sh")
+        """...and beside it as the released copy, its version and key lines written (T-64)."""
+        key = 'owner namespaces="wouf-release" ssh-ed25519 ' + "A" * 68
+        (self.repo / "install.sh").write_text("#!/bin/sh\nVERSION=unreleased\nSIGNERS=''\nrun\n")
+        (self.repo / ".agents/release_signers").write_text(f"# signers\n{key}\n")
+        self.git("add", "install.sh", ".agents/release_signers")
         self.git("commit", "-q", "-m", "two")
         out = self.build(commit="HEAD")
         listing = run("tar", "-tzf", out / "wouf-0.9.1.tar.gz").stdout.decode()
         self.assertIn("wouf-0.9.1/install.sh\n", listing)
+        self.assertEqual((out / "install.sh").read_text(), f"#!/bin/sh\nVERSION=0.9.1\nSIGNERS='{key}'\nrun\n")
+        self.assertIn("  install.sh\n", (out / "SHA256SUMS").read_text())
+
+    def test_install_sh_needs_a_release_key_and_its_two_lines(self) -> None:
+        cases = {"no key": ("VERSION=unreleased\nSIGNERS=''\n", "# none\n", ".agents/release_signers"),
+                 "no line": ("VERSION=0.1\nSIGNERS=''\n", 'k namespaces="wouf-release" ssh-ed25519 ' + "A" * 68 + "\n",
+                             "VERSION=unreleased")}
+        for case, (script, signers, reason) in cases.items():
+            with self.subTest(case=case):
+                (self.repo / "install.sh").write_text("#!/bin/sh\n" + script)
+                (self.repo / ".agents/release_signers").write_text(signers)
+                self.git("add", "install.sh", ".agents/release_signers")
+                self.git("commit", "-q", "-m", case)
+                out = self.tmp / case.replace(" ", "-")
+                code, text, err = pack("build", "--repo", self.repo, "--commit", "HEAD", "--out", out)
+                self.assertEqual(code, 1, text + err)
+                self.assertIn(reason, text.strip().splitlines()[-1])
 
     def test_build_reads_no_key_and_signs_nothing(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

@@ -31,7 +31,7 @@ jobs:
         run: |
           # --no-renames: a moved file lists both its old and its new path.
           changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
-          if printf '%s\n' "$changed" | grep -Eq '^(INSTALL\.md|scripts/install-smoke\.sh|tests/test_install_smoke\.py|\.agents/START\.md)$|^\.agents/team/'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(INSTALL\.md|install\.sh|scripts/install-smoke\.sh|scripts/release_pack\.py|tests/test_install_smoke\.py|tests/test_install_sh\.py|\.agents/START\.md)$|^\.agents/team/'; then
             echo "install=true" >> "$GITHUB_OUTPUT"
           else
             echo "install=false" >> "$GITHUB_OUTPUT"
@@ -174,3 +174,17 @@ jobs:
               fi
               git config --global --add safe.directory "*"
               bash /src/scripts/install-smoke.sh /src'
+      # install.sh (T-64) in the same image: signed release files built from this commit, checked by sh (dash).
+      - name: install.sh in a fresh container
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" "$IMAGE" sh -c '
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends git python3 ca-certificates \
+                openssh-client curl >/dev/null
+              git config --global --add safe.directory "*"
+              cd /src && PYTHONPATH=tests PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_install_sh -v \
+                > /tmp/install-sh.log 2>&1; status=$?
+              cat /tmp/install-sh.log
+              if grep -Eq "\.\.\. skipped|skipped=" /tmp/install-sh.log; then echo "a test was skipped"; exit 1; fi
+              exit $status'
