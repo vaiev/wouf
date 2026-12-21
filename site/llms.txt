@@ -13,6 +13,7 @@
 - [Method](https://wouf.dev/docs-method.md): How the team works: one lead, a brief, a fresh review, and your yes where it counts.
 - [Safety](https://wouf.dev/docs-safety.md): Where the bots run, what they can reach, and where your data goes.
 - [Limits](https://wouf.dev/docs-limits.md): The known gaps, one by one.
+- [Public sector](https://wouf.dev/docs-public-sector.md): For an authority, its suppliers and regulated teams: what WOUF can show, what it cannot, and how to set it up.
 
 ## Reference
 

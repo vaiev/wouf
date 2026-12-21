@@ -378,6 +378,52 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 - The external pages are listed on that page; the WOUF sources are this section.
 
+## WOUF in the public sector
+
+- The facts about the Swiss federal administration come from the Federal Chancellery's report of 25 September 2026 and from the EMBAG, read on 2026-12-20 and listed under Public sources on that page. They are not repository sources, and no test checks them. No federal office uses or endorses WOUF: no repository source says otherwise, and this page makes no such claim.
+
+### Two questions, and the one WOUF answers
+
+- WOUF has no classification of information of its own and does not decide which model may be used: see Examples, An authority, such as the Swiss federal administration. A cloud agent CLI works through its provider's model API: see Safety, Network and egress. The frame "a starting point for the organisation's own assessment": the same Examples entry.
+
+### One door, two records
+
+- `network = egress`, a proxy for each run, an allowlist; the list of a run is `allow`, `needs.<runner>` and a brief's `Egress:` line with the lead's recorded yes: see Safety, Network and egress, and `.agents/team/config.ini::[egress] allow`.
+- The landing attestation names, for each run, the sandbox, the network setting, the hosts reached, the private connections and the refused attempts: `docs/RECEIPTS.md::Schema v2`, `.agents/bin/teamlib/evidence.py::egress_summary`, `.agents/bin/teamlib/evidence.py::routed_host`. Tests: `tests/test_flow_evidence.py::EgressSummaryTest.test_allowed_private_refused_and_malformed_lines`, `tests/test_flow_evidence.py::EgressSummaryTest.test_refusals_and_private_lines_count_whatever_their_host_field`, `tests/test_key_proxy_records.py::RouteHostTest` (a routed run names its route's host). Made by the lead with `team attest make` once the team has a signing key, nothing makes one by itself: `.agents/skills/review-merge.md::Sequence of work`; see Limits, Landing attestations. Test not found (instruction).
+- The office's own log is not WOUF's: no repository source writes or reads a gateway's log. One door and the second record: `docs/RECEIPTS.md::Your own list of destinations`. Test not found (a description of the office's side).
+- `--egress-policy FILE` in `team attest verify`, the file outside the repository, one `host NAME:PORT` a line, at least one bot run, private connections only with `private allowed`, a gate without network, the final line `; bot runs within your policy file` only where the whole attestation verifies: `.agents/bin/teamlib/verify.py::finish`, `.agents/bin/teamlib/verify.py::policy_of`, `.agents/bin/teamlib/verify.py::policy_file`, `.agents/bin/teamlib/verify.py::outside`, `.agents/bin/teamlib/verify.py::egress_policy`. Tests: `tests/test_verify_egress_policy.py::WithinTest.test_every_host_listed_passes_and_the_line_counts`, `tests/test_verify_egress_policy.py::WithinTest.test_a_run_without_network_needs_no_host`, `tests/test_verify_egress_policy.py::OutsideTest.test_a_host_that_is_not_listed`, `tests/test_verify_egress_policy.py::OutsideTest.test_a_run_without_a_sandbox`, `tests/test_verify_egress_policy.py::OutsideTest.test_an_incomplete_or_missing_proxy_log`, `tests/test_verify_egress_policy.py::SetupTest.test_a_file_inside_the_repository_is_refused`, `tests/test_verify_egress_policy.py::NoRunTest.test_a_record_without_a_bot_run`, `tests/test_verify_egress_policy.py::OutsideTest.test_private_connections_the_file_does_not_allow`, `tests/test_verify_egress_policy.py::OutsideTest.test_a_gate_with_network`, `tests/test_verify_egress_policy.py::OrderTest.test_a_partial_result_is_not_said_to_be_within`.
+
+### Which model, which route
+
+- `network = none` and `[egress] private = host:port`: see Safety, Network and egress. A run without network needs no host on the list: `tests/test_verify_egress_policy.py::WithinTest.test_a_run_without_network_needs_no_host`. Private connections are counted, not named as hosts, and pass the check only with `private allowed`: `.agents/bin/teamlib/evidence.py::egress_summary`. Tests: `tests/test_flow_evidence.py::EgressSummaryTest.test_allowed_private_refused_and_malformed_lines`, `tests/test_verify_egress_policy.py::WithinTest.test_private_connections_when_the_file_allows_them`. The bots' processing, not the lead's: see What the record does not show below. The empty `local` runner: `.agents/team/config.ini::[runner.local]`.
+- `needs.<runner>` as the model and login hosts of a CLI, set by the organisation: `.agents/team/config.ini::[egress] allow` (the comment names `needs.<runner>`). No tested recipe for an endpoint under an organisation's own contract: none found in `.agents/` or `catalog/`. Where a provider processes a request: outside the repository, no claim.
+- The built-in host lists are the vendors' model and login services: see Safety, Network and egress.
+
+### Where to start
+
+- Three suggestions of this page, not claims about any office. Open source as a rule: EMBAG, Article 9 (external). Checking with one file: see Check without WOUF below.
+
+### Set it up
+
+- The authority example: see Examples, An authority, such as the Swiss federal administration. An empty `proxy` is the pack's own egress proxy: `.agents/team/config.ini::[egress] proxy`, `.agents/tools/egress_proxy.py::Allowlist`. Test: `tests/test_egress_pack.py::FallbackTest.test_an_empty_name_is_the_packs_file`. A run without a sandbox fails the check: `tests/test_verify_egress_policy.py::OutsideTest.test_a_run_without_a_sandbox`. The trial that reads `egress.log`: `.agents/team/config.ini::[egress] allow` (the comment, "UNVERIFIED until the lead's trial"). Steps 3 and 4 are recommendations of this page; no code enforces where an office keeps its files or that it compares logs.
+
+### Check without WOUF
+
+- One file, Python 3.9 or newer, git and `ssh-keygen` from OpenSSH 8.7 or newer, the same exit code and final line apart from the listed differences: `verifier/wouf-verify.py::main`, `docs/RECEIPTS.md::One file`. Tests: `tests/test_wouf_verify.py::OneFileTest.test_it_parses_as_python_3_9_and_imports_the_standard_library_alone`, `tests/test_verify_egress_policy.py::WithinTest.test_every_host_listed_passes_and_the_line_counts` (both tools on the same attestation and policy file).
+
+### What the record does not show
+
+- The lead's session is outside the sandboxes and not in the record; a destination is a name and a port; the record is the team's own: `docs/RECEIPTS.md::Your own list of destinations`. Test: `tests/test_verify_egress_policy.py::WithinTest.test_every_host_listed_passes_and_the_line_counts` (the line "the lead's own session is not in the record"); the rest is a description of limits, test not found.
+- The proxy takes the name from the connection request and reads nothing of the encrypted connection, so it compares no name inside it: `.agents/tools/egress_proxy.py::Proxy._open_tunnel`. Test not found (limitation).
+- For encrypted connections the proxy sees only the host name, an approved host can still carry data out, the key reaches the bot unless the key proxy is on, the key proxy is off by default and in `bwrap` mode only: see Limits, The default network is open.
+- The egress proxy connects to its destinations directly and has no setting for an outbound proxy of the network it runs in: `.agents/tools/egress_proxy.py::Proxy._dial`, `.agents/tools/egress_proxy.py::default_connect`. Test not found (limitation).
+
+### Who stands behind WOUF
+
+- Apache License 2.0, published by VAIEV: `LICENSE`, `NOTICE`. Helpers in standard-library Python: see Safety, How `.agents/` is built.
+- Maintained by one person, no support contract, no security audit by an outside party: a statement of the maintainer. Test not found.
+- Built with WOUF, written by an agent team under the owner's lead, the team and its models named: `README.md::Built with WOUF`. Landing attestations of WOUF's own changes in `receipts/` of the public repository and the fingerprint of the key that signs them: `README.md::A landing attestation for each landed change`. Test not found (the files are in `receipts/` of the public repository, not in this tree). An attestation of the 0.2.1 form never passes a policy file: `.agents/bin/teamlib/verify.py::outside`. Test: `tests/test_verify_egress_policy.py::OldFormTest.test_the_0_2_1_form_never_passes`.
+
 ## Contribute
 
 ### Contribute (introduction)

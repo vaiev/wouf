@@ -43,6 +43,8 @@ PAGES = (
      'Where the bots run, what they can reach, and where your data goes.'),
     ('limits.md', 'docs-limits.html', 'Limits', 'Limits', 'Understand',
      'The known gaps, one by one.'),
+    ('public-sector.md', 'docs-public-sector.html', 'Public sector', 'Public sector', 'Understand',
+     'For an authority, its suppliers and regulated teams: what WOUF can show, what it cannot, and how to set it up.'),
     ('SOURCES.md', 'docs-sources.html', 'Sources', 'Sources', 'Reference',
      'Each claim in this guide, with the file that backs it and, where there is one, the test that checks it.'),
 )
