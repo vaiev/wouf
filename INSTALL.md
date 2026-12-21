@@ -90,18 +90,36 @@ Tell the human, in at most eight lines:
 
 ## Update
 
-Run `.agents/bin/team update` to preview an update from the public WOUF repository's
-default branch, then `.agents/bin/team update --yes` to apply the displayed plan and
-run `team doctor`. Use `--from URL|PATH` for another git repository or local clone,
-and `--ref REF` for a tag or commit. Local clones supply committed files only.
+Run `.agents/bin/team update` to preview an update to the newest signed release, then
+`.agents/bin/team update --yes` to apply the displayed plan and run `team doctor`. The
+update takes three forms:
+
+- `team update`, or `team update --to X.Y.Z` for one release: it fetches
+  `wouf-X.Y.Z.tar.gz`, `SHA256SUMS` and `SHA256SUMS.sig` from the release page
+  (`WOUF_RELEASE_URL` names a mirror, https only).
+- `team update --from DIR`: the same three files from a folder, offline.
+- `team update --unsigned [--from URL|PATH] [--ref REF]`: a git repository or local
+  clone (committed files only), the public repository's default branch without
+  `--from`. No signature is checked, and the plan's first line says so.
+
+A release counts only when a key in the installed `.agents/release_signers` signed its
+`SHA256SUMS` (namespace `wouf-release`) and the archive has the listed digests; the
+archive holds only plain files and folders below `wouf-X.Y.Z/`. Anything else stops
+with a last line `refused: <reason>` before a file is written. A new release signers
+file comes only with a signed release, and the plan names its keys in a line
+`release signers change:`; an unsigned source keeps the installed one (its code and
+upgrade steps still run unchecked, so they could change it later). If the installed
+file holds no key yet, the command stops and names the ways on: add the publisher's
+key line ([docs/RELEASING.md](docs/RELEASING.md)), or take a git source with `--unsigned`.
 
 The plan shows the current and target release versions, the upgrade path and each
-step's dry-run, the source commit, files added, changed and retired, nested user-owned
-files kept, and available disk space. Release entries in `.agents/upgrade/` describe
+step's dry-run, the signed release and its signer (or the source commit), files added,
+changed and retired, nested user-owned files kept, and available disk space. Release entries in `.agents/upgrade/` describe
 and chain every version's steps; see [.agents/upgrade/README.md](.agents/upgrade/README.md).
 Preview writes nothing in the project. The source must be a WOUF pack with a VERSION;
-it is cloned outside the project and removed on success or failure. Downgrading
-requires both an explicit `--ref` and `--force`; steps do not run backwards.
+a git source is cloned outside the project and removed on success or failure. Downgrading
+requires `--force` and the older release named with `--to` (or `--unsigned` with
+`--ref`); steps do not run backwards.
 
 The command requires the ownership manifest described below, with `.agents/VERSION`
 confirmed as pack-owned. It refuses uncommitted changes to managed files or the

@@ -88,7 +88,7 @@ class UpgradeTo020Test(unittest.TestCase):
 
     def update(self) -> subprocess.CompletedProcess:
         result = subprocess.run([sys.executable, str(self.project / '.agents/bin/team'), 'update',
-                                 '--from', str(self.source), '--yes'],
+                                 '--unsigned', '--from', str(self.source), '--yes'],
                                 cwd=self.project, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(list(self.scratch.iterdir()), [], result.stdout + result.stderr)

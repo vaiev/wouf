@@ -18,21 +18,47 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
+import zlib
 
 from teamlib import core, engine
 from teamlib.core import PROJECT, die, say, visible
 
 USAGE = """
-  team update [--from URL|PATH] [--ref REF] [--yes] [--force]
-                                      preview a pack update; --yes applies it and runs doctor;
-                                      --force permits uncommitted changes to managed files
+  team update [--to X.Y.Z | --from DIR] [--yes] [--force]
+                                      preview a pack update from signed release files (the newest release,
+                                      release X.Y.Z, or a folder of release files); --yes applies it and runs
+                                      doctor; --force permits uncommitted changes to managed files
+  team update --unsigned [--from URL|PATH] [--ref REF] [--yes] [--force]
+                                      the same from a git repository; no release signature is checked
   team update --rollback [ID]          restore a backup (latest when ID is omitted)
   team update --list-backups           list dated managed-file and team-state backups
   team update --bots [--yes] [--wait]  preview a bot image refresh; --yes rebuilds and checks logins;
                                       --wait waits for running bot tasks without stopping them
 """
 DEFAULT_SOURCE = 'https://github.com/vaiev/wouf'
+# Where release files live: <base>/latest/download/<file> and <base>/download/vX.Y.Z/<file>. WOUF_RELEASE_URL names
+# a mirror; the signature decides either way, so a mirror can withhold a release but not change one.
+RELEASES = DEFAULT_SOURCE + '/releases'
+SIGNERS = '.agents/release_signers'
+NAMESPACE = 'wouf-release'
+SUMS, SIG = 'SHA256SUMS', 'SHA256SUMS.sig'
+NUMBER = r'(?:0|[1-9][0-9]{0,4})'
+RELEASE_VERSION = re.compile(rf'{NUMBER}\.{NUMBER}\.{NUMBER}')
+SUM_LINE = re.compile(r'([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]{0,99})')
+ARCHIVE = re.compile(rf'wouf-({NUMBER}\.{NUMBER}\.{NUMBER})\.tar\.gz')
+SIGNER = re.compile(r'([A-Za-z0-9][A-Za-z0-9._@-]{0,99}) namespaces="wouf-release" '
+                    r'(ssh-ed25519|sk-ssh-ed25519@openssh\.com) ([A-Za-z0-9+/]{20,1000}={0,2})')
+ARMOR = re.compile(rb'-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]{1,8000}-----END SSH SIGNATURE-----\n?')
+FINGERPRINT = re.compile(r'SHA256:[A-Za-z0-9+/]{43}')
+LIMIT = 64 * 1024 * 1024  # the most bytes read from one release file or unpacked from the archive
+SMALL = 64 * 1024  # the most bytes read from SHA256SUMS, its signature or a signers file
+NO_SIGNER = ('refused: .agents/release_signers holds no release key, so no release can be checked: add the '
+             "publisher's key line (docs/RELEASING.md), then use team update or --from DIR; or take a git "
+             'source unchecked with --from URL|PATH --unsigned')
 MANIFEST = '.agents/team/.pack-files'
 VERSION = '.agents/VERSION'
 BACKUPS = '.agents/team/backups'
@@ -94,7 +120,8 @@ runpy.run_path(str(team), run_name='__main__')
 class UpdateParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's default error echoes arbitrary arguments, which may contain credentials.
-        die('usage: team update [--from URL|PATH] [--ref REF] [--yes] [--force] '
+        die('usage: team update [--to X.Y.Z | --from DIR] [--yes] [--force], '
+            'team update --unsigned [--from URL|PATH] [--ref REF] [--yes] [--force] '
             'or team update --bots [--yes] [--wait]')
 
 
@@ -176,21 +203,267 @@ def git(at, *args):
 
 def source_files(repo):
     entries = git(repo, 'ls-tree', '-rz', 'HEAD', '--', '.agents').split(b'\0')
-    files = {}
+    names = []
     for entry in filter(None, entries):
         header, raw_name = entry.split(b'\t', 1)
         name = raw_name.decode('utf-8')
+        mode, kind, _ = header.split()
+        if not name.startswith('.agents/team/') and (kind != b'blob' or mode not in (b'100644', b'100755')):
+            die('source is not a safe WOUF pack: only regular pack files are supported')
+        names.append(name)
+    return pack_files(names, lambda name: read_file(repo, name))
+
+
+def pack_files(names, reader):
+    """The pack's files by name, .agents/team/ left out; reader(name) gives (bytes, mode), or None for a name
+    that is not a regular file."""
+    files = {}
+    for name in names:
         if name == '.agents/team' or name.startswith('.agents/team/'):
             continue
-        mode, kind, _ = header.split()
         managed_name(name)
-        if kind != b'blob' or mode not in (b'100644', b'100755'):
+        files[name] = reader(name)
+        if files[name] is None:
             die('source is not a safe WOUF pack: only regular pack files are supported')
-        files[name] = read_file(repo, name)
     required = ('.agents/START.md', '.agents/rules.md', '.agents/roles/lead.md',
                 '.agents/bin/team', '.agents/bin/teamlib/core.py', VERSION)
-    if not all(name in files for name in required) or read_file(repo, '.agents/team/config.ini') is None:
+    if not all(name in files for name in required) or reader('.agents/team/config.ini') is None:
         die('source is not a WOUF pack: required pack files are missing')
+    return files
+
+
+# ---- signed release files (T-63): nothing is unpacked before the signature and the digests check.
+
+class Refused(Exception):
+    """A release that does not check: the reason, one line."""
+
+
+def refuse(reason):
+    sys.stdout.flush()  # the refusal stays the last line where both streams go to one file
+    say('refused: ' + visible(reason), err=True)
+    raise SystemExit(1)
+
+
+def read_plain(path, limit):
+    """The bytes of a regular file, never through a link, at most limit."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Refused(f'{path.name}: not a readable plain file') from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f'{path.name}: not a plain file')
+        pieces, size = [], 0
+        while size <= limit:
+            piece = os.read(fd, min(1 << 20, limit + 1 - size))
+            if not piece:
+                break
+            pieces.append(piece)
+            size += len(piece)
+    finally:
+        os.close(fd)
+    if size > limit:
+        raise Refused(f'{path.name}: too large')
+    return b''.join(pieces)
+
+
+def signers_of(data):
+    """(name, whole line) of each key line of a release signers file, as scripts/release_pack.py reads it."""
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        raise Refused('signers: not UTF-8 text') from None
+    found = []
+    for number, line in enumerate(text.split('\n'), 1):
+        line = line[:-1] if line.endswith('\r') else line
+        if not line.isprintable():
+            raise Refused(f'signers: line {number} holds a character that is not printable')
+        if not line.strip() or line.startswith('#'):
+            continue
+        match = SIGNER.fullmatch(line)
+        if not match:
+            raise Refused(f'signers: line {number} is not a release signer line')
+        found.append((match.group(1), line))
+    return found
+
+
+def fingerprints(data):
+    """The SHA256 fingerprints of a signers file's keys, as ssh-keygen prints them; ['none'] without a key."""
+    try:
+        keys = [SIGNER.fullmatch(line).group(3) for _, line in signers_of(data)]
+    except Refused as why:
+        return [f'unreadable ({why})']
+    return ['SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(key)).digest()).decode().rstrip('=')
+            for key in keys] or ['none']
+
+
+def sums_of(data):
+    """(the version, digest by name) of a SHA256SUMS file: its archive line names the version, its .tar line too."""
+    try:
+        lines = data.decode('ascii').split('\n')
+    except UnicodeDecodeError:
+        raise Refused('sums: not plain text') from None
+    if lines[-1] != '' or len(lines) < 2:
+        raise Refused('sums: no final line end')
+    listed = {}
+    for number, line in enumerate(lines[:-1], 1):
+        match = SUM_LINE.fullmatch(line)
+        if not match or match.group(2) in listed or match.group(2) in (SUMS, SIG):
+            raise Refused(f'sums: line {number}')
+        listed[match.group(2)] = match.group(1)
+    archives = [name for name in listed if ARCHIVE.fullmatch(name)]
+    if len(archives) != 1 or archives[0][:-3] not in listed:
+        raise Refused('sums: one archive line and its .tar line are required')
+    return ARCHIVE.fullmatch(archives[0]).group(1), listed
+
+
+def signed_by(sums, sig, signers):
+    """(name, fingerprint) of the signer whose key made sig over sums in NAMESPACE; refuses when none did."""
+    binary = shutil.which('ssh-keygen')
+    if not binary:
+        raise Refused('signature: ssh-keygen is required to check it')
+    if not ARMOR.fullmatch(sig):
+        raise Refused('signature: not one SSH signature')
+    with tempfile.TemporaryDirectory(prefix='wouf-signers-', dir=temporary_root()) as folder:
+        allowed, sigfile = Path(folder) / 'signers', Path(folder) / 'sig'
+        core.put_bytes(allowed, ''.join(line + '\n' for _, line in signers).encode('ascii'), 0o600)
+        core.put_bytes(sigfile, sig, 0o600)
+        for name in dict.fromkeys(name for name, _ in signers):
+            try:
+                done = subprocess.run([binary, '-Y', 'verify', '-f', str(allowed), '-I', name, '-n', NAMESPACE,
+                                       '-s', str(sigfile)], input=sums, capture_output=True, timeout=60,
+                                      env={'PATH': os.environ.get('PATH', '')})
+            except (OSError, subprocess.TimeoutExpired):
+                raise Refused('signature: ssh-keygen did not run') from None
+            found = FINGERPRINT.search(done.stdout.decode('utf-8', 'replace'))
+            if done.returncode == 0 and found:
+                return name, found.group(0)
+    raise Refused('signature: not by a key of the installed .agents/release_signers')
+
+
+def gunzip(archive):
+    """The archive as gzip unpacks it: one member, nothing after it, at most LIMIT."""
+    try:
+        unpacker = zlib.decompressobj(wbits=31)
+        tar = unpacker.decompress(archive, LIMIT + 1)
+    except zlib.error:
+        raise Refused('archive: not gzip data') from None
+    if len(tar) > LIMIT or unpacker.unconsumed_tail or not unpacker.eof or unpacker.unused_data:
+        raise Refused('archive: not one gzip member of a sane size')
+    return tar
+
+
+def host_allowed(url):
+    """https, or plain http to this computer; never a name and password in the address."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        local = parts.scheme == 'http' and parts.hostname in ('localhost', '127.0.0.1', '::1')
+    except ValueError:
+        return False
+    return '@' not in parts.netloc and (parts.scheme == 'https' or local)
+
+
+def release_base():
+    base = (os.environ.get('WOUF_RELEASE_URL') or RELEASES).rstrip('/')
+    if not host_allowed(base):
+        raise Refused('download: the release host must use https (plain http only on this computer) and hold '
+                      'no name or password')
+    return base
+
+
+class SameRules(urllib.request.HTTPRedirectHandler):
+    """A redirect is followed only to an address release_base would take."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not host_allowed(newurl):
+            raise urllib.error.URLError('redirect refused')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, name, limit):
+    """The bytes at url, at most limit; a failure names the file, never the address or the host's answer."""
+    request = urllib.request.Request(url, headers={'User-Agent': 'wouf-team-update'})
+    opener = urllib.request.build_opener(SameRules)
+    try:
+        with opener.open(request, timeout=60) as answer:
+            data = answer.read(limit + 1)
+    except Exception:  # noqa: BLE001 - any failure of a hostile host is a refusal; its text is never shown
+        raise Refused(f'download: {name} could not be fetched from the release host') from None
+    if len(data) > limit:
+        raise Refused(f'download: {name} is too large')
+    return data
+
+
+def release_files(folder, want):
+    """(sums, sig, a reader of the archive by name) from a folder or from the release host."""
+    if folder is not None:
+        if folder.is_symlink() or not folder.is_dir():
+            raise Refused(f'{folder.name}: not a folder')
+        return (read_plain(folder / SUMS, SMALL), read_plain(folder / SIG, SMALL) if (folder / SIG).exists()
+                else None, lambda name: read_plain(folder / name, LIMIT))
+    base = release_base()
+    where = f'{base}/download/v{want}' if want else f'{base}/latest/download'
+    sums = fetch(f'{where}/{SUMS}', SUMS, SMALL)
+    try:
+        sig = fetch(f'{where}/{SIG}', SIG, SMALL)
+    except Refused:
+        sig = None
+    return sums, sig, lambda name: fetch(f'{base}/download/v{ARCHIVE.fullmatch(name).group(1)}/{name}', name, LIMIT)
+
+
+def checked_release(folder, want):
+    """(version, signer, fingerprint, tar bytes) of a release the installed signers vouch for; refuses otherwise."""
+    installed = PROJECT / SIGNERS
+    signers = signers_of(read_plain(installed, SMALL)) if installed.exists() or installed.is_symlink() else []
+    if not signers:
+        sys.stdout.flush()
+        say(NO_SIGNER, err=True)
+        raise SystemExit(1)
+    sums, sig, archive_of = release_files(folder, want)
+    if sig is None:
+        raise Refused(f'signature: no {SIG}')
+    name, fingerprint = signed_by(sums, sig, signers)
+    version, listed = sums_of(sums)
+    if want and version != want:
+        raise Refused(f'sums: they name release {version}, not the asked {want}')
+    archive_name = f'wouf-{version}.tar.gz'
+    archive = archive_of(archive_name)
+    if hashlib.sha256(archive).hexdigest() != listed[archive_name]:
+        raise Refused(f'digest: {archive_name}')
+    tar = gunzip(archive)
+    if hashlib.sha256(tar).hexdigest() != listed[archive_name[:-3]]:
+        raise Refused(f'digest: {archive_name[:-3]} (the archive unpacked)')
+    return version, name, fingerprint, tar
+
+
+def member_parts(member, stem):
+    parts = member.name.split('/')
+    if (member.name.startswith('/') or parts[0] != stem or any(p in ('', '.', '..') for p in parts[1:])
+            or not member.name.isprintable() or not (member.isreg() or member.isdir())):
+        raise Refused(f'archive: member {visible(member.name)} is not a plain file or folder below {stem}/')
+    return parts
+
+
+def unpack(tar, version):
+    """The archive's files below wouf-X.Y.Z/, read in memory: name (relative to that folder) -> (bytes, mode).
+    A link, a device, an absolute name, '..', a name twice or a file that is also a folder refuses the archive."""
+    stem, files, folders = f'wouf-{version}', {}, set()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(tar), mode='r:') as archive:
+            for member in archive:
+                parts = member_parts(member, stem)
+                name = '/'.join(parts[1:])
+                if name in files or (member.isreg() and name in folders):
+                    raise Refused(f'archive: member {visible(member.name)} appears twice')
+                if member.isdir():
+                    folders.add(name)
+                    continue
+                folders.update('/'.join(parts[1:end]) for end in range(2, len(parts)))
+                files[name] = (archive.extractfile(member).read(), 0o755 if member.mode & 0o111 else 0o644)
+    except (tarfile.TarError, EOFError):
+        raise Refused('archive: not a tar') from None
+    if folders & files.keys():
+        raise Refused('archive: a name is both a file and a folder')
     return files
 
 
@@ -265,10 +538,12 @@ def plan_update(owned, incoming):
                 kept=sorted(kept - caches.keys()), desired=desired)
 
 
-def show_plan(owned, plan, revision):
+def show_plan(owned, plan, source):
+    for line in plan['notes']:
+        say(line)
     say(f'Pack version now:   {version(owned)}')
     say(f'Pack version after: {version(plan["desired"])}')
-    say(f'Source commit: {revision}')
+    say(source)
     say('Upgrade path: ' + ' -> '.join(plan['path']))
     for name, descriptions in plan['steps_plan']:
         say('Step: ' + name)
@@ -475,8 +750,8 @@ json.dump({'plans': plans, 'files': {name: [base64.b64encode(saved[0]).decode('a
 
 def upgrade_path(current, target, incoming, opts):
     if version_key(target) < version_key(current):
-        if not (opts.ref and opts.force):
-            die('downgrade refused: select the older release with --ref and --force')
+        if not opts.force or not (opts.ref if opts.unsigned else opts.to == target):
+            die('downgrade refused: name the older release with --to (or --unsigned with --ref) and --force')
         say('Explicit downgrade: no reverse steps; use a backup to restore older team state.')
         return [current, target], []
     versions = {}
@@ -859,7 +1134,8 @@ def refresh_bots(opts):
 
 def bot_update_option(opts):
     if opts.bots:
-        if opts.source != DEFAULT_SOURCE or opts.ref or opts.force or opts.rollback is not None or opts.list_backups:
+        if any((opts.source, opts.ref, opts.to, opts.unsigned, opts.force, opts.rollback is not None,
+                opts.list_backups)):
             die('--bots cannot be combined with pack source, force or backup options')
         return refresh_bots(opts)
     if opts.wait:
@@ -867,9 +1143,65 @@ def bot_update_option(opts):
     return None
 
 
+def unsigned_files(opts, owned, tmp):
+    """(files, source line, plan notes) of a git source; the installed release signers stay as they are."""
+    repo = tmp / 'repo'
+    git(PROJECT, 'clone', '--quiet', '--no-hardlinks', '--', opts.source or DEFAULT_SOURCE, str(repo))
+    if opts.ref:
+        revision = git(repo, 'rev-parse', '--verify', '--end-of-options', opts.ref + '^{commit}').strip()
+        git(repo, 'checkout', '--quiet', '--detach', revision.decode('ascii'), '--')
+    revision = git(repo, 'rev-parse', 'HEAD').decode('ascii').strip()
+    incoming, notes = source_files(repo), []
+    theirs = incoming.pop(SIGNERS, None)
+    if owned.get(SIGNERS) is not None:
+        incoming[SIGNERS] = owned[SIGNERS]
+    if theirs is not None and theirs != owned.get(SIGNERS):
+        notes.append('release signers kept: an unsigned source cannot change them' if os.path.lexists(
+            PROJECT / SIGNERS) else 'release signers not added: an unsigned source cannot set them')
+    return incoming, f'Source commit: {revision}', notes
+
+
+def signed_files(opts, owned):
+    """(files, source line, plan notes) of a release the installed signers vouch for; refuses any other."""
+    try:
+        release, signer, fingerprint, tar = checked_release(Path(opts.source) if opts.source else None, opts.to)
+        files = unpack(tar, release)
+    except Refused as why:
+        refuse(str(why))
+    incoming, notes = pack_files(sorted(name for name in files if name.startswith('.agents/')), files.get), []
+    if version(incoming) != release:
+        refuse(f'archive: its .agents/VERSION is not {release}')
+    new_signers = incoming.get(SIGNERS, (b'', 0))[0]
+    if SIGNERS not in owned and os.path.lexists(PROJECT / SIGNERS):
+        notes.append('release signers kept: the installed file is not managed by the pack')
+    elif new_signers != (owned.get(SIGNERS) or (b'', 0))[0]:
+        notes.append('release signers change: ' + ', '.join(fingerprints(new_signers)))
+    return incoming, f'Source: release {release}, signed by {visible(signer)} ({fingerprint})', notes
+
+
+def source_mode(opts):
+    """A release unless --unsigned: --to and a folder of release files are for releases, --ref is for git."""
+    if opts.to is not None and not RELEASE_VERSION.fullmatch(opts.to):
+        die('--to needs a release number X.Y.Z')
+    if opts.unsigned:
+        if opts.to:
+            die('--to names a signed release; --unsigned takes --from URL|PATH and --ref')
+        say('unsigned source: no release signature was checked')
+        return
+    if opts.ref:
+        die('--ref selects a git commit, which is not signed: add --unsigned to take it unchecked')
+    if opts.source is not None:
+        folder = Path(opts.source)
+        if folder.is_symlink() or not folder.is_dir() or not (folder / SUMS).exists():
+            die('--from without --unsigned takes a folder of release files (SHA256SUMS, SHA256SUMS.sig, the '
+                'archive); for a git repository add --unsigned')
+
+
 def do_update(args):
     parser = UpdateParser(prog='team update', description='Preview or apply a managed pack update.')
-    parser.add_argument('--from', dest='source', default=DEFAULT_SOURCE, metavar='URL|PATH')
+    parser.add_argument('--from', dest='source', metavar='DIR|URL|PATH')
+    parser.add_argument('--to', metavar='X.Y.Z')
+    parser.add_argument('--unsigned', action='store_true')
     parser.add_argument('--ref', metavar='REF')
     parser.add_argument('--yes', action='store_true')
     parser.add_argument('--force', action='store_true')
@@ -883,7 +1215,7 @@ def do_update(args):
     if bots_result is not None:
         return bots_result
     if opts.rollback is not None or opts.list_backups:
-        if opts.source != DEFAULT_SOURCE or opts.ref or opts.yes or opts.force:
+        if any((opts.source, opts.ref, opts.to, opts.unsigned, opts.yes, opts.force)):
             die('backup commands cannot be combined with update options')
         ids = backup_ids()
         if opts.list_backups:
@@ -897,17 +1229,13 @@ def do_update(args):
             die('no update backups available')
         restore_backup(opts.rollback or ids[-1])
         return 0
+    source_mode(opts)
     saved_manifest, owned = manifest()
     dirty_check(owned, opts.force)
     try:
         with tempfile.TemporaryDirectory(prefix='wouf-update-', dir=temporary_root()) as tmp:
-            repo = Path(tmp) / 'repo'
-            git(PROJECT, 'clone', '--quiet', '--no-hardlinks', '--', opts.source, str(repo))
-            if opts.ref:
-                revision = git(repo, 'rev-parse', '--verify', '--end-of-options', opts.ref + '^{commit}').strip()
-                git(repo, 'checkout', '--quiet', '--detach', revision.decode('ascii'), '--')
-            revision = git(repo, 'rev-parse', 'HEAD').decode('ascii').strip()
-            incoming = source_files(repo)
+            incoming, source, notes = (unsigned_files(opts, owned, Path(tmp)) if opts.unsigned
+                                       else signed_files(opts, owned))
             backup_safe(incoming)
             current, target = version(owned), version(incoming)
             path, steps = upgrade_path(current, target, incoming, opts)
@@ -916,13 +1244,13 @@ def do_update(args):
                 die('target VERSION collides with a user file; ownership must be resolved first')
             if any(name not in plan['desired'] for name, _ in steps):
                 die('upgrade script collides with a user-owned file; resolve ownership first')
-            plan['path'], plan['steps'] = path, steps
+            plan['path'], plan['steps'], plan['notes'] = path, steps, notes
             plan['steps_plan'] = run_steps(steps, plan['desired'])[0]
             plan['free'], plan['required'] = disk_check(owned, plan)
             plan['image_changed'] = any(name.startswith(('.agents/connectors/', '.agents/bots/'))
                                         or name == '.agents/bin/teamlib/engine.py'
                                         for name in [*plan['added'], *plan['changed'], *plan['retired']])
-            show_plan(owned, plan, revision)
+            show_plan(owned, plan, source)
             if not opts.yes:
                 say('Plan only; nothing written. Run with --yes to apply.')
                 return 0

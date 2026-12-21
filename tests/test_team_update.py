@@ -82,7 +82,8 @@ class UpdateTest(unittest.TestCase):
 
     def run_update(self, *args, source=True, env=None):
         result = subprocess.run([sys.executable, str(self.project / '.agents/bin/team'), 'update',
-                                 *(['--from', str(self.source)] if source else []), *args],
+                                 *(['--unsigned', '--from', str(self.source)] if source
+                                   else ['--unsigned'] if '--from' in args else []), *args],
                                 cwd=self.project, env=env or self.env, capture_output=True, text=True)
         self.assertEqual(list(self.scratch.iterdir()), [], result.stdout + result.stderr)
         return result
@@ -322,14 +323,14 @@ def failing_write(*args):
 update.write_file = failing_write
 sys.exit(update.do_update(sys.argv[2:]))
 """
-        result = self.run_injected(code, '--from', str(self.source), '--yes')
+        result = self.run_injected(code, '--unsigned', '--from', str(self.source), '--yes')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('rolled back', result.stderr)
         self.assertEqual(self.without_backups(self.snapshot(self.project)), before)
         self.assertEqual({p for p in self.project.rglob('*') if p.is_dir()
                           and 'backups' not in p.parts}, directories)
 
-    def test_default_source_is_public_repository_without_contacting_network(self):
+    def test_default_unsigned_source_is_public_repository_without_contacting_network(self):
         code = """
 original = update.git
 def local_default(at, *args):
@@ -338,7 +339,7 @@ def local_default(at, *args):
         args = (*args[:-2], sys.argv[2], args[-1])
     return original(at, *args)
 update.git = local_default
-sys.exit(update.do_update([]))
+sys.exit(update.do_update(['--unsigned']))
 """
         self.assert_ok(self.run_injected(code, str(self.source)))
 
@@ -483,7 +484,7 @@ from collections import namedtuple
 Disk = namedtuple('Disk', 'total used free')
 update.shutil.disk_usage = lambda path: Disk(100, 100, 0)
 sys.exit(update.do_update(sys.argv[2:]))
-""", '--from', str(self.source), '--yes')
+""", '--unsigned', '--from', str(self.source), '--yes')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('disk space', result.stderr)
         self.assertEqual(self.snapshot(self.project), before)
@@ -527,7 +528,8 @@ sys.exit(update.do_update(sys.argv[2:]))
         result = subprocess.run([sys.executable, str(self.project / '.agents/bin/team'), '--help'],
                                 env=self.env, capture_output=True, text=True)
         self.assert_ok(result)
-        self.assertIn('team update [--from URL|PATH] [--ref REF] [--yes] [--force]', result.stdout)
+        self.assertIn('team update [--to X.Y.Z | --from DIR] [--yes] [--force]', result.stdout)
+        self.assertIn('team update --unsigned [--from URL|PATH] [--ref REF] [--yes] [--force]', result.stdout)
 
 
 if __name__ == '__main__':
