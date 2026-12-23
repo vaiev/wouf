@@ -5,7 +5,8 @@
 ## Start
 
 - [Overview](https://wouf.dev/docs.md): What WOUF is, in plain words, and where to go next.
-- [Getting started](https://wouf.dev/docs-getting-started.md): What you need, the one sentence that sets the team up, and your first steps.
+- [Getting started](https://wouf.dev/docs-getting-started.md): What the install adds, adapters, runners and tiers, and your first steps.
+- [Install](https://wouf.dev/docs-install.md): Three commands, no AI needed: download, check, set up.
 - [The first ten minutes](https://wouf.dev/docs-first-ten-minutes.md): A guided first try: the demo without a model, then a first task.
 
 ## Understand

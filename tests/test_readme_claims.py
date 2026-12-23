@@ -99,7 +99,7 @@ BLOCKS = (
 )
 PROSE = tuple(block for block in BLOCKS if isinstance(block, tuple))
 # The section after the scope.
-NEXT = "## Quickstart (no technical background needed)"
+NEXT = "## Install"
 
 # Two sentences in scope that stand as they stood before T-Q (release/0.2.2 208aa59) and claim nothing that is checked.
 KEPT = ("Bots run on Claude Code, Codex CLI or Antigravity.",

@@ -41,6 +41,19 @@ def tree(root: Path) -> dict:
     return found
 
 
+# The shell block of INSTALL.md step 1 until 0.2.5, kept here as the reference team init is compared with.
+STEP_1_UNTIL_0_2_5 = """(
+  pack=$(mktemp -d "${TMPDIR:-/tmp}/wouf-pack.XXXXXX") &&
+  trap 'rm -rf "$pack"' EXIT &&
+  git clone --depth 1 https://github.com/vaiev/wouf.git "$pack/repo" &&
+  (cd "$pack/repo" && find .agents -path .agents/team -prune -o -type f -print | sort) |
+    while IFS= read -r f; do [ -e "$f" ] || printf '%s\\n' "$f"; done > "$pack/files" &&
+  cp -Rn "$pack/repo/.agents" . &&
+  cp "$pack/files" .agents/team/.pack-files
+)
+"""
+
+
 class InitTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -81,9 +94,11 @@ class InitTest(unittest.TestCase):
         return done.returncode, done.stdout, done.stderr
 
     def install_md(self, into: Path) -> None:
-        """INSTALL.md step 1 as written, from the same source, in into."""
-        script = fenced_block(INSTALL, "1.")
+        """INSTALL.md step 1 as it was written up to 0.2.5 (STEP_1_UNTIL_0_2_5), from the same source, in into:
+        installs made that way and installs made by team init hold the same files and the same manifest."""
+        script = STEP_1_UNTIL_0_2_5
         self.assertIn(URL, script)
+        self.assertEqual(fenced_block(INSTALL, "1."), "")  # since T-65 step 1 names install.sh and team init
         scratch = self.base / "scratch"
         scratch.mkdir(exist_ok=True)
         subprocess.run(["bash", "-eu", "-c", script.replace(URL, f"file://{self.bare}")], cwd=into, check=True,

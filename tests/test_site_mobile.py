@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parents[1] / 'site'
-PAGES = ('index.html', 'docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
+PAGES = ('index.html', 'docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
          'docs-limits.html', 'docs-public-sector.html', 'docs-sources.html', 'examples.html', 'changelog.html', 'contribute.html', '404.html')
 PHONE = '@media (max-width: 859px)'
 

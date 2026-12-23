@@ -34,7 +34,9 @@ PAGES = (
     ('overview.md', 'docs.html', 'Overview', 'Guide', 'Start',
      'What WOUF is, in plain words, and where to go next.'),
     ('getting-started.md', 'docs-getting-started.html', 'Getting started', 'Getting started', 'Start',
-     'What you need, the one sentence that sets the team up, and your first steps.'),
+     'What the install adds, adapters, runners and tiers, and your first steps.'),
+    ('install.md', 'docs-install.html', 'Install', 'Install', 'Start',
+     'Three commands, no AI needed: download, check, set up.'),
     ('first-ten-minutes.md', 'docs-first-ten-minutes.html', 'The first ten minutes', 'The first ten minutes', 'Start',
      'A guided first try: the demo without a model, then a first task.'),
     ('method.md', 'docs-method.html', 'Method', 'Method', 'Understand',
@@ -50,7 +52,7 @@ PAGES = (
 )
 PARTS = tuple(page[0] for page in PAGES)
 # Pages of their own in the same navigation; examples.html is hand-written (T-0115).
-EXTRA = (('Start', 'examples.html', 'Examples', 3), ('Reference', 'changelog.html', 'Changelog', None),
+EXTRA = (('Start', 'examples.html', 'Examples', 4), ('Reference', 'changelog.html', 'Changelog', None),
          ('Reference', 'contribute.html', 'Contribute', None))
 OTHER = {'changelog.html': ('CHANGELOG.md', 'Changelog', 'Reference', 'What changed in each release.'),
          'contribute.html': ('docs/guide/contribute.md', 'Contribute', 'Reference',
@@ -68,7 +70,7 @@ LIST = re.compile(r'^( *)([-+*]|\d+\.) (.+)$')
 # Old anchors of the guide, kept on the heading that took over (and so on that heading's page).
 ALIASES = {'overview-what-wouf-is': ('what',), 'method': ('how',),
            'safety-sandbox-modes': ('where',), 'getting-started': ('quickstart',),
-           'getting-started-set-it-up': ('setup',), 'getting-started-first-steps': ('use',),
+           'install-with-your-agent-cli': ('setup',), 'getting-started-first-steps': ('use',),
            'getting-started-tiers-which-model': ('yours',), 'overview-a-plain-folder': ('maintain',),
            'sources-license': ('license',), 'limits-landing-attestations': ('limits-change-receipts',),
            'method-fresh-review': ('method-fresh-independent-review',),
@@ -510,7 +512,7 @@ def decorate(doc, root, documents, group, lead):
             if block.id in TECHNICAL:
                 out.append('<details class="docs-details"><summary>Technical details</summary>')
                 details = True
-            if block.id == 'getting-started-set-it-up':
+            if block.id == 'install-with-your-agent-cli':
                 setup_quote = True
                 # Share the redesigned site's existing terminal help, without another copy.
                 home = (root / 'site/index.html').read_text(encoding='utf-8')

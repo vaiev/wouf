@@ -15,27 +15,20 @@ Ground rules for the whole setup:
 
 On Windows, run this setup and the lead inside WSL 2 (the helpers need a POSIX environment). If `.agents/START.md` already exists, this folder has the team: go to "Update" below.
 
-Otherwise copy the pack into this folder without overwriting anything, recording the managed pack files in `.agents/team/.pack-files`:
+Otherwise install a signed release into this folder. [docs/guide/install.md](docs/guide/install.md) is the description; you run the same commands a person would:
 
-```bash
-(
-  pack=$(mktemp -d "${TMPDIR:-/tmp}/wouf-pack.XXXXXX") &&
-  trap 'rm -rf "$pack"' EXIT &&
-  git clone --depth 1 https://github.com/vaiev/wouf.git "$pack/repo" &&
-  (cd "$pack/repo" && find .agents -path .agents/team -prune -o -type f -print | sort) |
-    while IFS= read -r f; do [ -e "$f" ] || printf '%s\n' "$f"; done > "$pack/files" &&
-  cp -Rn "$pack/repo/.agents" . &&
-  cp "$pack/files" .agents/team/.pack-files
-)
-```
+- The short form: download `install.sh` from the release page (`curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh`, with the release the human wants), let the human read it if they wish, then run `sh install.sh .` in this folder. It downloads the release, checks the signature and the digest, shows the fingerprint of the key that signed it and asks. Never pipe a download into a shell.
+- By hand: the three release files, `ssh-keygen -Y verify`, the digest check, unpack, then `wouf-X.Y.Z/.agents/bin/team init .`, as the page shows.
 
-If `.agents/` existed before (other tools use it too), the copy only adds files; tell the human about any file name that already existed.
+The fingerprint is the human's to compare, with the one on the install page and in the text of the release tag. Where your session has no terminal, `install.sh` stops after it has shown the fingerprint: show that line to the human, wait for their yes, then run it again with `--yes`. Never add `--yes` before they have answered, and do not compare the fingerprint for them: name the places to look (wouf.dev, the text of the release tag) and let them read it there themselves.
+
+Both ways end in `team init`: it copies `.agents/` into this folder, never replaces a file, records the managed pack files in `.agents/team/.pack-files`, and prints one line `kept:` for each file that was already there (other tools use `.agents/` too). Tell the human about each of those names.
 
 ## 2. Adapters for the CLI
 
-Only in this folder:
+`team init` has added the `AGENTS.md` line. By hand you can give it `--adapter claude` or `--adapter gemini` (`wouf-X.Y.Z/.agents/bin/team init . --adapter claude`) and it writes that CLI's file too; `install.sh` passes no adapter, and `team init` does not run a second time in a folder that has the team. So check the result and add by hand what is missing. Only in this folder:
 
-- **`AGENTS.md`** (read by most agent CLIs): add this line at the end, or create the file with it:
+- **`AGENTS.md`** (read by most agent CLIs): this line stands at the end, or the file was created with it:
   `This folder runs an agent team. Every agent session reads .agents/START.md first.`
 - **Claude Code** reads `CLAUDE.md`: if it does not exist, create it with the single line `@AGENTS.md`; if it exists and does not mention `AGENTS.md`, add that line.
   Then let the helpers run without prompts: add to `.claude/settings.json` (create it, or merge into the existing `permissions.allow` list):
@@ -69,14 +62,16 @@ Missing measurements are recorded as null, never as zero.
 ## 3. Check the requirements
 
 - `python3 --version` (3.9 or newer) and `git --version` (2.31 or newer: needed for `git fetch --atomic`, which keeps a refused import from leaving any ref). The helpers in `.agents/bin/` are standard-library Python.
-- A container engine for the bots' sandboxes: `docker info` or `podman info`. If none is installed or running, do not install one yet; the setup in the next step recommends one for this system.
-- On Linux, if the human cannot or will not install Docker or Podman: `command -v bwrap` (bubblewrap, a small package most distributions have). The setup then offers `bwrap` before `host`. Tell the human in plain words what it does not do: each bot still gets its own closed box and its own storage and cannot see their home folder or this folder, but a bot may use all of the computer's power unless the system can limit it, the extra safety filter a container has is missing, and a tool that needs the administrator is not installed for the bots: the human installs it. A cloud agent CLI also needs the egress proxy (`network = egress`, with `[egress] proxy` and the CLI's hosts), because bwrap never gives a bot the open network. The proxy ships in the pack (`.agents/tools/egress_proxy.py`): leave `[egress] proxy` empty and the team uses it.
+- Where the bots run is the next step's question, and none of the three places is a requirement. On Linux, `bwrap` is the mode WOUF's own team runs. Container mode is tested with Docker and a stand-in agent CLI. `host` mode has no sandbox and is for trying things out. `docker info` or `podman info` tells you whether a container engine runs here; if none does, do not install one yet.
+- On Linux, for `bwrap`: `command -v bwrap` (bubblewrap, a small package most distributions have). The setup then offers `bwrap` before `host`. Tell the human in plain words what it does not do: each bot still gets its own closed box and its own storage and cannot see their home folder or this folder, but a bot may use all of the computer's power unless the system can limit it, the extra safety filter a container has is missing, and a tool that needs the administrator is not installed for the bots: the human installs it. A cloud agent CLI also needs the egress proxy (`network = egress`, with `[egress] proxy` and the CLI's hosts), because bwrap never gives a bot the open network. The proxy ships in the pack (`.agents/tools/egress_proxy.py`): leave `[egress] proxy` empty and the team uses it.
   With `[egress] keys = proxy` (the key proxy, off by default), the pack's `.agents/tools/key_proxy.py` is used
   the same way while `[egress] key_proxy` is empty.
 
 ## 4. Run the setup
 
-Read `.agents/START.md`, `.agents/rules.md` and `.agents/roles/lead.md`; from now on you are the team's lead. Then follow `.agents/skills/setup.md`: one round of questions to the human (where bots run, which agent CLI and models, keys, name and autonomy), then create the bots, run `.agents/bin/team doctor` until it says "all good", and run the smoke test.
+`.agents/bin/team setup` asks the round of questions (where bots run, which agent CLI, the lead's name, autonomy and the test command), writes the answers to `.agents/team/config.ini` and ends with `.agents/bin/team doctor`. It needs a terminal: the human runs it there, or you ask them its questions in the chat and pass the answers as flags with `--yes`. It never takes a key.
+
+Then read `.agents/START.md`, `.agents/rules.md` and `.agents/roles/lead.md`; from now on you are the team's lead. Follow `.agents/skills/setup.md` for what `team setup` leaves open: models, keys typed by the human, creating the bots, `.agents/bin/team doctor` until it says "all good", and the smoke test.
 
 ## 5. Hand over
 
@@ -161,7 +156,7 @@ not guess it from the latest pack. If the installation is the initial unversione
 original pack or ownership cannot be established, keep this installation untouched
 and set up a fresh folder instead.
 
-Replace the pack and keep the team: clone the new pack to a temporary folder as in step 1, remove only the managed pack files recorded in `.agents/team/.pack-files` so retired pack files do not remain, copy the new `.agents/` over without `.agents/team/` or overwriting pre-existing files (keeping `.agents/team/` and any pre-existing or unrelated top-level and nested files in `.agents/` untouched), and update `.agents/team/.pack-files`:
+Replace the pack and keep the team: clone the new pack to a temporary folder, remove only the managed pack files recorded in `.agents/team/.pack-files` so retired pack files do not remain, copy the new `.agents/` over without `.agents/team/` or overwriting pre-existing files (keeping `.agents/team/` and any pre-existing or unrelated top-level and nested files in `.agents/` untouched), and update `.agents/team/.pack-files`:
 
 ```bash
 (

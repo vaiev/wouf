@@ -56,17 +56,19 @@ Accept it only when it ends 0 and its final line starts `verified-tree` followed
 
 [One file](docs/RECEIPTS.md#one-file), `verifier/wouf-verify.py`, also compares the record with a clone and needs Python 3.9+, git and `ssh-keygen` but no other WOUF code: download that file alone, keep it outside the clone you check, and give it the fingerprint with `--key`. For an attestation of the DSSE form that `team attest make` stored, given the same `--key` and `--signers`, it ends with the same exit code and final line as `team attest verify`, and a test runs both on the same attestations and clones on every pull request. It does not check a person's countersignature, refuses a file of the 0.2.1 form, and checks the body for the fields it reads, not against the full schema.
 
-## Quickstart (no technical background needed)
+## Install
 
-1. **Have an AI assistant for the terminal.** If you have none yet, install one, for example [Claude Code](https://code.claude.com/docs), and sign in once.
-2. **Make a folder for your work and open it in the terminal.** On a Mac: create the folder in Finder, right-click it, "New Terminal at Folder". Then start your assistant there (for Claude Code type `claude`).
-3. **Paste this sentence:**
+Three commands, no AI needed. Replace `X.Y.Z` with the release you want:
 
-   > Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder. I am not technical: explain in plain words and do the steps for me.
+```bash
+curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh
+sh install.sh my-project
+cd my-project && .agents/bin/team setup
+```
 
-The assistant sets everything up in that folder and asks you a few questions, each with a recommendation; answering "yes" is fine. If something is missing on your computer (for example the program that gives the bots their sandboxes), it tells you what, why, and installs it with you. One step it will ask you to do yourself: typing your key into the terminal, so that no key ever ends up in a chat.
+Read `install.sh` before you run it. It checks the release's signature and digest, shows the fingerprint of the key that signed it and asks before it installs. The release key's fingerprint is not published yet: no release before 0.2.6 is signed.
 
-Afterwards you just talk: "WOUF, what can you do?" or "WOUF, write me a short welcome text for my website and show it to me before anything is published."
+[Install](docs/guide/install.md) is the one description: what you need, the check by hand, what the check proves and what not, and the sentence that lets your agent CLI run the same commands. Afterwards you just talk: "WOUF, what can you do?"
 
 ## How it works
 
@@ -98,17 +100,7 @@ flowchart LR
 
 The team shares one computer image that holds the agent CLIs and tools, installed once. Every bot has its own storage, so its notes and work survive between tasks and stay apart from the other bots. A bot's container exists only while it works on a task: nothing runs and nothing is used while the team is idle, several bots can work at the same time, and a bot that runs too long is stopped. Your files, your keys and your other projects are never mounted.
 
-On Linux, `mode = bwrap` needs no container engine, and it is the mode that ran for real: WOUF's own team runs its bots in it. Container mode needs a container engine: Docker, Podman, OrbStack or Colima on your computer, or Docker on a small VM or server; it is tested with Docker and a stand-in agent CLI. If you have none, the setup recommends one for your system and installs it with you. To only try things out, `host` mode runs the bots on your computer without a sandbox.
-
-## Set it up (technical)
-
-Open your agent CLI in the project folder and say:
-
-> Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder.
-
-The agent follows [INSTALL.md](INSTALL.md): it copies `.agents/` into the folder (nothing global except your per-user secret store, `~/.config/wouf/secrets` or the system keyring), adds one line to `AGENTS.md` and the adapter your CLI needs, asks one round of questions (where bots run, which agent CLI and models, keys, name, autonomy and test command), creates the bots and runs `.agents/bin/team doctor` and a smoke test.
-
-Requirements: an agent CLI, Python 3.9+, git, and for the sandboxes Docker or Podman (locally or through `docker_host = ssh://<alias>`).
+On Linux, `bwrap` is the mode WOUF's own team runs. Container mode is tested with Docker and a stand-in agent CLI. `host` mode has no sandbox and is for trying things out. `team setup` asks which one you want and recommends one for your computer; [Safety](docs/guide/safety.md) says what each mode keeps apart.
 
 ## Use it
 

@@ -264,8 +264,8 @@ class OpenSourceFilesTest(unittest.TestCase):
 
     def test_readme_has_quickstart_and_license(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("## Set it up", readme)
-        self.assertIn("INSTALL.md", readme)
+        self.assertIn("## Install", readme)
+        self.assertIn("(docs/guide/install.md)", readme)
         self.assertIn("```mermaid", readme)
         self.assertIn("Apache License, Version 2.0", readme)
 

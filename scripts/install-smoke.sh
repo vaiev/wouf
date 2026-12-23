@@ -3,9 +3,11 @@
 #
 #   scripts/install-smoke.sh SRC
 #
-# SRC is a checkout of the repository (it holds INSTALL.md and the pack to check). The pack is cloned as step 1
-# of INSTALL.md says, from $WOUF_INSTALL_SRC (default https://github.com/vaiev/wouf.git; CI points it at a bare
-# clone of the checked-out commit). Needs bash, python3 (3.9+) and git. Changes nothing outside a temp folder.
+# SRC is a checkout of the repository (it holds INSTALL.md and the pack to check). Step 1 of INSTALL.md installs a
+# release with install.sh or by hand, and both end in `team init` from the unpacked release; this script unpacks an
+# archive of $WOUF_INSTALL_SRC (default https://github.com/vaiev/wouf.git; CI points it at a bare clone of the
+# checked-out commit) and runs that `team init`. The download and the signature check are tests/test_install_sh.py's.
+# Needs bash, python3 (3.9+) and git. Changes nothing outside a temp folder.
 # Each step prints one "ok" line; a failure prints the step name and exits non-zero.
 #
 # THE RULE: every command runs through check (below), which judges the exit status first and the output second,
@@ -115,53 +117,59 @@ STEP="INSTALL.md"
 check "read INSTALL.md" -s 0,1 -- grep -o '`This folder runs an agent team[^`]*`' "$GUIDE"
 ADAPTER_LINE=${OUTPUT%%$'\n'*}
 ADAPTER_LINE=${ADAPTER_LINE//\`/}
-block "1." bash; CLONE_BLOCK=$BLOCK
 block "2." json; SETTINGS_JSON=$BLOCK
 block "2." json 2; HOOKS_JSON=$BLOCK
 block "Update" bash; UPDATE_BLOCK=$BLOCK
 block "Remove" bash; REMOVE_BLOCK=$BLOCK
 [ -n "$ADAPTER_LINE" ] || { STEP="INSTALL.md: the AGENTS.md line"; fail "not found"; }
-[ -n "$CLONE_BLOCK" ] || { STEP="INSTALL.md: step 1 commands"; fail "not found"; }
+block "1." bash; [ -z "$BLOCK" ] || { STEP="INSTALL.md: step 1"; fail "holds a shell block again; it names install.sh and team init"; }
+check "INSTALL.md step 1 names install.sh" -- grep -q 'sh install\.sh \.' "$GUIDE"
+check "INSTALL.md step 1 names team init" -- grep -q 'team init' "$GUIDE"
 [ -n "$SETTINGS_JSON" ] || { STEP="INSTALL.md: step 2 settings"; fail "not found"; }
 [ -n "$UPDATE_BLOCK" ] || { STEP="INSTALL.md: Update commands"; fail "not found"; }
 [ -n "$REMOVE_BLOCK" ] || { STEP="INSTALL.md: Remove commands"; fail "not found"; }
 
 # ---- steps
 
-get_pack() { # get_pack DIR: step 1 of INSTALL.md in DIR; sets EXISTED to the pack files that were already there
-  local dir=$1 tmp="$WORK/pack-$RUN" script
+unpacked() { # the pack as a release ships it, unpacked once: sets UNPACKED
+  UNPACKED=$WORK/unpacked/wouf
+  [ ! -d "$UNPACKED" ] || return 0
+  check "clone the pack for its archive" -- git clone -q "$PACK_URL" "$WORK/archive-src"
+  check "make the archive" -- git -C "$WORK/archive-src" archive --format=tar -o "$WORK/pack.tar" --prefix=wouf/ HEAD \
+    -- .agents INSTALL.md LICENSE NOTICE
+  check "create the unpack folder" -- mkdir "$WORK/unpacked"
+  check "unpack the archive" -- tar -xf "$WORK/pack.tar" -C "$WORK/unpacked"
+}
+
+INIT_ADDED=""  # the adapter file team init added its line to, for Remove
+get_pack() { # get_pack DIR: step 1 of INSTALL.md in DIR, its last command; sets EXISTED to the pack files that were already there
+  local dir=$1 f
   cd "$dir" || fail "cannot enter $dir"
   [ -e .agents/START.md ] && fail "this folder already has the team"
-  # The commands as written, with the source swapped in, running with TMPDIR=$tmp so mktemp creates inside it.
-  script=${CLONE_BLOCK//https:\/\/github.com\/vaiev\/wouf.git/$PACK_URL}
-  [ "$script" != "$CLONE_BLOCK" ] || fail "INSTALL.md step 1 lacks the clone URL"
-  case $script in *mktemp*trap*rm\ -rf*"$PACK_URL"*cp\ -Rn*.agents/team/.pack-files*) ;; *) fail "INSTALL.md step 1 changed shape; update this script";; esac
-  check "create step 1 tmp root" -- mkdir -p "$tmp"
-  if [ "$RUN" = existing ]; then
-    # A pre-existing /tmp/wouf-pack or a failing clone must not break or copy stale files.
-    check "create a stale wouf-pack folder" -- mkdir -p "$tmp/wouf-pack/.agents"
-    echo "stale" > "$tmp/wouf-pack/.agents/START.md"
-    check "failing clone stops step 1 before cp" -s 128 -- env TMPDIR="$tmp" bash -eu -c "${CLONE_BLOCK//https:\/\/github.com\/vaiev\/wouf.git/file://$WORK/no-such-repo.git}"
-    [ ! -e .agents/START.md ] || fail "failing clone copied stale files"
-  fi
+  unpacked
   # Which pack files exist here already (INSTALL.md: tell the human about each).
   EXISTED=""
   if [ -d .agents ]; then
-    check "clone of $PACK_URL" -- git clone -q --depth 1 "$PACK_URL" "$tmp.peek"
-    check "list the pack files" -- find "$tmp.peek/.agents" -type f
+    check "list the pack files" -- find "$UNPACKED/.agents" -type f
     check "sort the pack files" -- sort <<<"$OUTPUT"
     while IFS= read -r f; do
-      f=${f#"$tmp.peek"/}
+      f=${f#"$UNPACKED"/}
       if [ -e "$dir/$f" ]; then EXISTED=${EXISTED:+$EXISTED$'\n'}$f; fi
     done <<<"$OUTPUT"
-    check "remove the peek clone" -- rm -rf "$tmp.peek"
   fi
-  check "step 1 commands" -- env TMPDIR="$tmp" bash -eu -c "$script"
+  INIT_ADDED=" AGENTS.md"
+  if [ -f AGENTS.md ] && probe "AGENTS.md team line before team init" AGENTS.md -qxF "$ADAPTER_LINE"; then INIT_ADDED=""; fi
+  check "team init" -m '^next: \.agents/bin/team setup$' -- "$UNPACKED/.agents/bin/team" init "$dir"
+  local said=$OUTPUT  # check sets OUTPUT again
+  if [ -n "$EXISTED" ]; then
+    while IFS= read -r f; do
+      check "team init did not name the kept $f" -- grep -qF "kept: $f" <<<"$said"
+    done <<<"$EXISTED"
+  fi
   [ -f .agents/START.md ] || fail ".agents/START.md missing after the copy"
   [ -f .agents/team/.pack-files ] || fail ".agents/team/.pack-files missing after step 1"
-  check "stale wouf-pack was untouched and new mktemp clone was removed" -- find "$tmp" -mindepth 1 -maxdepth 1 ! -name wouf-pack
-  [ -z "$OUTPUT" ] || fail "the temporary clone was not removed: $OUTPUT"
-  check "clean step 1 tmp root" -- rm -rf "$tmp"
+  check "team init left bytecode in the unpacked pack" -- find "$WORK/unpacked" -name __pycache__
+  [ -z "$OUTPUT" ] || fail "team init wrote into the pack it ran from: $OUTPUT"
 }
 
 end_line() { # end_line FILE: FILE, if it has text, ends with a newline
@@ -171,8 +179,8 @@ end_line() { # end_line FILE: FILE, if it has text, ends with a newline
 }
 
 ADDED=""   # adapters this install added to, for Remove
-adapters() { # step 2 in the current folder; records what was added
-  ADDED=""
+adapters() { # step 2 in the current folder; records what was added, team init's line included
+  ADDED=$INIT_ADDED; INIT_ADDED=""
   if ! { [ -f AGENTS.md ] && probe "AGENTS.md team line" AGENTS.md -qxF "$ADAPTER_LINE"; }; then
     end_line AGENTS.md
     echo "$ADAPTER_LINE" >> AGENTS.md; ADDED="$ADDED AGENTS.md"
@@ -604,16 +612,13 @@ assert d["permissions"]["allow"] == ["Bash(ls:*)", "Bash(.agents/bin/log:*)"] an
 PY
 ok
 
-# ---- run 3: team init from an archive of the same commit, as a release ships it: no clone, no agent CLI (T-61)
+# ---- run 3: team init with both adapters, then team setup: no agent CLI (T-61, T-62)
 RUN=init
 INIT=$WORK/init
 step "1 team init from an unpacked archive"
 check "create the init folder" -- mkdir "$INIT"
-check "clone the pack for its archive" -- git clone -q "$PACK_URL" "$WORK/archive-src"
-check "make the archive" -- git -C "$WORK/archive-src" archive --format=tar -o "$WORK/pack.tar" --prefix=wouf/ HEAD \
-  -- .agents INSTALL.md LICENSE NOTICE
-check "create the unpack folder" -- mkdir "$WORK/unpacked"
-check "unpack the archive" -- tar -xf "$WORK/pack.tar" -C "$WORK/unpacked"
+unpacked
+INIT_ADDED=""
 cd "$INIT" || exit 2
 check "team init" -m '^next: \.agents/bin/team setup$' -n '^kept: ' -- \
   python3 "$WORK/unpacked/wouf/.agents/bin/team" init --adapter claude --adapter gemini

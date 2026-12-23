@@ -13,13 +13,13 @@ from support import writable_copy  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/build_site_docs.py'
-GUIDE = ('docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
+GUIDE = ('docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
          'docs-limits.html', 'docs-public-sector.html', 'docs-sources.html')
 GENERATED = GUIDE + ('changelog.html', 'contribute.html')
 MARKDOWN = tuple(name[:-len('.html')] + '.md' for name in GENERATED)
 SITE = ROOT / 'site'
 # the groups of the guide's navigation and their pages, in reading order
-GROUPS = (('Start', ['docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'examples.html']),
+GROUPS = (('Start', ['docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'examples.html']),
           ('Understand', ['docs-method.html', 'docs-safety.html', 'docs-limits.html', 'docs-public-sector.html']),
           ('Reference', ['docs-sources.html', 'changelog.html', 'contribute.html']))
 
@@ -312,7 +312,7 @@ y = 0; details.handlers.toggle(); flush(); assert.deepStrictEqual(current(), ['#
         root = re.search(r'<div class="docs docs-generated docs-paged" data-moved-parts="([^"]*)" data-moved-ids="([^"]*)">',
                          (SITE / 'docs.html').read_text())
         parts, moved = (dict(pair.split('=') for pair in text.split(';')) for text in root.groups())
-        self.assertEqual(parts, {'getting-started': 'docs-getting-started.html', 'first-ten-minutes': 'docs-first-ten-minutes.html',
+        self.assertEqual(parts, {'getting-started': 'docs-getting-started.html', 'install': 'docs-install.html', 'first-ten-minutes': 'docs-first-ten-minutes.html',
                                  'method': 'docs-method.html', 'safety': 'docs-safety.html', 'limits': 'docs-limits.html',
                                  'public-sector': 'docs-public-sector.html', 'sources': 'docs-sources.html'})
         for name in GUIDE[1:]:
@@ -404,7 +404,7 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
         self.assertEqual(re.findall(r'\]\(https://wouf\.dev/([^)]+\.md)\)', index), list(MARKDOWN))
         self.assertEqual(re.findall(r'^## (.+)$', index, re.M), ['Start', 'Understand', 'Reference', 'Optional'])
         full = (SITE / 'llms-full.txt').read_text()
-        self.assertEqual(full, '\n'.join((SITE / copy).read_text() for copy in MARKDOWN[:7]))
+        self.assertEqual(full, '\n'.join((SITE / copy).read_text() for copy in MARKDOWN[:8]))
         self.assertNotIn('# Sources', full)
         for name in ('llms.txt', 'llms-full.txt'):
             self.assertEqual((SITE / name).read_bytes(), generated[name])
@@ -420,7 +420,7 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
         # CLAIMS.md W3a: `WOUF: <page name>` in title, og:title and twitter:title; no long dash after the name
         generated = renderer().outputs(ROOT)
         for name, title in (('docs.html', 'WOUF: Guide'), ('changelog.html', 'WOUF: Changelog'),
-                            ('contribute.html', 'WOUF: Contribute'), ('docs-getting-started.html', 'WOUF: Getting started'),
+                            ('contribute.html', 'WOUF: Contribute'), ('docs-getting-started.html', 'WOUF: Getting started'), ('docs-install.html', 'WOUF: Install'),
                             ('docs-first-ten-minutes.html', 'WOUF: The first ten minutes'), ('docs-method.html', 'WOUF: Method'),
                             ('docs-safety.html', 'WOUF: Safety'), ('docs-limits.html', 'WOUF: Limits'),
                             ('docs-public-sector.html', 'WOUF: Public sector in detail'),
@@ -472,16 +472,16 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
             tree = Tree()
             tree.feed((ROOT / 'site' / name).read_text())
             return tree.root
-        start, setup = page('docs.html'), page('docs-getting-started.html')
+        start, started, setup = page('docs.html'), page('docs-getting-started.html'), page('docs-install.html')
         self.assertEqual(len(list(start.all('dfn'))), 2)
-        self.assertEqual(len(list(setup.all('details', 'docs-details'))), 3)
+        self.assertEqual(len(list(started.all('details', 'docs-details'))), 3)
         self.assertEqual(len(list(page('docs-safety.html').all('details', 'docs-details'))), 1)
         fork = next(start.all('div', 'docs-fork'))
         self.assertEqual([(a.text(), a.attrs['href']) for a in fork.all('a')],
                          [('Just get started', 'docs-getting-started.html'), ('Understand and adapt', 'docs-method.html')])
         copy = next(n for n in setup.all() if n.attrs.get('id') == 'setup-line')
         source = Tree()
-        source.feed(build.render_markdown((ROOT / 'docs/guide/getting-started.md').read_text()))
+        source.feed(build.render_markdown((ROOT / 'docs/guide/install.md').read_text()))
         self.assertEqual(copy.text(), next(source.root.all('blockquote')).text())
         self.assertEqual([n.attrs.get('id') for n in setup.all() if n.attrs.get('role') == 'status'], ['md-status', 'copy-status'])
         self.assertIn('Privacy and where your data goes', page('docs-safety.html').text())

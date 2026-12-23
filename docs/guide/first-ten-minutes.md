@@ -7,7 +7,7 @@ Ten minutes is enough to see WOUF work. It is not enough for a team whose bots r
 ## Before you start
 
 - A terminal. On Windows, use WSL 2: the helpers need a POSIX system, such as Linux or macOS.
-- Python 3.9 or newer, and git. On a new Mac, the first `git` command may only offer to install Apple's developer tools. Say yes, wait until they are installed, then start again.
+- Python 3.9 or newer, and git. [Install](install.md) lists what an install needs. On a new Mac, the first `git` command may only offer to install Apple's developer tools. Say yes, wait until they are installed, then start again.
 - For stop 2 only: an AI assistant for the terminal, called an agent CLI, such as Claude Code or Codex CLI. Install it and sign in once.
 
 ## Stop 1: the demo, without a model
@@ -70,9 +70,7 @@ Host mode runs the bots directly on your computer, without a sandbox. It needs n
 
 1. Make a new folder and put two or three files in it, for example some notes or a short text.
 2. Open the folder in the terminal and start your agent CLI there. For Claude Code, type `claude`.
-3. Paste this sentence:
-
-   > Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder. I am not technical: explain in plain words and do the steps for me. I only want to try it first: use host mode.
+3. Paste the sentence from [Install](install.md#with-your-agent-cli) and add one more: "I only want to try it first: use host mode."
 
 4. Answer the assistant's questions. It recommends containers; say that you want host mode for now. Its other recommendations are fine to accept.
 5. If your agent CLI needs a key, the assistant tells you which one and gives you one line to paste into a second terminal window. You type the key there. It stays hidden and never goes into the chat.

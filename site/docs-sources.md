@@ -13,7 +13,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 ### What WOUF is
 
 - Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use: `README.md::WOUF`. Tests: `tests/test_demo.py::DemoTest.test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy` (the demo signs and verifies a landing attestation and refuses a changed copy), `tests/test_engine_calls.py::EngineArgvTest.test_every_container_uses_only_allow_listed_flags_and_volume_name_mounts` (a bot container mounts only named volumes). Lead, worker, reviewer, decider: `README.md::WOUF`. Test not found (description).
-- Plain instructions plus helper scripts; used with the agent CLI you already have: `README.md::WOUF`, `README.md::Set it up (technical)`; helpers are standard-library Python: `INSTALL.md::3. Check the requirements`, `AGENTS.md::Layout`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_helpers_are_executable` (helpers are executable Python scripts).
+- Plain instructions plus helper scripts; used with the agent CLI you already have: `README.md::WOUF`, `README.md::Install`; helpers are standard-library Python: `INSTALL.md::3. Check the requirements`, `AGENTS.md::Layout`. Test: `tests/test_pack.py::OpenSourceFilesTest.test_helpers_are_executable` (helpers are executable Python scripts).
 - WOUF is only the example name: `README.md::WOUF`, `.agents/team/config.ini::[team] name`. Test: `tests/test_team_cli.py::RunPlanTest.test_renamed_team` (a renamed team, "Atlas Worker").
 
 ### A plain folder
@@ -87,7 +87,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 - Pack, team layer, helpers, examples off by default: `README.md::Make it yours`, `AGENTS.md::Layout`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
 - A connector reaches only the bot that lists it: `README.md::Use it`. Test: `tests/test_team_cli.py::RunPlanTest.test_connectors_are_wired_only_for_bots_that_list_them`; real container check `tests/test_team_cli_export.py::ContainerRunTest.test_4_connectors_reach_only_the_bot_that_lists_them`, skipped without an engine.
-- Setup changes only your folder, apart from your own secret store and software you agree to install: `INSTALL.md::Install: set up the agent team in this folder`, `README.md::Set it up (technical)`. Tests: `tests/test_install_smoke.py::InstallSmokeHostTest.test_d06_secret_store_and_approved_install_exceptions_disclosed` (the two exceptions are named in `INSTALL.md` and the setup skill; text only), `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (install in fresh containers, skipped without an engine). No test checks the human's home folder after setup; test not found for that.
+- Setup changes only your folder, apart from your own secret store and software you agree to install: `INSTALL.md::Install: set up the agent team in this folder`. Tests: `tests/test_install_smoke.py::InstallSmokeHostTest.test_d06_secret_store_and_approved_install_exceptions_disclosed` (the two exceptions are named in `INSTALL.md` and the setup skill; text only), `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (install in fresh containers, skipped without an engine). No test checks the human's home folder after setup; test not found for that.
 
 ### Sandbox modes
 
@@ -96,7 +96,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 - Container: own storage as the only volume, original project and home folders not mounted as such, CPU and memory limits: `.agents/bin/teamlib/engine.py::box_command`, `.agents/team/config.ini::[environment] mode`. Tests: `tests/test_engine_calls.py::EngineCallsTest.test_one_tar_brings_the_inputs_and_the_pack_and_the_bundle_travels_once` (one tar brings the inputs in), `tests/test_team_cli_export.py::ContainerRunTest.test_1_run_in_the_sandbox`, `tests/test_team_cli_export.py::ContainerRunTest.test_2_nothing_runs_while_idle_and_storage_persists` (no container while idle, storage persists), both skipped without an engine.
 - Container hardening: `--cap-drop ALL`, `no-new-privileges`, `--pids-limit 1024`: `.agents/bin/teamlib/core.py::HARDEN`. Test: `tests/test_team_cli_export.py::ContainerRunTest.test_8_the_container_has_no_capabilities_and_no_way_to_gain_them`, skipped without an engine.
 - Time limit stops a bot: `.agents/team/config.ini::[environment] timeout_minutes`. Test: `tests/test_team_cli_export.py::ContainerRunTest.test_6_the_time_limit_keeps_what_was_done`, skipped without an engine.
-- Docker or Podman, locally or through an SSH alias: `.agents/team/config.ini::[environment] engine`, `.agents/team/config.ini::[environment] docker_host`, `README.md::Set it up (technical)`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`.
+- Docker or Podman, locally or through an SSH alias: `.agents/team/config.ini::[environment] engine`, `.agents/team/config.ini::[environment] docker_host`. Test: `tests/test_engine_calls.py::EngineCallsTest.test_a_warm_container_run_takes_at_most_three_round_trips`.
 - Bubblewrap: own namespaces, no capabilities, cleared environment: `.agents/bin/teamlib/bwrap.py::FLAGS`. Test: `tests/test_bwrap_isolation.py::BoxArgvTest.test_the_sandbox_always_unshares_everything_and_never_shares_the_network` (the unshare, cleared-environment and session flags in the argv, no `--share-net`), runs everywhere; no capabilities in a real sandbox: `tests/test_bwrap_isolation.py::BwrapIsolationTest.test_the_bot_has_no_capabilities_and_cannot_gain_any`, skipped without bubblewrap.
 - Bubblewrap mounts: the run's own paths (storage, inputs, outbox, team prefix, its own `passwd` and `group`), plus, read-only, the host program folders `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32` and the `/etc` entries `ssl`, `ca-certificates`, `pki`, `alternatives`, `ld.so.*`, `localtime`, `nsswitch.conf`, `hosts`, where they exist; private `/tmp`, `/dev` and `/proc`: `.agents/bin/teamlib/bwrap.py::HOST_DIRS`, `.agents/bin/teamlib/bwrap.py::HOST_ETC`, `.agents/bin/teamlib/bwrap.py::BINDS`, `.agents/bin/teamlib/bwrap.py::PRIVATE`, `.agents/bin/teamlib/bwrap.py::host_mounts`, `.agents/bin/teamlib/bwrap.py::box_argv`. Test: `tests/test_bwrap_isolation.py::BoxArgvTest.test_exactly_the_mount_table_is_bound_and_nothing_else` (the argv's mount table equals the host mounts of `tests/test_bwrap_isolation.py::HOST_DIRS` and `tests/test_bwrap_isolation.py::HOST_ETC` plus the run's own and private mounts), runs everywhere.
 - No home, project or runtime folder is a mount source: only the fixed host list and the run's own `BINDS` are mounted, and an unknown bind is refused (`.agents/bin/teamlib/bwrap.py::BINDS`, `.agents/bin/teamlib/bwrap.py::run_mounts`). Tests that run everywhere: `tests/test_bwrap_isolation.py::BoxArgvTest.test_no_home_project_or_runtime_folder_is_ever_a_source` (no source under `/home`, `/root`, `/run/user`, `/var`, the home folder or the working folder), `tests/test_bwrap_isolation.py::BoxArgvTest.test_bridge_and_unknown_networks_and_binds_are_refused` (a `home` bind is refused).
@@ -133,14 +133,48 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ## Getting started
 
+### Install it
+
+- One page holds the steps; the lead is a session of the agent CLI you use: `docs/guide/install.md::Install`, `.agents/START.md::1. Who you are`. Test: `tests/test_install_docs.py::LinksTest.test_the_other_pages_link_to_the_install_page_and_repeat_no_step`.
+
+### What the install adds
+
+- `.agents/` copied without overwriting: `.agents/bin/teamlib/init.py::do_init`. Test: `tests/test_team_init.py::InitTest.test_files_that_were_there_are_kept_named_and_left_out_of_the_manifest`.
+- One round of questions with defaults, no key taken, `team doctor` at the end: `.agents/bin/teamlib/setup.py::do_setup`. Tests: `tests/test_team_setup.py::SetupTest.test_five_questions_with_defaults_and_typed_answers`, `tests/test_team_setup.py::SetupTest.test_it_never_takes_a_key_and_prints_the_line_to_store_one`, `tests/test_install_docs.py::PageCommandsTest.test_the_commands_of_the_page_end_with_exit_0`.
+- The key typed by the human in their own terminal: `.agents/rules.md::5. Secrets`. Test: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`.
+
+## Install
+
 ### What you need
 
-- Agent CLI, Python 3.9+, git, Docker or Podman, bubblewrap on Linux: `README.md::Set it up (technical)`, `INSTALL.md::3. Check the requirements`. Test not found (requirements text).
-- The setup names what is missing and installs it after a yes: `README.md::Quickstart (no technical background needed)`, `INSTALL.md::Install: set up the agent team in this folder`. Test not found (setup instruction).
+- Linux or macOS, WSL 2 on Windows; `python3` 3.9 or newer, `git`, `ssh-keygen`: `install.sh::have` (the tools it stops without), `.agents/bin/teamlib/status.py::cmd_doctor`, `INSTALL.md::1. Get the pack`. Test: `tests/test_install_docs.py::PageTextTest.test_it_names_what_you_need_and_the_five_steps`.
 
-### Set it up
+### The three commands
 
-- The sentence to paste: `README.md::Quickstart (no technical background needed)`. Steps of `INSTALL.md`, no overwriting, one round of questions, doctor and smoke test, the key typed by the human: `README.md::Set it up (technical)`, `INSTALL.md::Install: set up the agent team in this folder`, `INSTALL.md::4. Run the setup`, `.agents/skills/setup.md::Sequence of work`. Tests: `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (skipped without an engine), `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes` (the install smoke script on this folder: setup, bot create, doctor and a signed stand-in run; needs git and bash).
+- `install.sh` downloads the release, checks signature and digest, shows the signer's fingerprint and asks before it installs: `install.sh::fetch`, `install.sh::refuse`. Tests: `tests/test_install_sh.py::InstallTest.test_a_signed_release_is_checked_shown_and_installed`, `tests/test_install_docs.py::PageTextTest.test_no_command_pipes_a_download_into_a_shell`.
+- `team setup` asks five things with defaults, takes no key and ends with `team doctor`: `.agents/bin/teamlib/setup.py::do_setup`. Test: `tests/test_team_setup.py::SetupTest.test_it_ends_with_the_five_lines_then_doctor_and_its_status`.
+
+### The release key
+
+- The fingerprint shown is the one of `.agents/release_signers`, or the stated placeholder while that file holds no key: `.agents/release_signers::Release signers`. Test: `tests/test_install_docs.py::FingerprintTest.test_every_place_shows_the_fingerprint_of_the_release_signers_file`.
+- Two places that do not depend on each other; neither is proof: `docs/RELEASING.md::The release key`. Test not found (advice).
+
+### What the check proves
+
+- The key signed these digests and the files have them; not that the code is safe; a first install trusts the compared fingerprint: `docs/RELEASING.md::What a check proves, and what not`, `install.sh::refuse`. Tests: `tests/test_install_sh.py::InstallTest.test_what_the_owner_did_not_sign_is_refused_before_anything_is_unpacked`, `tests/test_install_docs.py::PageTextTest.test_it_says_what_the_check_proves_and_what_not`.
+
+### Check by hand
+
+- The three files, `ssh-keygen -Y verify`, the digest check, unpack, `team init`: `docs/RELEASING.md::The steps`, `.agents/bin/teamlib/init.py::do_init`. Test: `tests/test_install_docs.py::PageCommandsTest.test_the_commands_of_the_page_end_with_exit_0` (run against a local signed release; the download lines are not run).
+
+### Where the bots run
+
+- `bwrap` is the mode WOUF's own team runs; container mode tested with Docker and a stand-in agent CLI; `host` has no sandbox: `README.md::Status`, `.agents/team/config.ini::[environment] mode`. Tests: `tests/test_readme_status.py::ReadmeStatusTest.test_every_line_repeats_a_sentence_that_stands_elsewhere`, `tests/test_install_docs.py::PageTextTest.test_where_the_bots_run_is_stated_as_everywhere`.
+- `team setup` recommends a mode for this computer: `.agents/bin/teamlib/setup.py::defaults`. Tests: `tests/test_team_setup.py::SetupTest.test_a_running_engine_makes_container_the_default`, `tests/test_team_setup.py::SetupTest.test_neither_gives_host_with_the_plain_line`.
+
+### With your agent CLI
+
+- The sentence, the same commands from `INSTALL.md`, the key typed by the human: `INSTALL.md::Install: set up the agent team in this folder`, `.agents/rules.md::5. Secrets`. Test: `tests/test_install_docs.py::PageTextTest.test_the_sentence_for_an_agent_cli_stands_once_under_its_heading`.
 
 ### `AGENTS.md` and adapters
 
@@ -172,12 +206,12 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 - WSL 2 on Windows, because the helpers need a POSIX system: `INSTALL.md::1. Get the pack`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction).
 - Python 3.9 or newer and git; on a new Mac, `git` may only offer to install the developer tools: `.agents/bin/teamlib/status.py::cmd_doctor` (the checks, their comment and the fix `xcode-select --install`), `INSTALL.md::3. Check the requirements`. Test not found for the macOS stub (from the code comment).
-- An agent CLI, installed and signed in once: `README.md::Quickstart (no technical background needed)`. Test not found (instruction).
+- An agent CLI, installed and signed in once: `docs/guide/install.md::What you need`. Test not found (instruction).
 
 ### Stop 1: the demo, without a model
 
 - A fake agent, a disposable git repository, no model and no key: `.agents/bin/teamlib/demo.py::exercise`, `.agents/bin/teamlib/demo.py::TEAM_CONFIG`. Tests: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (0 model calls), `tests/test_demo.py::DemoTest.test_disposable_team_gets_only_its_own_minimal_config`. No network: from the code (local git commands and a fake agent); the test pins the report line that says so.
-- The two lines: the clone as in `INSTALL.md::1. Get the pack`; the demo run from another folder through the pack's own `bin/team`, a clone's own `config.ini` not read: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (run with the pack's `bin/team` from another folder), `tests/test_demo.py::DemoTest.test_demo_ignores_config_of_the_pack`.
+- The two lines: a shallow clone of the public repository, as in `README.md::WOUF`; the demo run from another folder through the pack's own `bin/team`, a clone's own `config.ini` not read: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (run with the pack's `bin/team` from another folder), `tests/test_demo.py::DemoTest.test_demo_ignores_config_of_the_pack`.
 - Seconds, a temporary folder removed at the end, the starting folder unchanged: `.agents/bin/teamlib/demo.py::do_demo` (a temporary directory), `.agents/bin/teamlib/demo.py::isolated`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (two runs under 10 seconds; the starting folder byte for byte unchanged).
 - The shortened output and the three parts: `.agents/bin/teamlib/demo.py::exercise`, `.agents/bin/teamlib/demo.py::do_demo`; the lines are from a run of this tree. Tests: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text` (`outside Paths: outside.txt`, the verdict `stale`, the refusal naming both commits, `approve`, the last line `PASS`), `tests/test_demo.py::DemoTest.test_every_sample_line_is_a_line_of_a_real_run` (each part title and each `verified` and `refused:` line of the sample is a line of a real run, commit ids and key aside).
 - Part 4 and its four result lines in order (`verified`, `refused: signature: invalid`, `verified-tree`, `refused: subject: tree binding`); the second repository `fresh`, a parentless commit named by `--commit`, the fingerprint from `ssh-keygen -l` passed as `--key`; `PASS (attestation step skipped)` without ssh-keygen: `.agents/bin/teamlib/demo.py::signed_and_verified`, `.agents/bin/teamlib/demo.py::fresh_tree`, `.agents/bin/teamlib/demo.py::by_tree`, `.agents/bin/teamlib/demo.py::do_demo`. Tests: `tests/test_demo.py::DemoTest.test_receipt_step_makes_and_verifies_a_receipt_and_refuses_a_tampered_copy`, `tests/test_demo.py::DemoTest.test_receipt_step_prints_its_commands_and_no_private_key`, `tests/test_demo.py::DemoTest.test_a_tree_helper_that_gives_the_landed_tree_for_other_tree_fails_the_demo`, `tests/test_demo.py::DemoTest.test_receipt_step_is_skipped_without_ssh_keygen`. A tree match shows equal content, not the history: see Limits.
@@ -187,7 +221,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 - No sandbox, runs as the user, reaches files and network, only for trying things out: `.agents/team/config.ini::[environment] mode`, `README.md::Where the bots run`; see Limits, Host mode has no sandbox. Test: `tests/test_team_cli.py::RunPlanTest.test_host_mode_uses_the_safe_command`.
 - Every stored key is in the environment of every host-mode run: `.agents/bin/teamlib/core.py::register_stored` (every stored secret is registered), `.agents/bin/teamlib/run.py::attach` (a host run's environment gets `WOUF_MASK` with every registered value), `README.md::Use it`. Test not found (from the code).
-- The sentence with "use host mode"; the setup recommends containers and offers host only to try things out: `README.md::Quickstart (no technical background needed)`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction to the setup).
+- The sentence from the install page with "use host mode" added; the setup recommends containers and offers host only to try things out: `docs/guide/install.md::With your agent CLI`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction to the setup).
 - The key typed hidden in a second terminal, never in the chat: `.agents/skills/setup.md::Sequence of work`, `.agents/rules.md::5. Secrets`. Test: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`.
 - In host mode a bot is a folder in `.agents/team/env/`, no image: `.agents/bin/teamlib/engine.py::bot_command`. Test: `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes` (host mode, `team bot create worker`; `scripts/install-smoke.sh::standin_run`).
 - The doctor in host mode: Python, git, the agent CLI on this computer and, for a runner with a key, the stored key; no container engine: `.agents/bin/teamlib/status.py::cmd_doctor`. Tests: `tests/test_doctor_bwrap.py::WrappedCliTest.test_host_doctor_does_not_accept_an_installed_wrapper_as_the_cli` (the CLI on this computer), `tests/test_team_cli.py::DoctorTest.test_keys_of_every_active_bot_runner` (a missing key). That host mode does not check an engine follows from the code.

@@ -53,6 +53,19 @@ def commit_of_tree(into: Path, change=None) -> Path:
     return bare
 
 
+def install_into(bare: Path, work: Path) -> None:
+    """INSTALL.md step 1's last command in work: `team init` from an unpacked archive of the bare clone's commit."""
+    pack = work.parent / (work.name + "-pack")
+    shutil.rmtree(pack, ignore_errors=True)
+    pack.mkdir()
+    tar = pack / "pack.tar"
+    subprocess.run(["git", "-C", str(bare), "archive", "--format=tar", "-o", str(tar), "--prefix=wouf/", "HEAD",
+                    "--", ".agents", "INSTALL.md", "LICENSE", "NOTICE"], check=True, capture_output=True)
+    subprocess.run(["tar", "-xf", str(tar), "-C", str(pack)], check=True, capture_output=True)
+    subprocess.run([str(pack / "wouf/.agents/bin/team"), "init", str(work)], env=caller_env(), check=True,
+                   capture_output=True)
+
+
 def fenced_block(text: str, heading: str, lang: str = "bash", want: int = 1) -> str:
     """Extract the want-th fenced block of lang inside section '## <heading>' of INSTALL.md."""
     insec, inblock, seen, lines = False, False, 0, []
@@ -229,45 +242,34 @@ class InstallSmokeHostTest(unittest.TestCase):
         self.assertIn("WSL 2", step1_install)
         self.assertIn("WSL 2", step1_setup)
 
-    def test_d08_step1_clone_uses_mktemp_trap_and_chains_commands(self):
+    def test_d08_step1_installs_a_release_and_holds_no_shell_block_to_copy_the_pack(self):
+        # T-65: step 1 is install.sh or the three commands by hand, then team init; the clone-and-copy block is gone.
+        # That team init keeps what was there and leaves it out of the manifest: tests/test_team_init.py and run 2.
         install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
-        step1 = fenced_block(install, "1.", "bash")
-        self.assertIn("mktemp -d", step1)
-        self.assertIn("trap 'rm -rf \"$pack\"' EXIT", step1)
+        step1 = install.split("## 1. Get the pack", 1)[1].split("## 2.", 1)[0]
+        self.assertEqual(fenced_block(install, "1.", "bash"), "")
+        for needed in ("sh install.sh .", "ssh-keygen -Y verify", "team init .", "docs/guide/install.md",
+                       ".agents/team/.pack-files", "`kept:`", "Never pipe a download into a shell"):
+            self.assertIn(needed, step1, needed)
+        self.assertNotIn("git clone", step1)
         self.assertNotIn("/tmp/wouf-pack", install)
-        self.assertIn(".agents/team/.pack-files", step1)
-        work = Path(self.tmp.name) / "d08"
-        tmp_root = Path(self.tmp.name) / "d08-tmp"
-        shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(tmp_root, ignore_errors=True)
-        (work / ".agents" / "skills").mkdir(parents=True)
-        (work / ".agents" / "rules.md").write_text("custom rules\n", encoding="utf-8")
-        (work / ".agents" / "skills" / "custom.md").write_text("custom skill\n", encoding="utf-8")
-        (tmp_root / "wouf-pack" / ".agents").mkdir(parents=True)
-        (tmp_root / "wouf-pack" / ".agents" / "START.md").write_text("stale\n", encoding="utf-8")
-        env = dict(caller_env(), TMPDIR=str(tmp_root))
-        bad = step1.replace("https://github.com/vaiev/wouf.git", f"file://{self.tmp.name}/no-such.git")
-        failed = subprocess.run(["bash", "-eu", "-c", bad], cwd=work, env=env, capture_output=True, text=True)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertFalse((work / ".agents" / "START.md").exists())
-        good = step1.replace("https://github.com/vaiev/wouf.git", f"file://{self.bare}")
-        ok = subprocess.run(["bash", "-eu", "-c", good], cwd=work, env=env, capture_output=True, text=True)
-        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-        self.assertTrue((work / ".agents" / "START.md").is_file())
-        self.assertEqual((work / ".agents" / "rules.md").read_text(encoding="utf-8"), "custom rules\n")
-        self.assertEqual((work / ".agents" / "skills" / "custom.md").read_text(encoding="utf-8"), "custom skill\n")
-        managed = (work / ".agents" / "team" / ".pack-files").read_text(encoding="utf-8").splitlines()
-        self.assertIn(".agents/START.md", managed)
-        self.assertNotIn(".agents/rules.md", managed)
-        self.assertNotIn(".agents/skills/custom.md", managed)
-        self.assertEqual([p.name for p in tmp_root.iterdir()], ["wouf-pack"])
+        step2 = install.split("## 2. Adapters for the CLI", 1)[1].split("## 3.", 1)[0]
+        # --adapter belongs to the by-hand way: install.sh passes none and a second team init here is refused
+        self.assertIn("`wouf-X.Y.Z/.agents/bin/team init . --adapter claude`", step2)
+        self.assertIn("`install.sh` passes no adapter", step2)
+        step4 = install.split("## 4. Run the setup", 1)[1].split("## 5.", 1)[0]
+        self.assertTrue(step4.strip().startswith("`.agents/bin/team setup`"), step4[:80])
+
+    def test_d08_a_shell_block_back_in_step_1_fails_the_script(self):
+        done = self.run_with("Otherwise install a signed release into this folder.",
+                             "```bash\ngit clone https://github.com/vaiev/wouf.git\n```\n\nOtherwise install.")
+        self.assert_fails_at(done, "INSTALL.md: step 1")
 
     def test_d09_remove_preserves_preexisting_nested_and_top_level_files(self):
         install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
         self.assertIn("_archive/", install)
         self.assertIn("<engine> rmi", install)
         self.assertIn("_prefix", install)
-        step1 = fenced_block(install, "1.", "bash").replace("https://github.com/vaiev/wouf.git", f"file://{self.bare}")
         remove = fenced_block(install, "Remove", "bash")
         self.assertTrue(remove, "Remove section in INSTALL.md must have a bash block")
         work = Path(self.tmp.name) / "d09"
@@ -276,7 +278,7 @@ class InstallSmokeHostTest(unittest.TestCase):
         (work / ".agents" / "mytool.sh").write_text("my tool\n", encoding="utf-8")
         (work / ".agents" / "skills" / "custom.md").write_text("nested skill\n", encoding="utf-8")
         (work / ".agents" / "rules.md").write_text("our rules\n", encoding="utf-8")
-        subprocess.run(["bash", "-eu", "-c", step1], cwd=work, env=caller_env(), check=True, capture_output=True)
+        install_into(self.bare, work)
         done = subprocess.run(["bash", "-eu", "-c", remove], cwd=work, env=caller_env(), capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual((work / ".agents" / "mytool.sh").read_text(encoding="utf-8"), "my tool\n")
@@ -295,7 +297,6 @@ class InstallSmokeHostTest(unittest.TestCase):
     def test_d10_update_removes_retired_files_and_preserves_nested_content(self):
         install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
         self.assertIn("so retired pack files do not remain", install)
-        step1 = fenced_block(install, "1.", "bash").replace("https://github.com/vaiev/wouf.git", f"file://{self.bare}")
         update = fenced_block(install, "Update", "bash")
         self.assertTrue(update, "Update section in INSTALL.md must have a bash block")
         work = Path(self.tmp.name) / "d10"
@@ -306,7 +307,7 @@ class InstallSmokeHostTest(unittest.TestCase):
         (work / ".agents" / "mytool.sh").write_text("my tool\n", encoding="utf-8")
         (work / ".agents" / "skills" / "custom.md").write_text("nested skill\n", encoding="utf-8")
         (work / ".agents" / "rules.md").write_text("our rules\n", encoding="utf-8")
-        subprocess.run(["bash", "-eu", "-c", step1], cwd=work, env=caller_env(), check=True, capture_output=True)
+        install_into(self.bare, work)
         (work / ".agents" / "skills" / "retired-smoke.md").write_text("retired\n", encoding="utf-8")
         (work / ".agents" / "bin" / "teamlib" / "retired_smoke.py").write_text("X = 1\n", encoding="utf-8")
         with (work / ".agents" / "team" / ".pack-files").open("a", encoding="utf-8") as fh:

@@ -17,7 +17,7 @@ OTHER_BRANDS = re.compile(rb'r[o]enu|w[u]lew|f[o]ug|v[a]ikor', re.I)
 ABSOLUTE = re.compile(r'\b(?:https?:)?//([a-z0-9.-]+)', re.I)
 FOOTER_HOST = 'vaiev.com'  # only as the href of an <a> in the site-foot footer ("Made by VAIEV", "Privacy")
 # the guide: one page for each part (scripts/build_site_docs.py::PAGES), docs.html is its first
-GUIDE_PAGES = ('docs.html', 'docs-getting-started.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
+GUIDE_PAGES = ('docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
                'docs-limits.html', 'docs-public-sector.html', 'docs-sources.html')
 # the public sector page in four languages (hand-written): language, file, title
 PUBLIC_SECTOR = (('en', 'public-sector.html', 'WOUF: Public sector'), ('de', 'oeffentliche-hand.html', 'WOUF: Öffentliche Hand'),
@@ -38,7 +38,7 @@ OTHER_PAGE = {'index.html': {'Docs': 'docs.html'}, 'docs.html': {'Home': 'index.
 TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': 'WOUF: Guide',
           'changelog.html': 'WOUF: Changelog', 'contribute.html': 'WOUF: Contribute', 'examples.html': 'WOUF: Examples',
           '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card',
-          'docs-getting-started.html': 'WOUF: Getting started', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
+          'docs-getting-started.html': 'WOUF: Getting started', 'docs-install.html': 'WOUF: Install', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
           'docs-method.html': 'WOUF: Method', 'docs-safety.html': 'WOUF: Safety', 'docs-limits.html': 'WOUF: Limits',
           'docs-public-sector.html': 'WOUF: Public sector in detail',
           'docs-sources.html': 'WOUF: Sources', **{n: t for _, n, t in PUBLIC_SECTOR}}
@@ -554,13 +554,13 @@ assert.strictEqual(root.dataset.siteState, 'down');
         self.assertIn('On Windows', help_text)
         self.assertNotRegex(start.text(), r'\b\d+\s*(?:min|minute|second)')
         # F20 also applies to the docs quickstart: the same Mac and Windows way in, no time promise
-        docs = tree('docs-getting-started.html')
+        docs = tree('docs-install.html')
         article = next(docs.all('article'))
         quick_nodes = []
         for node in article.children:
             if isinstance(node, str):
                 continue
-            if node.attrs.get('id') == 'getting-started-set-it-up':
+            if node.attrs.get('id') == 'install-with-your-agent-cli':
                 quick_nodes.append(node)
             elif quick_nodes:
                 if re.fullmatch(r'h[1-2]', node.tag):

@@ -1,20 +1,14 @@
 # Getting started
 
-## What you need
+## Install it
 
-- An AI assistant for the terminal, an agent CLI, signed in once.
-- Python 3.9 or newer and git.
-- For the sandboxes: Docker or Podman, on your computer or on a VM or server. On Linux without either, bubblewrap can stand in, with the trade-offs explained in the safety part.
+[Install](install.md) is the one page with the steps: what you need, three commands, and how to check the release yourself. It needs no AI.
 
-If something is missing, the setup tells you what and why, and installs it with you after you say yes.
+An agent CLI, an AI assistant for the terminal, comes after that: the team's lead is a session of the one you use, signed in once. The same page has the sentence that lets it do the install for you.
 
-## Set it up
+## What the install adds
 
-Make a folder for your work, open it in the terminal, start your agent CLI there and paste this sentence:
-
-> Set up the agent team from <https://github.com/vaiev/wouf/blob/main/INSTALL.md> in this folder. I am not technical: explain in plain words and do the steps for me.
-
-The agent follows `INSTALL.md`. It copies `.agents/` into the folder without overwriting anything, adds the adapter lines your CLI needs, asks you one round of questions with a recommendation each, creates the bots and runs `.agents/bin/team doctor` and a smoke test. One step is yours: typing your key into your own terminal, so that no key ends up in a chat.
+The pack is one folder, `.agents/`, copied without overwriting anything. `team setup` then asks one round of questions, each with a default: where the bots run, which agent CLI they use, the lead's name, how much it decides alone and your test command. It ends with `.agents/bin/team doctor`, which says what is still missing. One step stays yours: typing your key into your own terminal, so that no key ends up in a chat.
 
 ## `AGENTS.md` and adapters
 
