@@ -197,6 +197,28 @@ class Private:
         return (host, port) in self.pairs
 
 
+MAX_INTERIM = 4  # interim (1xx) answers of a parent read before its final one
+PARENT_STATUS = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?\r?")
+
+
+def parse_parent(raw: str) -> tuple:
+    """(host, port) of the one upstream proxy: a host name, an IPv4 address or a bracketed IPv6 address, and one
+    port. No URL, no userinfo, no list: the value is the human's, and anything else is refused, never repaired."""
+    host, sep, port = raw.rpartition(":")
+    if not sep or not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) < 65536:
+        raise ValueError("one HOST:PORT")
+    bracketed = host.startswith("[") and host.endswith("]")
+    try:
+        literal = ipaddress.ip_address(host[1:-1] if bracketed else host)
+    except ValueError:
+        literal = None
+    if literal is not None and bracketed == (literal.version == 6):
+        return (f"[{literal.compressed}]" if bracketed else str(literal)), int(port)
+    if literal is None and not bracketed and is_hostname(host) and not is_ip_literal(host):
+        return normalize(host), int(port)
+    raise ValueError("one HOST:PORT")
+
+
 # Routes
 
 
@@ -514,7 +536,8 @@ class KeyProxy:
                  resolve: Callable = socket.getaddrinfo, connect: Callable = default_connect,
                  idle_timeout: float = 60.0, connect_timeout: float = 10.0, upstream_timeout: float = 600.0,
                  max_conns: int = 64, max_line: int = 8192, max_header: int = 65536, max_headers: int = 100,
-                 max_body: int = 64 << 20):
+                 max_body: int = 64 << 20, parent: Optional[tuple] = None):
+        self.parent = parent
         self.routes = tuple(sorted(routes, key=lambda route: len(route.prefix), reverse=True))
         if len({route.prefix for route in self.routes}) != len(self.routes):
             raise ValueError("route: a prefix is given twice")
@@ -757,6 +780,8 @@ class KeyProxy:
             raise Refuse(403, "ip-literal")
         if not private and port != 443:
             raise Refuse(403, "port")
+        if self.parent and not private:
+            return self._parent_tunnel(host)
         infos = self._lookup(host, port, private)
         for info in infos:
             reason = self._private_refusal(info) if private else address_refusal(str(info[4][0]))
@@ -768,6 +793,65 @@ class KeyProxy:
             except OSError:
                 continue
         raise Refuse(502, "upstream")
+
+    def _parent_tunnel(self, host: str) -> socket.socket:
+        """A tunnel to host:443 through the upstream proxy the human named; there is no direct dial beside it. The
+        parent's answer is untrusted: its head is read with the request's caps inside the connect timeout, only
+        the status is used, and a byte after the head ends the request (TLS starts with the client, so none is
+        due). The TLS connection to the route's host, and the check of its certificate, run inside the tunnel."""
+        name, port = self.parent
+        try:
+            if name.startswith("["):
+                infos = [(socket.AF_INET6, 0, 0, "", (name[1:-1], port, 0, 0))]
+            elif is_ip_literal(name):
+                infos = [(socket.AF_INET, 0, 0, "", (name, port))]
+            else:
+                infos = self.resolve(name, port, 0, socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            raise Refuse(502, "parent") from None
+        for family, _, _, _, sockaddr in infos:
+            try:
+                upstream = self.connect(family, sockaddr, self.connect_timeout)
+            except OSError:
+                continue
+            try:
+                self._ask_parent(upstream, f"{normalize(host)}:443")
+            except (Refuse, OSError) as error:
+                upstream.close()
+                raise error if isinstance(error, Refuse) else Refuse(502, "parent") from None
+            return upstream
+        raise Refuse(502, "parent")
+
+    def _ask_parent(self, upstream: socket.socket, target: str) -> None:
+        deadline = time.monotonic() + self.connect_timeout
+        upstream.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode("ascii"))
+        status, rest = b"1", b""
+        for _ in range(MAX_INTERIM + 1):  # a few interim (1xx) answers are read and dropped
+            if status.startswith(b"1"):
+                status, rest = self._parent_head(upstream, rest, deadline)
+        if rest or status.startswith(b"1"):
+            raise Refuse(502, "parent")
+        if not status.startswith(b"2"):
+            raise Refuse(502, "parent-refused")
+
+    def _parent_head(self, upstream: socket.socket, buf: bytes, deadline: float) -> tuple:
+        while not HEAD_END.search(buf):
+            left = deadline - time.monotonic()
+            if left <= 0 or len(buf) > self.max_line + self.max_header:
+                raise Refuse(502, "parent")
+            upstream.settimeout(left)
+            data = upstream.recv(4096)
+            if not data:
+                raise Refuse(502, "parent")
+            buf += data
+        end = HEAD_END.search(buf)
+        lines = buf[:end.start()].split(b"\n")
+        status = PARENT_STATUS.fullmatch(lines[0])
+        if not status or any(len(x) > self.max_line for x in lines) or len(lines) - 1 > self.max_headers:
+            raise Refuse(502, "parent")
+        if status.group(1) == b"407":
+            raise Refuse(502, "parent-auth")
+        return status.group(1), buf[end.end():]
 
     def _lookup(self, host: str, port: int, private: bool) -> list:
         if private and host.startswith("["):
@@ -1037,13 +1121,20 @@ def parse_args(argv: Optional[list]):
     parser.add_argument("--max-requests", type=positive, metavar="N", help="answer 429 after N routed requests")
     parser.add_argument("--private", action="append", default=[], metavar="HOST:PORT",
                         help="test seam: a private address and port a route may name, may repeat")
+    parser.add_argument("--parent", metavar="HOST:PORT",
+                        help="the one upstream HTTP proxy every route's public host is reached through (no direct "
+                             "dial then, and no fallback); a private pair is still dialled directly")
     parser.add_argument("--ca-file", metavar="PATH", help="test seam: one more CA for the upstream checks")
     return parser.parse_args(argv)
 
 
 def build(args) -> KeyProxy:
+    try:
+        parent = parse_parent(args.parent) if args.parent is not None else None
+    except ValueError as error:
+        raise ValueError(f"--parent: {error}, nothing else (no URL, no user, no list)") from None
     return KeyProxy([parse_route(raw) for raw in args.route], None, tls_context(args.ca_file),
-                    private=Private(args.private), max_requests=args.max_requests)
+                    private=Private(args.private), max_requests=args.max_requests, parent=parent)
 
 
 def listen(proxy: KeyProxy, args) -> str:
@@ -1057,6 +1148,7 @@ def listen(proxy: KeyProxy, args) -> str:
 def banner(proxy: KeyProxy, args, where: str) -> str:
     extra = [f"request cap {args.max_requests}"] if args.max_requests else []
     extra += [f"{len(proxy.private.pairs)} private pairs"] if proxy.private.pairs else []
+    extra += [f"parent {proxy.parent[0]}:{proxy.parent[1]}"] if proxy.parent else []
     extra += ["1 added CA"] if args.ca_file else []
     return ", ".join([f"key-proxy: listening on {where}", f"{len(proxy.routes)} routes", *extra])
 

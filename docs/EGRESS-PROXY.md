@@ -31,6 +31,7 @@ On start it prints `egress-proxy: listening on <bind>:<port>, <n> allowlist entr
 | `--allow-file FILE` | none | allowlist file, may repeat |
 | `--allow HOST` | none | one allowlist entry, may repeat; added to the files |
 | `--private HOST:PORT` | none | one private pair that passes as it is, may repeat; see "Private pairs" |
+| `--parent HOST:PORT` | none | the one upstream HTTP proxy every allowed public request leaves through; see "An upstream proxy" |
 | `--log FILE` | standard error | the request log, appended |
 | `--bind ADDR`, `--port N` | `127.0.0.1`, `3128` | where it listens |
 | `--max-conns N` | 64 | connections at once; more get `503` |
@@ -93,6 +94,36 @@ log line of such a connection says `result=allowed reason=private`.
 The pairs widen nothing else: the allowlist, the public-address rule, the port rule and the method rule for every
 other host stay as they are. The bot's own loopback (`NO_PROXY=localhost,127.0.0.1,::1` in `team run`) never goes
 through the proxy; a pair is for the host's address, not the bot's.
+
+## An upstream proxy
+
+In a network where nothing connects to the internet directly, `--parent HOST:PORT` names the one HTTP proxy the
+way out leads through (`[egress] parent` in `team/config.ini`; empty by default). The value is one host name or
+address (`[v6]` in brackets) and one port; a URL, a user or a list ends the start with exit code 2. The start
+line then ends in `, parent HOST:PORT`.
+
+- For an allowed `CONNECT host:443` the proxy connects to the parent, sends `CONNECT host:443` and waits for a
+  2xx answer, then relays. Bytes the parent sent after its head reach the client; its headers do not.
+- An allowed port-80 request goes to the parent in absolute form (`GET http://host/path`).
+- Every host rule (allowlist, port, no address literal, no userinfo) runs before the parent is dialled.
+- The proxy does not resolve public names then: the parent does. So the refusal of a listed name that resolves
+  to a private address is the parent's to make.
+- A private pair is dialled directly, never through the parent.
+- It fails closed. A parent that cannot be reached, cuts or never finishes its head, or sends one past the size
+  caps: `502 parent`. To a `CONNECT`, an answer that is no 2xx (a redirect too): `502 parent-refused`; up to four
+  interim (1xx) answers before it are read and dropped, to a port-80 request too. A `407`, to either: `502 parent-auth`.
+  Nothing is dialled directly instead.
+- A port-80 answer through the parent is read the same way and passed on without the parent's own headers
+  (`Proxy-*`, `Via`). Any status but `407` can be the destination's, so the bot sees it.
+- The parent comes from the argument only. `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` change nothing.
+- The key proxy takes the same option: its TLS connection to the route's host runs inside the tunnel and the
+  certificate is checked against that host. A parent that sends a byte after its head is refused there (`parent`).
+
+Not done: proxy authentication (Basic, NTLM, Negotiate), PAC files and automatic discovery, SOCKS, and a CA for a
+parent that inspects TLS. Until then a local helper on loopback that signs in, named as the parent, is the way.
+In container mode the proxy runs in a container of its own, where loopback is that container: name an address the
+container reaches there. `team doctor` connects to the parent from the host, so in container mode its `ok` says
+that the host reaches the parent, not that the proxy's container does.
 
 ## What passes and what is refused
 
@@ -174,6 +205,7 @@ The bot then gets a base URL such as `http://127.0.0.1:8080/anthropic` and a dum
 | `--route PREFIX=HOST,HEADER,KEYNAME[,PATH]...` | one route, may repeat; see below |
 | `--max-requests N` | after `N` routed requests every further one gets `429` |
 | `--private HOST:PORT` | test seam only: a private address and port a route may name, as `egress_proxy.py --private` |
+| `--parent HOST:PORT` | the one upstream HTTP proxy the route's host is reached through; see "An upstream proxy" |
 | `--ca-file PATH` | test seam only: one more CA (the file holds exactly one certificate) beside the system's |
 
 **Keys come on standard input only**, as `NAME=value` lines up to an empty line, never from the command line or the

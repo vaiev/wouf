@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from teamlib import engine, gate, keyroute, run
+from teamlib import engine, gate, keyroute, run, usage
 from teamlib.core import (active_bots, config, copy_regular, die, display, env_dir, get, lead_log, mask_secrets, put, read_json,
                           say, team_dir, visible, words)
 from teamlib.core import (LAST_ERROR, PROXY_FIX, egress_proxy_name, egress_proxy_said, egress_proxy_text,
@@ -356,6 +356,8 @@ def egress_stage(stage_dir: Path) -> dict:
         die(f"the egress proxy {visible(source)} is not a regular file; leave [egress] proxy empty for the pack's own")
     put(stage_dir / "ctl" / PROGRAM, program)
     lists = {"allow": list(EGRESS[0]["allow"]), "private": list(EGRESS[0].get("private", []))}
+    if EGRESS[0].get("parent"):  # [egress] parent: both proxies' sandboxes get it, run.json records it
+        lists["parent"] = EGRESS[0]["parent"]
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
 
 
@@ -452,15 +454,16 @@ def proxy_args(spec: dict, program: str) -> list[str]:
     (PREFIX=HOST,HEADER,KEYNAME,PATH...: names only, the key comes on stdin) and the request cap of [budget]
     requests_per_run."""
     inside = BINDS["ctl"][0]
+    parent = ["--parent", spec["bwrap_egress"]["parent"]] if spec["bwrap_egress"].get("parent") else []
     if program == KEY_PROGRAM:
         proxy = KEY_PROXY[0]
         routes = [arg for r in proxy["routes"] for arg in
                   ("--route", ",".join([f"{r['prefix']}={r['host']}", r["header"], r["key"], *r["paths"]]))]
         cap = ["--max-requests", str(proxy["requests"])] if proxy.get("requests") else []
-        return ["--key-unix", f"{inside}/{KEY_SOCKET}", *routes, *cap]
+        return ["--key-unix", f"{inside}/{KEY_SOCKET}", *routes, *cap, *parent]
     allow = [arg for host in spec["bwrap_egress"]["allow"] for arg in ("--allow", host)]
     allow += [arg for pair in spec["bwrap_egress"].get("private", []) for arg in ("--private", pair)]
-    return ["--unix", f"{inside}/{SOCKET}", *allow]
+    return ["--unix", f"{inside}/{SOCKET}", *allow, *parent]
 
 
 def proxy_up(spec: dict, program: str = PROGRAM, stdin: str = "") -> None:
@@ -911,7 +914,7 @@ def login_proxy(ini, member: str, runner: str, stage: Path) -> dict | None:
     allow = engine.egress_needs(ini, runner)
     say(f"team: the login of {member} reaches: {' '.join(allow) or 'nothing but the proxy'}"
         + ("" if allow else f"; name its hosts in [egress] needs.{runner}"), err=True)
-    return {"allow": allow}
+    return {"allow": allow, **usage.egress_via(ini)}
 
 
 def login(ini, member: str, decl: dict, rest: list[str]) -> None:
@@ -1091,7 +1094,7 @@ def build_proxy(ini, lines: list[str], stage: Path) -> dict | None:
     allow = engine.egress_base(ini)
     allow += [host for host in install_hosts(lines) if host not in allow]
     say(f"team: the prefix build reaches: {' '.join(allow) or 'nothing but the proxy'}", err=True)
-    return {"allow": allow}
+    return {"allow": allow, **usage.egress_via(ini)}
 
 
 def build_line(stage: Path, new: Path, line: str, egress: bool) -> tuple[int, str]:

@@ -7,7 +7,7 @@ import ipaddress
 import threading
 
 from teamlib.core import *  # noqa: F401,F403
-from teamlib import engine, keyroute
+from teamlib import engine, keyroute, usage
 from teamlib.engine import TIERS, egress_allows, egress_base, egress_hosts, egress_needs, login_check, mode, uses_login
 from teamlib.gate import GATE_LINES, evidence, flow_gate, gate_stop
 from teamlib.run import (LAUNCH, STAGED, STORE, TEAM, block_items, bot_text, check_ref_conflict, check_task,
@@ -376,6 +376,7 @@ def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     routed = keyroute.routed(ini, runner)  # [egress] keys = proxy: the model and login hosts are the key proxy's
     needs = [] if routed else egress_needs(ini, runner)
     private = egress_private(ini)  # refused here, before any engine call, when an entry is not a literal pair
+    via = usage.egress_via(ini)  # [egress] parent: refused here too when unreadable; says so when set
     if not needs and not routed:
         say(f"team: egress: {runner} has no model hosts (no [egress] needs.{runner} and no built-in list for its "
             f"CLI); set [egress] needs.{runner}, or the bot cannot reach its model", err=True)
@@ -400,7 +401,7 @@ def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     if source is None:
         die(f"network = egress needs the egress proxy ({egress_proxy_said(ini)} is not a regular file in this "
             f"project): {PROXY_FIX}")
-    return {"allow": allow, "private": private, "source": str(source)}
+    return {"allow": allow, "private": private, **via, "source": str(source)}
 
 
 def preflight_scout(header: dict) -> bool | None:

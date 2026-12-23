@@ -5,6 +5,7 @@ result takes, and the receipt that carries them. Kernel order: core <- engine <-
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import math
 import shlex
 
@@ -335,3 +336,40 @@ def run_numbers(stage: Path, lines: list[str], spec: dict) -> tuple[str, int, di
         return "/".join(str(found["tokens"][k]) for k in USAGE_KEYS), 0, {"usage": found, "usage_source": "file"}, rest
     fields = {"usage": None, "usage_source": "adapter" if TOKENS.fullmatch(tokens) else "none"}
     return tokens, unread, {**fields, **({"usage_error": problem} if problem else {})}, rest
+
+
+# ---- [egress] parent ----
+# Kept here because flow, status and bwrap all read it and core, engine and run are at their line budgets.
+# The one upstream HTTP proxy the egress proxy and the key proxy reach public hosts through (a
+# network where nothing connects out directly). The rule is the proxies' own (parse_parent), written again here
+# because they import nothing of the pack: a host name, an IPv4 address or a bracketed IPv6 address, and one port.
+PARENT = re.compile(r"((?=[^:]{1,253}:)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+                    r"|\[[0-9a-f:.]+\]):([0-9]{1,5})", re.ASCII)
+
+
+def egress_parent(ini) -> str:
+    """[egress] parent as the canonical host:port, empty when unset; an unreadable value stops the command here,
+    before anything is staged: no URL, no user, no list, and no number a resolver could read as an address."""
+    raw = get(ini, "egress", "parent")
+    found = PARENT.fullmatch(raw.lower())
+    host = found.group(1) if found and 0 < int(found.group(2)) < 65536 else ""
+    try:
+        if host.startswith("["):
+            host = f"[{ipaddress.IPv6Address(host[1:-1]).compressed}]"
+        elif host.rsplit(".", 1)[-1][:1].isdigit():
+            host = str(ipaddress.IPv4Address(host))
+    except ValueError:
+        host = ""
+    if raw and not host:
+        die(f"[egress] parent in team/config.ini: {visible(raw)!r} is not one HOST:PORT (a host name or address, "
+            "[v6] in brackets, and one port 1-65535; no URL, no user, no list)")
+    return f"{host}:{int(found.group(2))}" if host else ""
+
+
+def egress_via(ini) -> dict:
+    """What a proxy list gets for [egress] parent: {"parent": host:port} and one line that says so, or nothing."""
+    parent = egress_parent(ini)
+    if parent:
+        say(f"team: egress: every public host is reached through the upstream proxy {parent} ([egress] parent); "
+            "there is no direct connection beside it", err=True)
+    return {"parent": parent} if parent else {}

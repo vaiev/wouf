@@ -86,7 +86,8 @@ class FrameTest(unittest.TestCase):
                          'the gate ran without network',
                          'does not compare it with the name inside the encrypted connection',
                          'A lead that is taken over can sign a false one.',
-                         '`egress` mode cannot reach outside hosts yet',
+                         'an outbound proxy that asks for a sign-in is not supported',
+                         'and neither is one that inspects TLS and needs its own CA',
                          'is off by default and works in `bwrap` mode only',
                          'It is maintained by one person.',
                          'there has been no security audit by an outside party'):

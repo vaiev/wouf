@@ -194,6 +194,28 @@ class Private:
         return (host, port) in self.pairs
 
 
+MAX_INTERIM = 4  # interim (1xx) answers of a parent read before its final one
+PARENT_STATUS = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?\r?")
+
+
+def parse_parent(raw: str) -> tuple:
+    """(host, port) of the one upstream proxy: a host name, an IPv4 address or a bracketed IPv6 address, and one
+    port. No URL, no userinfo, no list: the value is the human's, and anything else is refused, never repaired."""
+    host, sep, port = raw.rpartition(":")
+    if not sep or not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) < 65536:
+        raise ValueError("one HOST:PORT")
+    bracketed = host.startswith("[") and host.endswith("]")
+    try:
+        literal = ipaddress.ip_address(host[1:-1] if bracketed else host)
+    except ValueError:
+        literal = None
+    if literal is not None and bracketed == (literal.version == 6):
+        return (f"[{literal.compressed}]" if bracketed else str(literal)), int(port)
+    if literal is None and not bracketed and is_hostname(host) and not is_ip_literal(host):
+        return normalize(host), int(port)
+    raise ValueError("one HOST:PORT")
+
+
 class Refuse(Exception):
     def __init__(self, status: int, reason: str):
         super().__init__(reason)
@@ -245,8 +267,8 @@ class Proxy:
     def __init__(self, allowlist: Allowlist, log_path: Optional[str] = None, resolve: Callable = socket.getaddrinfo,
                  connect: Callable = default_connect, idle_timeout: float = 60.0, connect_timeout: float = 10.0,
                  max_conns: int = 64, max_line: int = 8192, max_header: int = 32768, max_headers: int = 100,
-                 private: Optional[Private] = None):
-        self.allowlist, self.resolve, self.connect = allowlist, resolve, connect
+                 private: Optional[Private] = None, parent: Optional[tuple] = None):
+        self.allowlist, self.resolve, self.connect, self.parent = allowlist, resolve, connect, parent
         self.private = private or Private()
         self.idle_timeout, self.connect_timeout = idle_timeout, connect_timeout
         self.max_conns, self.max_line, self.max_header, self.max_headers = max_conns, max_line, max_header, max_headers
@@ -431,19 +453,128 @@ class Proxy:
                 continue
         raise Refuse(502, "upstream")
 
+    def _dial_parent(self, opened: list) -> socket.socket:
+        """A connection to the upstream proxy the human named (its address may be an inside one: it is theirs).
+        There is no other way out for a public host: every failure here ends the request."""
+        host, port = self.parent
+        try:
+            if host.startswith("["):
+                infos = [(socket.AF_INET6, 0, 0, "", (host[1:-1], port, 0, 0))]
+            elif is_ip_literal(host):
+                infos = [(socket.AF_INET, 0, 0, "", (host, port))]
+            else:
+                infos = self.resolve(host, port, 0, socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            raise Refuse(502, "parent") from None
+        for family, _, _, _, sockaddr in infos:
+            try:
+                upstream = self.connect(family, sockaddr, self.connect_timeout)
+            except OSError:
+                continue
+            opened.append(upstream)
+            return upstream
+        raise Refuse(502, "parent")
+
+    def _parent_head(self, upstream: socket.socket, buf: bytes, timeout: float) -> tuple:
+        """(status, head lines, bytes after the head) of the parent's next answer, which is untrusted: read with the
+        request's caps inside `timeout`; cut, late, oversized or no HTTP status line ends the request, and so does
+        a 407 (the parent wants a sign-in this proxy cannot give)."""
+        deadline = time.monotonic() + timeout
+        try:
+            while not HEAD_END.search(buf):
+                left = deadline - time.monotonic()
+                if left <= 0 or len(buf) > self.max_line + self.max_header:
+                    raise Refuse(502, "parent")
+                upstream.settimeout(left)
+                data = upstream.recv(4096)
+                if not data:
+                    raise Refuse(502, "parent")
+                buf += data
+            upstream.settimeout(self.idle_timeout)
+        except OSError:
+            raise Refuse(502, "parent") from None
+        end = HEAD_END.search(buf)
+        # every line keeps its CR where the head has one, the last line too
+        lines = (buf[:end.start()] + (b"\r" if end.group().startswith(b"\r") else b"")).split(b"\n")
+        status = PARENT_STATUS.fullmatch(lines[0])
+        if not status or any(len(x) > self.max_line for x in lines) or len(lines) - 1 > self.max_headers:
+            raise Refuse(502, "parent")
+        if status.group(1) == b"407":
+            raise Refuse(502, "parent-auth")
+        return status.group(1), lines, buf[end.end():]
+
+    def _parent_tunnel(self, host: str, opened: list) -> tuple:
+        """Ask the parent for a tunnel to host:443. Only the status of its answer is used: no header is passed on
+        and no redirect followed; a few interim (1xx) answers are read and dropped. Returns the connection and the
+        bytes the parent sent after its head."""
+        upstream, target = self._dial_parent(opened), f"{normalize(host)}:443"
+        try:
+            upstream.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode("ascii"))
+        except OSError:
+            raise Refuse(502, "parent") from None
+        status, _, rest = self._parent_final(upstream, self.connect_timeout)
+        if not status.startswith(b"2"):
+            raise Refuse(502, "parent-refused")
+        return upstream, rest
+
+    def _parent_final(self, upstream: socket.socket, timeout: float) -> tuple:
+        """The parent's final answer inside `timeout`: up to MAX_INTERIM interim (1xx) answers before it are read
+        with the same caps and dropped; more of them end the request."""
+        deadline, rest = time.monotonic() + timeout, b""
+        for _ in range(MAX_INTERIM + 1):
+            status, lines, rest = self._parent_head(upstream, rest, deadline - time.monotonic())
+            if not status.startswith(b"1"):
+                return status, lines, rest
+        raise Refuse(502, "parent")
+
+    def _parent_answer(self, conn: socket.socket, upstream: socket.socket, request: bytes, rec: dict) -> None:
+        """A port-80 request through the parent: its answer's head is read as in a tunnel (interim answers are
+        dropped; a 407 or an unreadable head ends the request, nothing of it reaches the bot), then passed on
+        without the headers that are the parent's own (Proxy-*, Via). Any other status can be the destination's,
+        so the bot sees it."""
+        try:
+            upstream.sendall(request)
+        except OSError:
+            raise Refuse(502, "parent") from None
+        _, lines, rest = self._parent_final(upstream, self.idle_timeout)
+        eol = b"\r\n" if lines[0].endswith(b"\r") else b"\n"
+        lines = [x[:-1] if x.endswith(b"\r") else x for x in lines]
+        names = [x.split(b":", 1)[0].strip().lower() for x in lines[1:]]
+        kept = [x for x, name in zip(lines[1:], names) if name != b"via" and not name.startswith(b"proxy-")]
+        head = eol.join([lines[0], *kept]) + eol + eol + rest
+        rec.update(result="allowed", reason="ok")
+        rec["out"] += len(request)
+        conn.sendall(head)
+        rec["in"] += len(head)
+
     def _open_tunnel(self, conn: socket.socket, target: str, rest: bytes, rec: dict, opened: list) -> None:
         host, sep, port = target.rpartition(":")
         if not sep:
             host, port = target, ""
         private = self._check_host(host, port, "443", rec)
-        upstream = self._dial(host, int(port) if private else 443, private)
-        opened.append(upstream)
+        if self.parent and not private:
+            upstream, early = self._parent_tunnel(host, opened)
+        else:
+            upstream, early = self._dial(host, int(port) if private else 443, private), b""
+            opened.append(upstream)
         rec.update(result="allowed", reason="private" if private else "ok")
-        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + early)
+        rec["in"] += len(early)
         if rest:
             upstream.sendall(rest)
             rec["out"] += len(rest)
         self._relay(conn, upstream, rec, both=True)
+
+    def _http_upstream(self, host: str, port: str, private: bool, opened: list) -> tuple:
+        """(the connection a plain request goes to, what its request line starts with): the host itself and the
+        origin form, or with a parent that proxy and the absolute form, which it resolves and dials."""
+        if self.parent and not private:
+            upstream = self._dial_parent(opened)
+            upstream.settimeout(self.idle_timeout)
+            return upstream, "http://" + normalize(host)
+        upstream = self._dial(host, int(port) if private else 80, private)
+        opened.append(upstream)
+        return upstream, ""
 
     def _forward_http(self, conn, method: str, target: str, headers: list, early: bytes, rec: dict,
                       opened: list) -> None:
@@ -474,10 +605,12 @@ class Proxy:
         listed = {t.strip().lower() for n, v in headers if n.lower() == "connection" for t in v.split(",")}
         drop = HOP_BY_HOP - ({"content-length", "transfer-encoding"} if private else set()) | listed
         kept = [f"{n}: {v}\r\n" for n, v in headers if n.lower() not in drop]
-        request = (f"{method} {path} HTTP/1.1\r\nHost: {normalize(authority if private else host)}\r\n" +
+        upstream, origin = self._http_upstream(host, port, private, opened)
+        request = (f"{method} {origin}{path} HTTP/1.1\r\nHost: {normalize(authority if private else host)}\r\n" +
                    "".join(kept) + "Connection: close\r\n\r\n").encode("ascii")
-        upstream = self._dial(host, int(port) if private else 80, private)
-        opened.append(upstream)
+        if self.parent and not private:
+            self._parent_answer(conn, upstream, request, rec)
+            return self._relay(conn, upstream, rec, both=False)
         rec.update(result="allowed", reason="private" if private else "ok")
         upstream.sendall(request)
         rec["out"] += len(request)
@@ -634,6 +767,15 @@ def run_relay(args) -> int:
     return serve(relay, f"relaying {args.bind}:{relay.port} to unix:{args.relay}")
 
 
+def parent_of(raw: Optional[str]) -> Optional[tuple]:
+    """--parent as (host, port), None without one; an unreadable value ends the start, before anything listens."""
+    try:
+        return parse_parent(raw) if raw is not None else None
+    except ValueError as error:
+        print(f"egress-proxy: --parent: {error}, nothing else (no URL, no user, no list)", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
 def run_proxy(args) -> int:
     try:
         allowlist = Allowlist.load(args.allow_file, args.allow)
@@ -645,7 +787,8 @@ def run_proxy(args) -> int:
     except ValueError as error:
         print(f"egress-proxy: {error}", file=sys.stderr)
         return 2
-    proxy = Proxy(allowlist, log_path=args.log, idle_timeout=args.idle_timeout, connect_timeout=args.connect_timeout,
+    parent = parent_of(args.parent)
+    proxy = Proxy(allowlist, parent=parent, log_path=args.log, idle_timeout=args.idle_timeout, connect_timeout=args.connect_timeout,
                   max_conns=args.max_conns, max_line=args.max_line, max_header=args.max_header, private=private)
     if args.unix:
         try:
@@ -658,6 +801,7 @@ def run_proxy(args) -> int:
         proxy.bind(args.bind, args.port)
         where = f"{args.bind}:{proxy.port}"
     pairs = f", {len(private.pairs)} private pairs" if private.pairs else ""
+    pairs += f", parent {parent[0]}:{parent[1]}" if parent else ""
     return serve(proxy, f"listening on {where}, {len(allowlist.entries)} allowlist entries{pairs}")
 
 
@@ -673,6 +817,9 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--private", action="append", default=[], metavar="HOST:PORT",
                         help="a private or loopback address (or the container host alias) and one port that pass "
                              "as they are, may repeat; nothing else private passes")
+    parser.add_argument("--parent", metavar="HOST:PORT",
+                        help="the one upstream HTTP proxy every allowed public request leaves through (no direct "
+                             "dial then, and no fallback); a private pair is still dialled directly")
     parser.add_argument("--log", help="log file, appended (default standard error)")
     parser.add_argument("--idle-timeout", type=float, default=60.0)
     parser.add_argument("--connect-timeout", type=float, default=10.0)

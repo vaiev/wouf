@@ -1062,6 +1062,7 @@ def egress_up(spec: dict) -> None:
     sh(at, ["network", "create", *tag, egress["out"]])
     allow = [arg for host in egress["allow"] for arg in ("--allow", host)]
     allow += [arg for pair in egress.get("private", []) for arg in ("--private", pair)]  # [egress] private, if any
+    allow += ["--parent", egress["parent"]] if egress.get("parent") else []  # [egress] parent: the only way out
     sh(at, ["create", "--name", egress["proxy"], *tag, *HARDEN, "--read-only", "--network", egress["in"],
             "--network-alias", "proxy", "--cpus", "0.5", "--memory", "256m", spec["image"],
             "python3", "-I", "-c", program, "--bind", "*", "--port", str(EGRESS_PORT), *allow])

@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import shlex
+import socket
 import stat
 from datetime import timedelta
 
@@ -17,7 +18,7 @@ from teamlib.flow import FLOW_RUN, flow_line
 from teamlib import keyroute  # BARE_SAID, OAUTH_TOKEN, bare_claude by attribute: a main keyroute.py still loads
 from teamlib.keyroute import key_route, keys_on, where_served
 from teamlib.run import BOX, RESERVED, STORE, TEAM_SENDERS, reserved, shown
-from teamlib.usage import CLI_VERSION_SECONDS, version_cli, version_program
+from teamlib.usage import CLI_VERSION_SECONDS, egress_parent, version_cli, version_program
 
 # teamlib.signer plugs its doctor item in here, as teamlib.bwrap plugs into run.BOX: status imports no leaf module.
 DOCTOR: list = []
@@ -80,6 +81,22 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
     for line in stamp.get("skipped", []):
         check(False, f"prefix skipped {visible(line)!r}", bwrap.NEEDS_ROOT)
     return usable
+
+
+def parent_doctor(ini, check) -> None:
+    """[egress] parent, where it is set: one plain connect to it and nothing sent. An unreadable value stops here."""
+    parent = egress_parent(ini)
+    if not parent:
+        return
+    host, _, port = parent.rpartition(":")
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), timeout=5).close()
+        why = ""
+    except OSError as error:
+        why = f": no connection ({visible(error.strerror or type(error).__name__)})"
+    check(not why, f"egress parent: {parent}{why}",
+          "start that proxy or correct [egress] parent in team/config.ini; while it is set, a run with network = "
+          "egress, a login and a prefix build reach public hosts through it only")
 
 
 def container_proxy_doctor(ini, check) -> None:
@@ -228,6 +245,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
             check(bool(stored(keys)), f"key for {name} ({' or '.join(keys)})",
                   f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {keys[0]}")
     key_doctor(ini, current, runners, check)
+    parent_doctor(ini, check)
     pin_doctor(ini, current, runners, check, lambda cli: observed_version(ini, current, cli, bwrap_usable, built))
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
@@ -841,6 +859,7 @@ def do_doctor(rest: list[str]) -> int:
     ini = config()
     if rest not in ([], ["--clean"]):
         unknown(["doctor", *rest])
+    egress_parent(ini)  # an unreadable [egress] parent stops here, before any engine is asked
     return cmd_doctor(ini, clean=bool(rest))
 
 
