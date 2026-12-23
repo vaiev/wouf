@@ -5,7 +5,7 @@ role: specialist
 status: proposed
 runner: auto
 tier: strong
-connectors: context7
+connectors: none
 ---
 
 # Research
@@ -16,4 +16,4 @@ Inputs: A question or decision from the brief, sources to prefer or avoid.
 
 Done when: Every claim has a source and a date; conflicts and gaps are listed; the summary fits the brief's length.
 
-Add to the team with `.agents/bin/team bot add research` (status becomes `proposed`); after the human's yes set `status: active` and run `.agents/bin/team bot create research`.
+It is in the team as `proposed`: after the human's yes set `status: active` and run `.agents/bin/team bot create research`. For current library documentation, copy the context7 connector from the WOUF repository's `extras/connectors/` into `team/connectors/` and name it on the `connectors:` line; it sends every query to that outside service, so the human approves it.

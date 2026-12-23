@@ -112,18 +112,18 @@ class TeamSkillRouting(unittest.TestCase):
         self.assertFalse((other / "retired-catalog").exists())
 
     def test_catalog_skill_without_file_status_uses_its_tools_row(self) -> None:
-        catalog = Path(__file__).resolve().parents[1] / "catalog/skills"
+        # A folder skill as the extras hold them (extras/skills/<name>/SKILL.md): name and description, no status.
+        texts = {name: f"---\nname: {name}\ndescription: >\n  Use when a test needs a folder skill.\n---\n\n# {name}\n"
+                 for name in ("dns-cutover", "openstack-cloud")}
         for name, status in (("dns-cutover", "active"), ("openstack-cloud", "proposed")):
             skill = self.skills / name
             skill.mkdir()
-            source = catalog / name / "SKILL.md"
-            (skill / "SKILL.md").write_text(source.read_text())
+            (skill / "SKILL.md").write_text(texts[name])
             self.rows.append(f"| {name} | skill | {status} | | Test catalog skill | | | | |")
         self.write_tools()
 
         staged = self.staged_skills("T-1")
-        self.assertEqual((staged / "dns-cutover/SKILL.md").read_text(),
-                         (catalog / "dns-cutover/SKILL.md").read_text())
+        self.assertEqual((staged / "dns-cutover/SKILL.md").read_text(), texts["dns-cutover"])
         self.assertFalse((staged / "openstack-cloud").exists())
 
 

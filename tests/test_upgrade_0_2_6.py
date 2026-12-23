@@ -1,0 +1,273 @@
+"""The upgrade to 0.2.6 for a team from 0.2.5 (T-67): the pack no longer ships example bots and connectors, and a
+connector is read in team/connectors alone. The update itself is done by the updater the team has (0.2.5's), which
+retires the pack's connectors and can copy nothing into the team; its backup holds them. So `team doctor`, which that
+updater runs afterwards, names each connector an active bot lost and the command that brings it back, and
+`team connector restore` copies every connector a team bot names from the pack's old folder or the newest backup
+that holds it into team/connectors: a preview first, nothing over a file the team has. The shipped
+.agents/upgrade/0.2.6.md says so. Nothing here reads the repository's extras/ folder: the pack suite passes
+without it."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_upgrade_0_2_1 as fixture  # noqa: E402  (a module, so its own tests do not run again here)
+
+ROOT = Path(__file__).resolve().parents[1]
+NOTE = ROOT / '.agents' / 'upgrade' / '0.2.6.md'
+MANIFEST = fixture.MANIFEST
+OLD = '.agents/connectors/'
+TEAM = '.agents/team/connectors/'
+BLOCK = '```json\n{"transport": "http", "url": "https://mcp.example.invalid/%s", "headers": {}}\n```\n'
+
+
+def connector(name: str) -> bytes:
+    """A connector as the pack shipped one until 0.2.5: no secret, no install line, one server block."""
+    return (f'---\nname: {name}\nkind: mcp\nsecrets:\ninstall:\naccess: read-only\n---\n\n# Connector: {name}\n\n'
+            + BLOCK % name).encode('utf-8')
+
+
+def setUpModule() -> None:
+    fixture.setUpModule()
+
+
+class UpgradeTo026Test(fixture.UpgradeTo021Test):
+    """setUp and its helpers come from the 0.2.1 test; this class runs none of its paths."""
+    test_the_real_path_from_0_2_0_to_0_2_1 = None
+    test_a_second_update_changes_nothing = None
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.project / '.agents/VERSION').write_text('0.2.5\n', encoding='utf-8')
+        # A pack as 0.2.5 installed it: example connectors and bots in the pack, named in the manifest.
+        self.old = {OLD + 'README.md': b'# Connectors\n', '.agents/bots/writer.md': b'---\nid: writer\n---\n'}
+        self.old.update({f'{OLD}{name}.md': connector(name) for name in ('context7', 'github', 'memory')})
+        for name, data in self.old.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        # An active bot names one connector, a proposed bot another; nobody names the third.
+        self.name_connectors('worker', 'github', status='active')
+        self.name_connectors('research', 'context7, github', status='proposed')
+        (self.project / MANIFEST).write_text('\n'.join(self.managed(self.project)) + '\n', encoding='utf-8')
+        self.commit(self.project)
+        if tuple(int(n) for n in (self.source / '.agents/VERSION').read_text().split('.')) < (0, 2, 6):
+            (self.source / '.agents/VERSION').write_text('0.2.6\n', encoding='utf-8')  # the release, ahead of it
+            self.commit(self.source)
+        self.assertFalse((self.source / '.agents/connectors').exists())
+        self.assertFalse((self.source / '.agents/bots').exists())
+
+    def name_connectors(self, member: str, value: str, status: str) -> None:
+        path = self.project / '.agents/team/bots' / f'{member}.md'
+        text = re.sub(r'(?m)^connectors:.*$', f'connectors: {value}', path.read_text(encoding='utf-8'), count=1)
+        path.write_text(re.sub(r'(?m)^status:.*$', f'status: {status}', text, count=1), encoding='utf-8')
+
+    def team(self, *args: str, env=None) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(self.project / '.agents/bin/team'), *args],
+                              cwd=self.project, env={**self.env, **(env or {})}, capture_output=True, text=True, timeout=300)
+
+    def updated(self) -> subprocess.CompletedProcess:
+        """The update as the team's updater does it: the pack's connectors retire, then team doctor runs."""
+        return self.team('update', '--unsigned', '--from', str(self.source), '--yes')
+
+    def test_the_update_retires_the_pack_connectors_and_doctor_names_the_way_back(self) -> None:
+        result = self.updated()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)  # doctor has an item to fix
+        self.assertIn('Upgrade path: 0.2.5 -> 0.2.6', result.stdout)
+        for name in self.old:
+            self.assertIn('  ' + name + '\n', result.stdout.split('Retired: ', 1)[1])
+        for folder in ('.agents/connectors', '.agents/bots'):  # the update leaves an emptied folder in place
+            self.assertEqual([p for p in (self.project / folder).rglob('*') if not p.is_dir()], [], folder)
+        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.6\n')
+        self.assertFalse((self.project / TEAM).exists())
+        self.assertIn('fix  worker: connector github is not in team/connectors/\n'
+                      '     → .agents/bin/team connector restore', result.stdout)
+        self.assertNotIn('context7', result.stdout.split('Running team doctor:', 1)[1])  # a proposed bot: no item
+        self.assertIn('1 item(s) to fix', result.stdout)
+
+    def test_restore_previews_then_copies_from_the_backup_and_doctor_is_content(self) -> None:
+        self.updated()
+        before = self.snapshot(self.project)
+        backup = sorted(k for k in self.backups(before))[-1].rsplit('/', 1)[1][:-len('.tar.gz')]
+        preview = self.team('connector', 'restore')
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        def shown(name: str, bots: str) -> str:
+            return (f'team/connectors/{name}.md  from backup {backup} (.agents/connectors/{name}.md)\n'
+                    f'    named by: {bots}\n    install: nothing\n    secrets: none\n'
+                    f'    server: {{"transport": "http", "url": "https://mcp.example.invalid/{name}", "headers": {{}}}}\n')
+
+        self.assertEqual(preview.stdout, shown('context7', 'research (proposed)')
+                         + shown('github', 'research (proposed), worker (active)')
+                         + '2 connector(s) to copy; nothing written. Run with --yes to copy.\n')
+        self.assertEqual(self.snapshot(self.project), before)
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('2 connector(s) copied into team/connectors/', done.stdout)
+        for name in ('context7', 'github'):
+            with self.subTest(connector=name):
+                self.assertEqual((self.project / TEAM / f'{name}.md').read_bytes(), self.old[f'{OLD}{name}.md'])
+                self.assertEqual((self.project / TEAM / f'{name}.md').stat().st_mode & 0o777, 0o644)
+        self.assertEqual(sorted(p.name for p in (self.project / TEAM).iterdir()), ['context7.md', 'github.md'])
+        self.assertNotIn('team/connectors', (self.project / MANIFEST).read_text(encoding='utf-8'))
+        after = self.snapshot(self.project)
+        self.assertEqual({k: v for k, v in after.items() if not k.startswith(TEAM)}, before)
+        doctor = self.team('doctor')
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        self.assertNotIn('connector', doctor.stdout)
+        brief = self.root / 'brief.md'
+        brief.write_text('Objective: nothing\n', encoding='utf-8')
+        run = self.team('run', 'worker', 'T-1', '--brief', str(brief), '--dry-run')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)['connectors'], ['github'])
+        again = self.team('connector', 'restore', '--yes')
+        self.assertEqual((again.returncode, again.stdout), (0, 'every connector your bots name is in team/connectors/\n'))
+
+    def test_a_connector_the_team_wrote_itself_is_kept(self) -> None:
+        own = b'# the team wrote this one\n\n' + connector('github')
+        (self.project / TEAM).mkdir()
+        (self.project / TEAM / 'github.md').write_bytes(own)
+        result = self.updated()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)  # the active bot has its connector
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.project / TEAM / 'github.md').read_bytes(), own)
+        self.assertNotIn('github', done.stdout)
+        self.assertEqual((self.project / TEAM / 'context7.md').read_bytes(), self.old[OLD + 'context7.md'])
+
+    def test_a_connector_the_team_kept_in_the_pack_folder_is_copied_from_there(self) -> None:
+        # A file the team wrote into .agents/connectors/ was found there until 0.2.5; it is no pack file, so the
+        # update keeps it, and restore copies it to where 0.2.6 reads (the file itself stays).
+        mine = connector('mine').replace(b'install:\n', b'install: npx -y example@1.0.0 setup\n') \
+            .replace(b'secrets:\n', b'secrets: MINE_TOKEN\n')
+        (self.project / OLD / 'mine.md').write_bytes(mine)
+        self.name_connectors('worker', 'mine', status='active')
+        self.commit(self.project)
+        self.assertEqual(self.updated().returncode, 1)
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('team/connectors/mine.md  from .agents/connectors/mine.md\n    named by: worker (active)\n'
+                      '    install: npx -y example@1.0.0 setup\n    secrets: MINE_TOKEN\n    server: {"transport"',
+                      done.stdout)
+        self.assertEqual((self.project / TEAM / 'mine.md').read_bytes(), mine)
+        self.assertEqual((self.project / OLD / 'mine.md').read_bytes(), mine)
+
+    def test_a_connector_nobody_shipped_is_named_and_the_command_fails(self) -> None:
+        self.name_connectors('worker', 'github, elsewhere', status='active')
+        self.commit(self.project)
+        self.updated()
+        before = self.snapshot(self.project)
+        for args in ((), ('--yes',)):
+            with self.subTest(args=args):
+                done = self.team('connector', 'restore', *args)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn('elsewhere: not in .agents/connectors/ and in no update backup; write '
+                              'team/connectors/elsewhere.md', done.stderr)
+        self.assertEqual((self.project / TEAM / 'github.md').read_bytes(), self.old[OLD + 'github.md'])
+        self.assertFalse((self.project / TEAM / 'elsewhere.md').exists())
+        self.assertEqual({k: v for k, v in self.snapshot(self.project).items() if not k.startswith(TEAM)}, before)
+
+    def test_the_backup_is_found_where_the_updater_wrote_it_with_the_team_folder_elsewhere(self) -> None:
+        self.updated()
+        elsewhere = self.root / 'team-elsewhere'
+        shutil.copytree(self.project / '.agents/team', elsewhere, ignore=shutil.ignore_patterns('backups'))
+        done = self.team('connector', 'restore', '--yes', env={'WOUF_TEAM_DIR': str(elsewhere)})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((elsewhere / 'connectors/github.md').read_bytes(), self.old[OLD + 'github.md'])
+        self.assertFalse((self.project / TEAM).exists())
+
+    def test_a_linked_team_connectors_folder_or_target_is_refused_and_nothing_is_written(self) -> None:
+        self.updated()
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (self.project / '.agents/team/connectors').symlink_to(outside, target_is_directory=True)
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn('team/connectors is not a plain folder', done.stderr)
+        self.assertEqual(list(outside.iterdir()), [])
+        (self.project / '.agents/team/connectors').unlink()
+        (self.project / TEAM).mkdir()
+        (self.project / TEAM / 'github.md').symlink_to(outside / 'github.md')  # doctor calls a dangling link missing
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('github: team/connectors/github.md is there but is no file; remove it and run again', done.stderr)
+        self.assertNotIn('every connector', done.stdout)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertTrue((self.project / TEAM / 'github.md').is_symlink())
+        self.assertEqual((self.project / TEAM / 'context7.md').read_bytes(), self.old[OLD + 'context7.md'])
+
+    def test_a_backup_that_is_no_archive_or_holds_a_link_under_the_name_is_passed_over(self) -> None:
+        self.updated()
+        folder = self.project / '.agents/team/backups'
+        real = sorted(folder.glob('*.tar.gz'))[-1]
+        (folder / '99991231T000000.000000Z-00000000.tar.gz').write_bytes(b'not an archive')
+        with tarfile.open(folder / '99991231T000001.000000Z-00000001.tar.gz', 'w:gz') as archive:
+            info = tarfile.TarInfo('.agents/connectors/github.md')
+            info.type, info.linkname = tarfile.SYMTYPE, '/etc/hostname'
+            archive.addfile(info)
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f'team/connectors/github.md  from backup {real.name[:-len(".tar.gz")]} ', done.stdout)
+        self.assertEqual((self.project / TEAM / 'github.md').read_bytes(), self.old[OLD + 'github.md'])
+
+    def test_a_key_shaped_value_in_a_restored_connector_is_refused(self) -> None:
+        self.updated()
+        leaky = connector('mine') + ('token: sk-' + 'ant-api03-' + 'A' * 40 + '\n').encode('ascii')
+        (self.project / OLD).mkdir(exist_ok=True)
+        (self.project / OLD / 'mine.md').write_bytes(leaky)
+        self.name_connectors('worker', 'mine', status='active')
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('mine: .agents/connectors/mine.md holds a value that looks like a key', done.stderr)
+        self.assertNotIn('A' * 40, done.stdout + done.stderr)
+        self.assertFalse((self.project / TEAM / 'mine.md').exists())
+
+    def test_other_arguments_are_refused(self) -> None:
+        for args in (('connector',), ('connector', 'restore', 'x'), ('connector', 'add', 'x'),
+                     ('connector', 'restore', '--yes', '--yes')):
+            with self.subTest(args=args):
+                done = self.team(*args)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn('team connector restore [--yes]', done.stderr)
+
+    def test_a_team_that_names_no_connector_updates_cleanly_and_gets_no_folder(self) -> None:
+        self.name_connectors('worker', 'none', status='active')
+        self.name_connectors('research', 'none', status='proposed')
+        self.commit(self.project)
+        result = self.updated()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        done = self.team('connector', 'restore', '--yes')
+        self.assertEqual((done.returncode, done.stdout), (0, 'every connector your bots name is in team/connectors/\n'))
+        self.assertFalse((self.project / TEAM).exists())
+
+
+class NoteTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = NOTE.read_text(encoding='utf-8')
+        self.flat = ' '.join(self.text.split())
+
+    def test_the_note_is_a_release_entry_with_one_manual_step(self) -> None:
+        self.assertTrue(self.text.startswith('# 0.2.6\n\nFrom: 0.2.5\n\n'))
+        self.assertEqual(re.findall(r'^From: (\S+)\s*$', self.text, re.MULTILINE), ['0.2.5'])
+        self.assertEqual(re.findall(r'^Step: ', self.text, re.MULTILINE), [])
+        self.assertTrue(self.text.startswith('# 0.2.6\n\nFrom: 0.2.5\n\n**The upgrade step: your connectors.** '))
+        self.assertTrue(all(len(line) <= 120 for line in self.text.splitlines()))
+
+    def test_the_note_names_what_an_existing_team_meets(self) -> None:
+        for phrase in ('`.agents/bots/`', '`.agents/connectors/`', '`extras/`', '`team/connectors/<name>.md`',
+                       '**The upgrade step: your connectors.**', '`.agents/bin/team connector restore`', '`--yes`',
+                       'every connector a team bot names', 'a proposed bot',
+                       "the update's backup", 'is kept', '`team doctor` names',
+                       '`team bot add ID --from DIR`'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.flat)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -6,7 +6,7 @@ When a bot should be added, changed, stopped, reset or retired; when a bot goes 
 
 ## Required inputs and access
 
-- `team/bots/*.md`, the example bots in `.agents/bots/`, `roles/`, `team/config.ini`
+- `team/bots/*.md`, `roles/`, `team/config.ini`; examples: WOUF's `extras/bots/`
 - `.agents/bin/team` (bot, install, export, import) and `.agents/bin/federate`
 - Evidence for a change: tasks, log lines (`team meta` finds repeated step chains), the human's request
 
@@ -14,7 +14,7 @@ Approval: adding, activating or retiring a bot, and applying anything from anoth
 
 ## Sequence of work
 
-1. **Add a bot** only for recurring work in one domain (three tasks in two weeks, or the human asks): `team bot add <example>` (research, writer, tester, ops) or `team/bots/<id>.md` from `roles/specialist.md`; it starts `proposed`. Tell the human in five lines why, what it may do, what it costs. On yes: `status: active`, `team bot create <id>`; a runner with `auth = login`: the human runs `.agents/bin/team bot login <id>` once. `team doctor` checks.
+1. **Add a bot** only for recurring work in one domain (three tasks in two weeks, or the human asks): `team bot add <id> --from <folder>` (an example) or `team/bots/<id>.md` from `roles/specialist.md`; it starts `proposed`. Tell the human in five lines why, what it may do, what it costs. On yes: `status: active`, `team bot create <id>`; a runner with `auth = login`: the human runs `.agents/bin/team bot login <id>` once. `team doctor` checks.
 2. **Change a bot**: edit its declaration; it applies on the next run.
 3. **Off track**: `team bot stop <id>` at once, list its files with `team bot inspect <id> tasks/<task>` (names only), read `team result <id> <task>` and `log task <task>`, then `team bot reset <id>` and tell the human. A gate went wrong too: `team gate --fresh-cache`.
 4. **Tools for all bots**: `team install -- <command>` adds it to `team/provision.sh`; `container` rebuilds the image at once, `bwrap` rebuilds the prefix with `team image`, `host` installs nothing (install it on this computer).

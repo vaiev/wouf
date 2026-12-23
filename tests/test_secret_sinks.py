@@ -82,13 +82,19 @@ def declaration_id(p, v):
     decl(p, id=v)
 
 
+def examples(p) -> Path:
+    """A folder of example bots as `team bot add ID --from DIR` reads one (DIR/bots/ID.md); the pack ships none."""
+    (p.root / "examples" / "bots").mkdir(parents=True, exist_ok=True)
+    return p.root / "examples"
+
+
 def catalog_file(p, v):
-    (p.root / ".agents" / "bots" / f"{v}.md").write_text(
+    (examples(p) / "bots" / f"{v}.md").write_text(
         f"---\nid: {v}\nname: X\nrole: specialist\nstatus: available\nrunner: auto\ntier: light\nconnectors: none\n---\n")
 
 
 def catalog_id(p, v):
-    (p.root / ".agents" / "bots" / "ops.md").write_text(
+    (examples(p) / "bots" / "ops.md").write_text(
         f"---\nid: {v}\nname: X\nrole: specialist\nstatus: available\nrunner: auto\ntier: light\nconnectors: none\n---\n")
 
 
@@ -338,7 +344,10 @@ class SecretSinksTest(unittest.TestCase):
                     ("flow", "T-40", "--status"), ("status",),
                     ("flow", "T-40", "--brief", str(p.root / f"{value}.md"), "--repo", str(p.root)),
                     ("flow", "T-40", "--brief", str(p.brief), "--repo", str(p.root / value)),
-                    ("bot", "add", value), ("bot", "add", "ops"), ("bot", "add", "writer"),
+                    ("bot", "add", value), ("bot", "add", value, "--from", str(examples(p))),
+                    ("bot", "add", "ops", "--from", str(examples(p))),
+                    ("bot", "add", "writer", "--from", str(examples(p))),
+                    ("bot", "add", "ops", "--from", str(p.root / value)),
                     ("export", "-o", str(p.root / "export.tar.gz")),
                     ("export", "--with-data", "-o", str(p.root / "export-data.tar.gz")),
                     ("import", str(archive)), ("import", str(archive), "--apply"),

@@ -101,33 +101,20 @@ class BotsTest(unittest.TestCase):
 
 
 class CatalogTest(unittest.TestCase):
-    def test_example_connectors_are_complete_and_off(self) -> None:
-        import json
-        connectors = [p for p in (PACK / "connectors").glob("*.md") if p.name != "README.md"]
-        self.assertGreaterEqual(len(connectors), 4)
-        for path in connectors:
-            fields = frontmatter(path)
-            for key in ("name", "secrets", "install", "access"):
-                self.assertIn(key, fields, path.name)
-            block = re.search(r"```json\n(.*?)\n```", read(path), re.S)
-            self.assertIsNotNone(block, path.name)
-            server = json.loads(block.group(1))
-            self.assertIn(server["transport"], ("stdio", "http"), path.name)
-            self.assertIn("command" if server["transport"] == "stdio" else "url", server, path.name)
-        for bot in CORE_BOTS:
-            self.assertEqual(frontmatter(TEAM / "bots" / f"{bot}.md")["connectors"], "none", bot)
+    """The examples live in extras/, outside the pack (tests/test_extras.py checks them there)."""
 
-    def test_example_bots_are_available_not_active(self) -> None:
-        bots = sorted((PACK / "bots").glob("*.md"))
-        self.assertGreaterEqual(len(bots), 4)
+    def test_the_pack_ships_no_example_bots_or_connectors(self) -> None:
+        for folder in ("bots", "connectors"):
+            self.assertFalse((PACK / folder).exists(), folder)
+        self.assertFalse((TEAM / "connectors").exists())  # a new team starts with none
+
+    def test_no_shipped_team_bot_names_a_connector(self) -> None:
+        # A connector is read in team/connectors alone and the team layer ships none: a bot that named one could
+        # not run after its approval.
+        bots = sorted((TEAM / "bots").glob("*.md"))
+        self.assertGreaterEqual(len(bots), len(CORE_BOTS))
         for path in bots:
-            fields = frontmatter(path)
-            self.assertEqual(fields["status"], "available", path.name)
-            self.assertEqual(fields["id"], path.stem)
-            self.assertTrue((PACK / "roles" / f"{fields['role']}.md").is_file(), path.name)
-            for name in re.split(r"[,\s]+", fields.get("connectors", "")):
-                if name and name != "none":
-                    self.assertTrue((PACK / "connectors" / f"{name}.md").is_file(), f"{path.name}: {name}")
+            self.assertEqual(frontmatter(path)["connectors"], "none", path.name)
 
 
 class BootAndRulesTest(unittest.TestCase):

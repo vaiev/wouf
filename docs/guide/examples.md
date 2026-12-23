@@ -1,6 +1,6 @@
 # Examples
 
-Four ways to use the team, step by step. Each starts small and can grow. They use only what the pack ships: the lead, the core bots, the example bots, briefs, the board, the schedule and the settings in `.agents/team/config.ini`. Names, folders and tasks below are made up.
+Four ways to use the team, step by step. Each starts small and can grow. They use what the pack ships, and the example bots beside it: the lead, the core bots, briefs, the board, the schedule and the settings in `.agents/team/config.ini`. Names, folders and tasks below are made up.
 
 ## Project management for a non-technical project
 
@@ -12,7 +12,7 @@ Say you organise a community event: a venue, a few suppliers, invitations and a 
 4. The lead writes a brief and passes it to the worker. You get the result after a second bot has reviewed it. Tasks and their state are on the board, a file you can open.
 5. Ask for drafts, not actions: "WOUF, draft the invitation letter and show it to me before anything is sent." The rules tell the team to leave sending to you, but nothing in WOUF technically stops a bot that has the means to send. Keep it your step: give the bots no mail account or other way to send, and send yourself.
 6. Add reminders: "WOUF, remind me every Monday at 8 to check the supplier answers." Reminders come up when you open a session, unless you set up a scheduler on your computer.
-7. Grow it when needed: "WOUF, we need a writer bot." The writer is one of the ready example bots.
+7. Grow it when needed: "WOUF, we need a writer bot." The writer is one of the example bots in `extras/bots/` of the WOUF repository.
 
 ## A coding co-worker
 

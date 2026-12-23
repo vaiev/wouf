@@ -116,8 +116,8 @@ Requirements: an agent CLI, Python 3.9+, git, and for the sandboxes Docker or Po
 - Start a session with "without WOUF" when you want your CLI without the team.
 - Let a task run on its own: "WOUF, run T-12 as a flow." You hear back when it is ready, blocked or has a question.
 - Hand over a goal too big for one task: the planner bot turns it into a plan and draft tasks, and the lead reads and adjusts them before any of them runs.
-- Ask for more bots when work keeps coming up ("we need a research bot"); examples are ready: research, writer, tester, ops.
-- Ask for connectors when a bot needs a service ("give the tester a browser"); examples are ready: GitHub, Context7 (library docs), Playwright (browser), Memory. They are off until you say yes, and only the bot that has one gets its configuration and keys (in a container or bwrap sandbox; in `host` mode a run's environment also carries every registered value, for masking its log, so there this separation does not hold); what a connector installs goes into the image all bots share.
+- Ask for more bots when work keeps coming up ("we need a research bot"); examples are in `extras/bots/`: research, writer, tester, ops.
+- Ask for connectors when a bot needs a service ("give the tester a browser"); examples are in `extras/connectors/`: GitHub, Context7 (library docs), Playwright (browser), Memory. None is in your team until you say yes, and only the bot that has one gets its configuration and keys (in a container or bwrap sandbox; in `host` mode a run's environment also carries every registered value, for masking its log, so there this separation does not hold); what a connector installs goes into the image all bots share.
 - Ask the lead to stop or reset a bot, or to export the team for another computer or person (without keys and, unless you ask, without data). With data, the event log, flows, goals, the lead's briefs and practice files move only into a new team without events; bots arrive `proposed`, settings are copied by hand, and bot storage, logins and keys stay behind.
 
 ## Make it yours
@@ -126,7 +126,7 @@ Requirements: an agent CLI, Python 3.9+, git, and for the sandboxes Docker or Po
 |---|---|
 | Name, autonomy, where bots run, agent CLIs and models, time limit | `.agents/team/config.ini` |
 | Your bots | `.agents/team/bots/<id>.md` |
-| Example bots and connectors (off until turned on) | `.agents/bots/`, `.agents/connectors/` |
+| Example bots and connectors (optional, outside the pack) | `extras/bots/`, `extras/connectors/` |
 | Rules every member follows | `.agents/rules.md` |
 | Roles: lead, worker, review, decide, specialist | `.agents/roles/` |
 | Skills: setup, brief, dispatch, review and merge, clock, secrets, team, toolkit | `.agents/skills/` |
@@ -185,14 +185,14 @@ These are plans, not promises: see [the roadmap](docs/ROADMAP.md).
 - Bots need internet access to reach cloud models; the default `bridge` network is not filtered, so a bot can reach your local network and, on a cloud VM, the provider's metadata service. Block those on the engine's host if that matters, or use `network = egress` to filter the bot's traffic through an allowlist proxy; the run's allowed hosts are shown at its start (see [limits](docs/guide/limits.md)).
 - `.agents/bin/secret` keeps keys out of the repository, the chat and the bots' storage. A process running as your own user could still read its store. Masking keys in a bot's output prevents accidents; it is not a barrier against a bot that wants to leak a key it was given.
 - Known gaps are listed in `docs/DESIGN.md` under "Secrets at the sinks": only key patterns and registered values are recognized, as they stand (a value a bot reflows, splits, encodes or compresses, or one that is neither registered nor key-shaped, passes), a registered multi-line value longer than the stream buffer (400 lines) may pass in streamed output, and a value containing `/` is not masked in a path.
-- The container flow is tested with Docker and a stand-in CLI. The commands for the real agent CLIs and the example connectors in `config.ini` and `.agents/connectors/` follow their documentation; check them against your versions.
-- For a local model, the local-runner (`python3 catalog/tools/local-runner/local_runner.py`) checks a model server that speaks the OpenAI-compatible API and smoke-tests one chat completion; with `network = egress`, `[egress] private` lets a bot reach that one host and port.
+- The container flow is tested with Docker and a stand-in CLI. The commands for the real agent CLIs and the example connectors in `config.ini` and `extras/connectors/` follow their documentation; check them against your versions.
+- For a local model, the local-runner (`python3 extras/tools/local-runner/local_runner.py`) checks a model server that speaks the OpenAI-compatible API and smoke-tests one chat completion; with `network = egress`, `[egress] private` lets a bot reach that one host and port.
 - A whole team run on a local model with tool calls is not tested yet.
 - Gemini CLI gets an adapter file for the lead but is not tested.
 
-## Catalog
+## Extras
 
-`catalog/` holds optional examples: platform skills (OpenStack, DNS, backups, secrets), a knowledge hub and an MCP control-server template. It is off by default and outside the pack; teams copy what they need (see [catalog/README.md](catalog/README.md)).
+`extras/` holds optional examples: bots and connectors, platform skills (OpenStack, DNS, backups, secrets), a knowledge hub and an MCP control-server template. It is outside the pack and in no release archive; teams copy what they need (see [extras/README.md](extras/README.md)).
 
 ## Develop
 

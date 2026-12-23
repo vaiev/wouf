@@ -25,7 +25,7 @@ CONTEXT_RE = re.compile(
 EMAIL = re.compile(r'(?:"(?:[^"\\\n]|\\.)*"|(?<![\w.+-])[\w.+-]+)'
                    r"@(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}|\[[^\[\]\s]+\])")
 # The lead's path rule (decision 2026-10-28), the same as team snapshot's (teamlib/snapshot.py ABSOLUTE and
-# HOME_SEGMENT), copied because a catalog tool does not import the pack. Every absolute path is redacted: a root is
+# HOME_SEGMENT), copied because an extras tool does not import the pack. Every absolute path is redacted: a root is
 # "/" at a word start or after ":" or "=", "~", a drive "X:" with "/" or "\", or "\\" at a word start, and the path
 # runs to the next whitespace, quote, |, <, >, ) or ] or the line end. A home or users segment anywhere in it, in any
 # case (/mnt/c/Users/, /var/home/, c:\users\), runs it to the line end, since a home folder's name may hold spaces;

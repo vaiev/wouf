@@ -12,7 +12,7 @@ Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.
 
 - A team in a folder: lead, worker, review, decide, and for flows scout, bugfixer and planner (`.agents/team/bots/`). Fresh setup, update and remove follow one tested path in `INSTALL.md` (`scripts/install-smoke.sh`).
 - One team image, own storage per bot, a container only while a bot works; nothing of the host mounted; remote engines on VMs and servers through an SSH alias (`teamlib/engine.py::bot_command`, `teamlib/engine.py::where`). `team bot reset` and `remove` stop, and remove nothing, when a bot's storage cannot be archived (`teamlib/engine.py::archive`).
-- Example bots and connectors, off until turned on (`.agents/bots/`, `.agents/connectors/`); `team doctor` for setup problems (`teamlib/status.py::cmd_doctor`).
+- Example bots and connectors, outside the pack until a team copies one (`extras/bots/`, `extras/connectors/`); `team doctor` for setup problems (`teamlib/status.py::cmd_doctor`).
 - Any agent CLI; keys passed per run, never stored with the bots; subscription logins per bot with `auth = login` (`teamlib/engine.py::uses_login`); tier, model and effort per run (`teamlib/run.py::prepare_model`); a `pass` secret backend (`bin/secret::read_pass`).
 - Masking of registered values and key patterns in output, results, logs and run records, including long private-key bodies in streamed output (`teamlib/core.py::mask_secrets`, `teamlib/run.py::mask_stream`). The known gaps are listed in `README.md` under "Limits".
 - Flows: `team flow` from a brief to `ready`, `blocked`, `limited` or a question: task classes, a pre-gate without a model, review on the exact head, bugfixer for `[bug]` findings (`teamlib/flow.py::do_flow`, `teamlib/flow.py::review_verdict`). `bin/team` is a launcher of command modules (`bin/team::registry`).
@@ -46,7 +46,7 @@ Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.
 
 ### D: companion and showcase
 
-- The companion cockpit, an optional catalog tool (`catalog/tools/companion/companion.py`), on `team snapshot --json` and `team events` (`teamlib/snapshot.py::do_snapshot`, `teamlib/snapshot.py::do_events`), with owner actions behind a launch token. `bin/project` turns a plain goal into a brief and task waves (`bin/project::cmd_brief`, `bin/project::cmd_deps`).
+- The companion cockpit, an optional extras tool (`extras/tools/companion/companion.py`), on `team snapshot --json` and `team events` (`teamlib/snapshot.py::do_snapshot`, `teamlib/snapshot.py::do_events`), with owner actions behind a launch token. `bin/project` turns a plain goal into a brief and task waves (`bin/project::cmd_brief`, `bin/project::cmd_deps`).
 - A worked example of one real task, from brief to approval (`docs/examples/T-0001.md`).
 
 ### E: A2A bridge
@@ -144,7 +144,7 @@ Plans, not promises. Nothing here has a date.
 - Waves 4 to 6 of the key proxy in `docs/plans/KEY-PROXY.md`, waiting for the owner's decision: step 10, the trial
   on bwrap, which comes next; step 11, the key proxy in container mode; step 12, the trial on Podman and Docker.
   Whether the key proxy becomes the default under `egress` is decided after step 12.
-- Verified runner commands for each agent CLI version, and a local-model runner that works out of the box. Today the catalog has a helper that checks a local OpenAI-compatible server and prints a runner section (`catalog/tools/local-runner/`).
+- Verified runner commands for each agent CLI version, and a local-model runner that works out of the box. Today the extras have a helper that checks a local OpenAI-compatible server and prints a runner section (`extras/tools/local-runner/`).
 - A sandbox without a container engine on macOS (Seatbelt), as `mode = bwrap` is on Linux.
 - Connector wiring for Codex CLI (its MCP settings live in its own config file).
 - Moving the remaining useful parts of earlier skills and guardrails projects here, then archiving them.

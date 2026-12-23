@@ -595,7 +595,7 @@ Code, at main `9699ab5`:
 - `teamlib/evidence.py`: `egress_mode`, `egress_summary`, `run_record`
 - `teamlib/receipt.py`: `check_runs`, `EGRESS_KEYS`, `EGRESS_MODES`
 - `catalog/tools/egress-proxy/egress_proxy.py`: `Proxy`, `Relay`, `address_refusal`, `parse_private`; and its
-  [README](../../catalog/tools/egress-proxy/README.md)
+  [README](../EGRESS-PROXY.md)
 - Documents: [DESIGN.md](../DESIGN.md), "Egress", "Bubblewrap", "Keys"; `CHANGELOG.md` 0.2.2 and 0.2.3;
   `.agents/team/config.ini` `[egress]`, `[runner.claude]`, `[runner.codex]` and `[budget]`
 

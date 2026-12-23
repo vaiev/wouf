@@ -85,3 +85,24 @@ def writable_copy(src, dst, **kwargs) -> Path:
         if not stat.S_ISLNK(mode) and not mode & stat.S_IWUSR:
             path.chmod(mode | stat.S_IWUSR)
     return copied
+
+
+# Two connectors as a team has them in team/connectors/ after copying an example (extras/connectors/ in the WOUF
+# repository; the pack ships none). Written here so that no pack test reads extras/.
+TEAM_CONNECTORS = {
+    "github": "---\nname: github\nkind: mcp\nsecrets: GITHUB_TOKEN\ninstall:\n"
+              "access: what the token allows: issues, pull requests, code, actions\n---\n\n# Connector: GitHub\n\n"
+              '```json\n{"transport": "http", "url": "https://api.githubcopilot.com/mcp/", '
+              '"headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}\n```\n',
+    "memory": "---\nname: memory\nkind: mcp\nsecrets:\ninstall:\n"
+              "access: a small knowledge graph in the bot's own storage\n---\n\n# Connector: Memory\n\n"
+              '```json\n{"transport": "stdio", "command": "npx", "args": ["-y", '
+              '"@modelcontextprotocol/server-memory@2.2.4"], "env": {"MEMORY_FILE_PATH": "/bot/memory.json"}}\n```\n',
+}
+
+
+def add_team_connectors(team: Path, *names: str) -> None:
+    """Give the team folder the named connectors (all of TEAM_CONNECTORS when none is named)."""
+    (team / "connectors").mkdir(exist_ok=True)
+    for name in names or TEAM_CONNECTORS:
+        (team / "connectors" / f"{name}.md").write_text(TEAM_CONNECTORS[name], encoding="utf-8")

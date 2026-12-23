@@ -215,18 +215,16 @@ def connector(name: str) -> dict:
     # A bare catalog name only: a path such as ../team/import/<archive>/connectors/x would reach files nobody activated.
     if not CONNECTOR.match(name):
         die(f"unknown connector {name!r}: connector names are catalog names (lowercase letters, digits and -)")
-    for folder in (team_dir() / "connectors", PACK / "connectors"):
-        path = folder / f"{name}.md"
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            block = re.search(r"```json\n(.*?)\n```", text, re.S)
-            if not block:
-                die(f"connector {name}: no ```json server block in {path}")
-            fields = frontmatter(path)
-            fields.update({"name": name, "path": path, "server": json.loads(block.group(1))})
-            return fields
-    die(f"unknown connector {name!r}: add .agents/connectors/{name}.md or team/connectors/{name}.md")
-    return {}
+    path = team_dir() / "connectors" / f"{name}.md"
+    if not path.is_file():
+        die(f"unknown connector {name!r}: add team/connectors/{name}.md ({CONNECTOR_HINT})")
+    text = path.read_text(encoding="utf-8")
+    block = re.search(r"```json\n(.*?)\n```", text, re.S)
+    if not block:
+        die(f"connector {name}: no ```json server block in {path}")
+    fields = frontmatter(path)
+    fields.update({"name": name, "path": path, "server": json.loads(block.group(1))})
+    return fields
 
 def mcp_entry(server: dict, fmt: str) -> dict:
     """Translate the neutral server block into the MCP config shape a CLI reads."""
@@ -657,28 +655,26 @@ def archive(ini, member: str) -> Path:
                 raise
     return target
 
+def add_bot(member: str, rest: list[str]) -> None:
+    """team bot add ID --from DIR: copy DIR/bots/ID.md into the team as proposed. The pack ships no examples."""
+    if member == "lead":
+        die("bot id 'lead': the lead is this session")
+    if len(rest) != 2 or rest[0] != "--from":
+        die(f"team bot add {member} --from DIR: name the folder that holds bots/{member}.md ({EXTRAS_HINT})", 1)
+    source, target = Path(rest[1]).expanduser() / "bots" / f"{member}.md", team_dir() / "bots" / f"{member}.md"
+    text = example_bot(source, member)
+    if text is None:
+        held = ", ".join(p.stem for p in sorted(source.parent.glob("*.md")) if CONNECTOR.match(p.stem)) or "none"
+        die(f"no example bot {member!r} in {source.parent} (a plain file with frontmatter); bots there: {held}", 1)
+    if os.path.lexists(target):
+        die(f"team/bots/{member}.md exists already", 1)
+    put(target, text)
+    say(f"added team/bots/{member}.md as proposed; on the human's yes set status: active, then 'team bot create {member}'")
+
 def bot_command(ini, action: str, member: str, rest: list[str]) -> None:
     check_member(member)
     if action == "add":
-        source = PACK / "bots" / f"{member}.md"
-        target = team_dir() / "bots" / f"{member}.md"
-        if not source.is_file():
-            die(f"no example bot {member!r}; examples: {', '.join(p.stem for p in sorted((PACK / 'bots').glob('*.md')))}")
-        if target.exists():
-            die(f"team/bots/{member}.md exists already")
-        text = source.read_text(encoding="utf-8")
-        declared = frontmatter(source).get("id", member)
-        if secret_in(declared):
-            # The file name is the id (it passed check_member above): a key-shaped value in the declaration is
-            # replaced by it, never copied and never shown.
-            text = re.sub(r"(?m)^id:.*$", lambda _: f"id: {member}", text, count=1)
-        else:
-            declared_id(declared, member)
-        text = re.sub(r"(?m)^status:.*$", "status: proposed", text, count=1)
-        put(target, text)
-        say(f"added team/bots/{member}.md as proposed; on the human's yes set status: active, then "
-            f"'team bot create {member}'")
-        return
+        return add_bot(member, rest)
     decl = bot(member)
     if mode(ini) == "bwrap" and action in BOX[0].ACTIONS:
         return BOX[0].bot_command(ini, action, member, decl, rest)
@@ -1182,7 +1178,7 @@ def do_image(rest: list[str]) -> int:
 
 COMMANDS = {"bot": do_bot, "install": do_install, "image": do_image}
 USAGE = """
-  team bot add ID                     copy an example bot from .agents/bots/ into the team (status: proposed)
+  team bot add ID --from DIR          copy the example bot DIR/bots/ID.md into the team (status: proposed)
   team bot create ID                  give an active bot its own storage (and build the team image if needed)
   team bot stop ID                    stop the bot's running task at once
   team bot reset ID                   archive the bot's files, then give it clean storage

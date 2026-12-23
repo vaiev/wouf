@@ -845,14 +845,61 @@ def declared_id(declared: str, member: str) -> None:
         die("a bot declaration states an id other than its file name; make them the same")
 
 
+def plain_text(source: Path) -> str | None:
+    """The text of a plain file of at most 1 MiB, never read through a link; None for anything else."""
+    try:
+        fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read((1 << 20) + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    try:
+        return data.decode("utf-8") if data and len(data) <= 1 << 20 else None
+    except UnicodeDecodeError:
+        return None
+
+
+def example_bot(source: Path, member: str) -> str | None:
+    """The declaration `team bot add` writes for the example source (a folder the human names, so nothing in it is
+    trusted): read as a plain file, never through a link, at most 1 MiB; its frontmatter holds exactly one status
+    line afterwards, `status: proposed`, where the first one stood (a declaration without one, or with a second
+    one further down, would otherwise be an active bot), and its id is the file name. None when there is no such
+    plain file or it has no frontmatter."""
+    text = plain_text(source)
+    if text is None:
+        return None
+    end = text.find("\n---", 4)
+    if not text.startswith("---\n") or end < 0:
+        return None
+    lines, status = [], False
+    for line in text[4:end].splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "status":
+            line, skip = "status: proposed", status
+            status = True
+            if skip:
+                continue
+        elif sep and key.strip() == "id":
+            if secret_in(value):  # a key-shaped id is replaced by the file name, never copied or shown
+                line = f"id: {member}"
+            else:
+                declared_id(value.split(" #", 1)[0].strip(), member)
+        lines.append(line)
+    return "---\n" + "\n".join(lines if status else [*lines, "status: proposed"]) + text[end:]
+
+
+# The pack ships no example bots or connectors (0.2.6): engine.py names where they are.
+EXTRAS_HINT = "examples: the extras/ folder of https://github.com/vaiev/wouf"
+CONNECTOR_HINT = EXTRAS_HINT + "; one the pack shipped until 0.2.5: .agents/bin/team connector restore"
+
+
 def bot(member: str) -> dict:
     check_member(member)
     if member == "lead":
         die("bot id 'lead': the lead is this session")
     path = team_dir() / "bots" / f"{member}.md"
     if not path.is_file():
-        hint = f"'team bot add {member}'" if (PACK / "bots" / f"{member}.md").is_file() else \
-            "write it from .agents/roles/specialist.md"
+        hint = f"write it from .agents/roles/specialist.md, or copy an example with 'team bot add {member} --from DIR'"
         die(f"no declaration team/bots/{member}.md; {hint}")
     fields = frontmatter(path)
     fields.setdefault("id", member)

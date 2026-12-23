@@ -1,6 +1,6 @@
 """Tests for control-mcp/control_core.py: allow-listed actions, approvals, audit log, redaction, refusals.
 
-Runs without the MCP SDK: python3 -m unittest discover -s catalog/tools/control-mcp/tests
+Runs without the MCP SDK: python3 -m unittest discover -s extras/tools/control-mcp/tests
 """
 import os
 import sys

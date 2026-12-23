@@ -50,7 +50,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 - Five roles in `.agents/roles/`: `README.md::Make it yours`; `.agents/roles/worker.md::Role: Worker`, `.agents/roles/review.md::Role: Review`, `.agents/roles/decide.md::Role: Decide`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist` (files named in the pack exist).
 - Nobody grades their own work: `.agents/rules.md::1. Roles stay separate`, `.agents/roles/review.md::You ask WOUF (and stop)`. Test not found (rule).
 - Scout, bugfixer and planner serve flows; planner drafts a plan for the lead: `.agents/skills/dispatch.md::Sequence of work`, `README.md::Use it`. Test: `tests/test_flow_parts.py::FlowNextTest.test_start_with_or_without_scout`, `tests/test_flow_parts.py::FlowNextTest.test_changes_go_to_the_worker_and_bugs_to_the_bugfixer`.
-- Example bots research, writer, tester, ops: `README.md::Use it`, `.agents/bots/writer.md::id: writer`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+- Example bots research, writer, tester, ops: `README.md::Use it`, `extras/bots/writer.md::id: writer`. Test: `tests/test_extras.py::ExtrasLayoutTest.test_the_extras_hold_bots_connectors_skills_and_tools`.
 
 ### The brief
 
@@ -237,7 +237,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 - An allowed host can still carry data; over `CONNECT` the proxy sees only the host: `docs/DESIGN.md::2. Two places, one boundary`. Test not found (design note).
 - Keys still reach the bot unless `[egress] keys = proxy` (off by default, `bwrap` mode only; container mode a later step): `.agents/team/config.ini::[egress]`, `docs/DESIGN.md::2. Two places, one boundary`. Test: `tests/test_egress_run.py::TopologyTest.test_keys_reach_the_bot_as_today_and_never_the_proxy`, `tests/test_key_proxy_records.py::WhereTheKeyWasTest.test_run_json_says_where_the_key_was`, `tests/test_key_proxy_records.py::ContainerKeysTest.test_run_json_says_where_the_key_was`.
 - Host lists unverified until a trial: `.agents/team/config.ini::[egress]`. Test not found (instruction).
-- Private and loopback addresses refused: `catalog/tools/local-runner/README.md::Ollama setup`, `.agents/tools/egress_proxy.py::_refusal`. Test: `tests/test_egress_proxy.py::ConnectTest.test_names_that_resolve_to_refused_addresses`.
+- Private and loopback addresses refused: `extras/tools/local-runner/README.md::Ollama setup`, `.agents/tools/egress_proxy.py::_refusal`. Test: `tests/test_egress_proxy.py::ConnectTest.test_names_that_resolve_to_refused_addresses`.
 - Version requirements: `.agents/team/config.ini::[egress]`. Test: `tests/test_egress_run.py::RefusalTest.test_an_old_aardvark_dns_or_cni_is_refused`, `tests/test_egress_run.py::VersionTest.test_moby_versions`.
 
 ### Secret masking has gaps
@@ -284,7 +284,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 - Brief to worker, review, board as a file: `README.md::How it works`. Tests: `tests/test_flow_parts.py::FlowNextTest.test_the_happy_path`.
 - Sending is left to the human by rule; nothing in the pack stops a bot that has a way to send: `.agents/rules.md::3. Reversible is free, irreversible asks`, `.agents/rules.md::2. Each bot stays in its sandbox` (sandboxes hold no accounts). Test: `tests/test_pack.py::LeanPackTest.test_the_hard_limits_are_unchanged` pins the rule text only; enforcement test not found (instruction).
 - Reminders, and that they come up at the next session without a scheduler: `README.md::Use it`, `.agents/skills/clock.md::Required inputs and access`. Test not found (skill).
-- Example writer bot: `.agents/bots/writer.md::id: writer`, `README.md::Use it`. Test: `tests/test_pack.py::PackStructureTest.test_files_named_in_the_pack_exist`.
+- Example writer bot: `extras/bots/writer.md::id: writer`, `README.md::Use it`. Test: `tests/test_extras.py::ExtrasLayoutTest.test_the_extras_hold_bots_connectors_skills_and_tools`.
 
 ### A coding co-worker
 
@@ -396,7 +396,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 ### Which model, which route
 
 - `network = none` and `[egress] private = host:port`: see Safety, Network and egress. A run without network needs no host on the list: `tests/test_verify_egress_policy.py::WithinTest.test_a_run_without_network_needs_no_host`. Private connections are counted, not named as hosts, and pass the check only with `private allowed`: `.agents/bin/teamlib/evidence.py::egress_summary`. Tests: `tests/test_flow_evidence.py::EgressSummaryTest.test_allowed_private_refused_and_malformed_lines`, `tests/test_verify_egress_policy.py::WithinTest.test_private_connections_when_the_file_allows_them`. The bots' processing, not the lead's: see What the record does not show below. The empty `local` runner: `.agents/team/config.ini::[runner.local]`.
-- `needs.<runner>` as the model and login hosts of a CLI, set by the organisation: `.agents/team/config.ini::[egress] allow` (the comment names `needs.<runner>`). No tested recipe for an endpoint under an organisation's own contract: none found in `.agents/` or `catalog/`. Where a provider processes a request: outside the repository, no claim.
+- `needs.<runner>` as the model and login hosts of a CLI, set by the organisation: `.agents/team/config.ini::[egress] allow` (the comment names `needs.<runner>`). No tested recipe for an endpoint under an organisation's own contract: none found in `.agents/` or `extras/`. Where a provider processes a request: outside the repository, no claim.
 - The built-in host lists are the vendors' model and login services: see Safety, Network and egress.
 
 ### Where to start

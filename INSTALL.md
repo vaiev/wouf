@@ -86,7 +86,7 @@ Tell the human, in at most eight lines:
 - "without WOUF" as the first message gives a normal session without the team.
 - Settings live in `.agents/team/config.ini`; bots in `.agents/team/bots/`; they can change both by asking the lead.
 - What was set up, and what is still missing (for example a key or a container engine).
-- More is ready when they need it: example bots (research, writer, tester, ops) and connectors (GitHub, Context7, Playwright, Memory), all off until they say yes.
+- More is ready when they need it: example bots (research, writer, tester, ops) and connectors (GitHub, Context7, Playwright, Memory) in `extras/` of the WOUF repository, none of it on until they say yes.
 
 ## Update
 
@@ -222,7 +222,7 @@ Finally, remove the lines this install added to `AGENTS.md`, `CLAUDE.md`, `GEMIN
 
 ## Existing agent setups
 
-If the folder already has agents, rules or skills, do not rewrite them. The team only adds `.agents/START.md`, `VERSION`, `rules.md`, `roles/`, `skills/`, `bin/`, `bots/`, `connectors/`, `upgrade/` and `team/`, plus one line in `AGENTS.md`. Existing rules keep working; where they contradict `.agents/rules.md`, ask the human which one wins and write the answer into `.agents/team/decisions.md`.
+If the folder already has agents, rules or skills, do not rewrite them. The team only adds `.agents/START.md`, `VERSION`, `rules.md`, `roles/`, `skills/`, `bin/`, `upgrade/` and `team/`, plus one line in `AGENTS.md`. Existing rules keep working; where they contradict `.agents/rules.md`, ask the human which one wins and write the answer into `.agents/team/decisions.md`.
 
 ## Move to another computer or share
 

@@ -267,7 +267,7 @@ def defined(spec: str) -> bool:
 # the key proxy does, by its key phrase (line breaks of the Markdown source do not matter) and the tests that back it,
 # as CLAIMS does for the README. A phrase without a test is dropped, not weakened.
 DESIGN = "docs/DESIGN.md"
-TOOL = "catalog/tools/egress-proxy/README.md"
+TOOL = "docs/EGRESS-PROXY.md"
 KEY_ROUTES = "tests/test_key_routes.py"
 DOCTOR = "tests/test_doctor_key_proxy.py::DoctorKeyProxyTest"
 RECORDS = "tests/test_key_proxy_records.py"

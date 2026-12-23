@@ -1,4 +1,7 @@
-"""Checks of the optional catalog: skill frontmatter, no private or retired references, and the tool tests."""
+"""Checks of the optional extras (extras/: example bots and connectors, skills, tools), which no release archive
+holds: the README table, skill frontmatter, no private or retired references, Markdown form. The module skips when
+the folder is absent, and no other test reads it, so the pack suite passes without extras/. The tools' own tests
+run in their own CI job (WOUF_EXTRAS_TOOLS=1), not in the pack suite."""
 
 from __future__ import annotations
 
@@ -25,12 +28,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import isolate_wouf_env, writable_copy  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / "catalog"
-SKILLS = sorted(p.parent for p in (CATALOG / "skills").glob("*/SKILL.md"))
+EXTRAS = ROOT / "extras"
+SKILLS = sorted(p.parent for p in (EXTRAS / "skills").glob("*/SKILL.md"))
 # Each tool's own test folder, run in a child process so its module names and environment stay apart.
-# The egress proxy's programs ship in the pack (.agents/tools/) and their tests are tests/test_egress_proxy.py and
-# tests/test_key_proxy.py; its catalog folder keeps the manual.
-TOOL_TESTS = ("catalog/tools/hub", "catalog/tools/control-mcp/tests", "catalog/tools/companion")
+TOOL_TESTS = ("extras/tools/hub", "extras/tools/control-mcp/tests", "extras/tools/companion")
+TOOLS = ("companion", "control-mcp", "hub", "local-runner")
+BOTS = ("ops", "research", "tester", "writer")
+CONNECTORS = ("context7", "github", "memory", "playwright")
+# The entries that call a service outside the team's own machines when they are used.
+OUTSIDE = {"connectors/context7.md", "connectors/github.md"}
 
 # Documentation and loopback ranges only (RFC 5737, loopback).
 ALLOWED_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]
@@ -44,8 +50,8 @@ FORBIDDEN = re.compile(
 )
 
 
-def catalog_files():
-    for path in CATALOG.rglob("*"):
+def extras_files():
+    for path in EXTRAS.rglob("*"):
         if path.is_file() and "__pycache__" not in path.parts:
             yield path
 
@@ -65,15 +71,40 @@ def frontmatter(text: str) -> dict:
 
 
 def setUpModule() -> None:
+    if not EXTRAS.is_dir():
+        raise unittest.SkipTest("no extras/ folder here: a release archive or a pack alone holds none")
     isolate_wouf_env()
 
 
-class CatalogSkillsTest(unittest.TestCase):
-    def test_the_catalog_has_skills_and_tools(self) -> None:
+def table_rows(readme: str) -> dict:
+    """{link target: the row's cells} of every table row of the README that links an entry."""
+    rows = {}
+    for line in readme.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        link = re.match(r"\[[^\]]+\]\(([^)]+)\)$", cells[0]) if line.startswith("|") else None
+        if link:
+            rows[link.group(1)] = cells
+    return rows
+
+
+class ExtrasLayoutTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.readme = (EXTRAS / "README.md").read_text(encoding="utf-8")
+        self.rows = table_rows(self.readme)
+
+    def test_the_extras_hold_bots_connectors_skills_and_tools(self) -> None:
+        self.assertEqual(sorted(p.stem for p in (EXTRAS / "bots").glob("*.md")), list(BOTS))
+        self.assertEqual(sorted(p.stem for p in (EXTRAS / "connectors").glob("*.md") if p.name != "README.md"),
+                         list(CONNECTORS))
         self.assertEqual(len(SKILLS), 6)
-        for tool in ("hub", "control-mcp", "companion", "egress-proxy"):
-            self.assertTrue((CATALOG / "tools" / tool / "README.md").is_file(), tool)
-        self.assertTrue((CATALOG / "README.md").is_file())
+        self.assertEqual(sorted(p.name for p in (EXTRAS / "tools").iterdir() if p.is_dir()), list(TOOLS))
+        for tool in TOOLS:
+            self.assertTrue((EXTRAS / "tools" / tool / "README.md").is_file(), tool)
+        self.assertEqual(sorted(p.name for p in EXTRAS.iterdir()), ["README.md", "bots", "connectors", "skills", "tools"])
+
+    def test_the_old_places_are_gone(self) -> None:
+        for old in ("catalog", ".agents/bots", ".agents/connectors"):
+            self.assertFalse((ROOT / old).exists(), old)
 
     def test_every_skill_has_name_and_description(self) -> None:
         for skill in SKILLS:
@@ -81,25 +112,99 @@ class CatalogSkillsTest(unittest.TestCase):
             self.assertEqual(fields.get("name"), skill.name, f"{skill.name}: frontmatter name")
             self.assertTrue(fields.get("description"), f"{skill.name}: frontmatter description")
 
-    def test_the_catalog_readme_lists_every_entry(self) -> None:
-        readme = (CATALOG / "README.md").read_text(encoding="utf-8")
-        for skill in SKILLS:
-            self.assertIn(f"skills/{skill.name}/SKILL.md", readme)
-        for tool in ("tools/hub/README.md", "tools/control-mcp/README.md", "tools/companion/README.md",
-                     "tools/egress-proxy/README.md"):
-            self.assertIn(tool, readme)
+    def test_the_readme_table_names_every_entry_once(self) -> None:
+        entries = [f"bots/{name}.md" for name in BOTS] + [f"connectors/{name}.md" for name in CONNECTORS] \
+            + [f"skills/{skill.name}/SKILL.md" for skill in SKILLS] + [f"tools/{name}/README.md" for name in TOOLS]
+        self.assertEqual(sorted(self.rows), sorted(entries))
+        for target in entries:
+            with self.subTest(entry=target):
+                self.assertTrue((EXTRAS / target).is_file())
+                self.assertEqual(self.readme.count(f"]({target})"), 1)
 
-    def test_the_catalog_is_not_loaded_by_the_pack(self) -> None:
+    def test_every_row_says_from_which_release_it_works_and_whether_it_calls_out(self) -> None:
+        head = "| Entry | What it is | Works with WOUF from | Calls an outside service |"
+        self.assertEqual(self.readme.count(head), 4)  # one table per kind
+        for target, cells in self.rows.items():
+            with self.subTest(entry=target):
+                self.assertEqual(len(cells), 4)
+                self.assertTrue(cells[1])
+                self.assertEqual(cells[2], "0.2.6")
+                self.assertEqual(cells[3].split(":")[0], "yes" if target in OUTSIDE else "no")
+
+    def test_an_entry_that_calls_out_names_the_service(self) -> None:
+        for target, host in (("connectors/context7.md", "mcp.context7.com"),
+                             ("connectors/github.md", "api.githubcopilot.com")):
+            with self.subTest(entry=target):
+                self.assertIn(host, self.rows[target][3])
+                self.assertIn(host, (EXTRAS / target).read_text(encoding="utf-8"))
+
+    def test_the_example_connectors_pin_what_they_install(self) -> None:
+        for name in CONNECTORS:
+            text = (EXTRAS / "connectors" / f"{name}.md").read_text(encoding="utf-8")
+            with self.subTest(connector=name):
+                self.assertNotIn("@latest", text)
+                for package in re.findall(r'"(@[\w.-]+/[\w.-]+[^"]*)"', text):
+                    self.assertRegex(package, r"@[0-9]+\.[0-9]+\.[0-9]+$", package)
+        playwright = (EXTRAS / "connectors" / "playwright.md").read_text(encoding="utf-8")
+        self.assertRegex(playwright, r"(?m)^install: npx -y playwright@[0-9][\w.-]* install --with-deps chromium$")
+
+    def test_every_example_connector_is_complete(self) -> None:
+        for name in CONNECTORS:
+            text = (EXTRAS / "connectors" / f"{name}.md").read_text(encoding="utf-8")
+            fields = frontmatter(text)
+            with self.subTest(connector=name):
+                self.assertEqual(fields.get("name"), name)
+                for key in ("secrets", "install", "access"):
+                    self.assertIn(key, fields)
+                block = re.search(r"```json\n(.*?)\n```", text, re.S)
+                self.assertIsNotNone(block)
+                server = json.loads(block.group(1))
+                self.assertIn(server["transport"], ("stdio", "http"))
+                self.assertIn("command" if server["transport"] == "stdio" else "url", server)
+
+    def test_every_example_bot_names_only_example_connectors(self) -> None:
+        for name in BOTS:
+            fields = frontmatter((EXTRAS / "bots" / f"{name}.md").read_text(encoding="utf-8"))
+            with self.subTest(bot=name):
+                self.assertEqual(fields.get("id"), name)
+                self.assertEqual(fields.get("status"), "available")
+                self.assertTrue((ROOT / ".agents" / "roles" / f"{fields.get('role')}.md").is_file())
+                for connector in re.split(r"[,\s]+", fields.get("connectors", "")):
+                    self.assertIn(connector, (*CONNECTORS, "none"))
+
+    def test_the_pack_does_not_load_the_extras(self) -> None:
         for path in (ROOT / ".agents").rglob("*"):
             if path.is_file() and path.suffix in (".md", ".py", ".ini", ""):
                 try:
                     text = path.read_text(encoding="utf-8")
                 except UnicodeDecodeError:
                     continue
-                self.assertNotIn("catalog/", text, f"{path.relative_to(ROOT)} refers to the catalog")
+                self.assertNotIn("catalog/", text, f"{path.relative_to(ROOT)} refers to the old catalog")
+                if path.suffix == ".py":  # a helper may name the folder in a hint; it never opens it
+                    self.assertIsNone(re.search(r"""["']extras["']|extras/[a-z]""", text), str(path.relative_to(ROOT)))
+
+    def test_no_other_test_reads_the_extras(self) -> None:
+        # The pack suite passes with extras/ deleted: only this module opens the folder, test_state_cmd.py, which
+        # skips its showcase (the companion renders a moved-in epic) when the folder is absent, and test_pack.py,
+        # whose link check passes over links into the absent folder. CI runs the suite's readers without it.
+        for path in sorted((ROOT / "tests").glob("*.py")):
+            if path.name not in (Path(__file__).name, "test_state_cmd.py", "test_pack.py"):
+                with self.subTest(test=path.name):
+                    self.assertIsNone(re.search(r"""/\s*["']extras["'/]|["'/]extras/""",
+                                                path.read_text(encoding="utf-8")))
+
+    def test_no_release_archive_holds_the_extras(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import release_pack
+        finally:
+            sys.path.pop(0)
+        for path in (*release_pack.PATHS, *release_pack.OPTIONAL):
+            self.assertNotEqual(path.split("/")[0], "extras")
+            self.assertFalse((ROOT / path / "bots").exists() or (ROOT / path / "connectors").exists(), path)
 
 
-class CatalogLeakTest(unittest.TestCase):
+class ExtrasLeakTest(unittest.TestCase):
     def test_only_documented_container_hostnames_are_allowed(self) -> None:
         for host in ("host.docker.internal", "host.containers.internal"):
             with self.subTest(host=host):
@@ -110,7 +215,7 @@ class CatalogLeakTest(unittest.TestCase):
                 self.assertIsNotNone(FORBIDDEN.search(host))
 
     def test_no_private_hosts_addresses_or_retired_repos(self) -> None:
-        for path in catalog_files():
+        for path in extras_files():
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
@@ -126,7 +231,9 @@ class CatalogLeakTest(unittest.TestCase):
                 self.assertTrue(any(ip in net for net in ALLOWED_NETS), f"{name}: address {match}")
 
 
-class CatalogToolTests(unittest.TestCase):
+@unittest.skipUnless(os.environ.get("WOUF_EXTRAS_TOOLS") == "1",
+                     "the tools' own tests run in the extras CI job (WOUF_EXTRAS_TOOLS=1), not in the pack suite")
+class ExtrasToolTests(unittest.TestCase):
     def test_tool_tests_pass(self) -> None:
         for folder in TOOL_TESTS:
             with self.subTest(tool=folder):
@@ -189,9 +296,9 @@ def markdown_block_problems(text: str) -> list[str]:
     return problems
 
 
-class CatalogMarkdownTest(unittest.TestCase):
+class ExtrasMarkdownTest(unittest.TestCase):
     def test_blocks_are_separated_and_tables_are_well_formed(self) -> None:
-        for path in sorted(CATALOG.rglob("*.md")):
+        for path in sorted(EXTRAS.rglob("*.md")):
             with self.subTest(file=str(path.relative_to(ROOT))):
                 self.assertEqual(markdown_block_problems(path.read_text(encoding="utf-8")), [])
 
@@ -203,14 +310,14 @@ class CatalogMarkdownTest(unittest.TestCase):
 
 
 # The launcher in the control-mcp README must work from the project root, where the agent CLI starts the server.
-CONTROL_README = CATALOG / "tools" / "control-mcp" / "README.md"
+CONTROL_README = EXTRAS / "tools" / "control-mcp" / "README.md"
 
 
-class CatalogLauncherTest(unittest.TestCase):
+class ExtrasLauncherTest(unittest.TestCase):
     def test_the_documented_paths_resolve_from_the_project_root(self) -> None:
         text = CONTROL_README.read_text(encoding="utf-8")
         for command in (
-            "cp -r catalog/tools/control-mcp control-mcp",
+            "cp -r extras/tools/control-mcp control-mcp",
             "python3 -m venv control-mcp/.venv",
             "cp control-mcp/control.example.toml control-mcp/control.toml",
         ):
@@ -220,7 +327,7 @@ class CatalogLauncherTest(unittest.TestCase):
         server = json.loads(block.group(1))["mcpServers"]["control"]
         with tempfile.TemporaryDirectory() as project:
             root = Path(project)
-            writable_copy(CATALOG / "tools" / "control-mcp", root / "control-mcp",
+            writable_copy(EXTRAS / "tools" / "control-mcp", root / "control-mcp",
                           ignore=shutil.ignore_patterns("__pycache__", "tests"))
             subprocess.run([sys.executable, "-m", "venv", "--without-pip", "control-mcp/.venv"],
                            cwd=root, check=True, capture_output=True)

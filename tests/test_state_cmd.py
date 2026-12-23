@@ -1399,7 +1399,10 @@ class MoveInTest(StateTest):
         snap = json.loads(self.team("snapshot", "--json"))
         self.assertEqual(len(snap["tasks"]), 81)
         out = Path(self.p.tmp.name) / "showcase"
-        done = subprocess.run([sys.executable, str(SOURCE.parent / "catalog" / "tools" / "companion" / "companion.py"),
+        companion = SOURCE.parent / "extras" / "tools" / "companion" / "companion.py"
+        if not companion.is_file():
+            self.skipTest("the showcase needs the companion of extras/, which a release archive does not hold")
+        done = subprocess.run([sys.executable, str(companion),
                                "showcase", "T-50", "-o", str(out), "--team", str(self.team_dir),
                                "--pack", str(self.p.root / ".agents")],
                               env=self.p.env, capture_output=True, text=True, timeout=300)

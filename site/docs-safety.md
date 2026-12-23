@@ -7,7 +7,7 @@ The rules in `.agents/` are instructions to the models. A model can misread or i
 - `.agents/rules.md`, `.agents/roles/` and `.agents/skills/` are the shared pack: plain text every member reads.
 - `.agents/team/` is your team: `config.ini` with the settings, `bots/` with your bots, and the board, decisions, schedule, knowledge and logs.
 - `.agents/bin/` holds the helpers. They are standard-library Python, so the pack needs no package installs of its own.
-- `.agents/bots/` and `.agents/connectors/` hold examples. They are off until you say yes, and a connector reaches only the bot that lists it.
+- `extras/bots/` and `extras/connectors/` in the WOUF repository hold examples, outside the pack. Nothing of them is in your team until you copy it and say yes, and a connector reaches only the bot that lists it.
 
 Setup copies `.agents/` into your folder. Outside it, setup only touches your own secret store and installs software you agree to; it changes no global settings.
 

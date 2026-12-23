@@ -5,7 +5,7 @@ Thanks for helping. The pack is small on purpose: every file is something an age
 ## What helps most
 
 - **A real failure:** a run where an agent followed the pack and still did the wrong thing. Open an issue with the role, the skill, what happened and what you expected. Real failures drive the quality gate; imagined ones do not.
-- **An example bot or connector** you use (`.agents/bots/`, `.agents/connectors/`), with private details removed.
+- **An example bot or connector** you use (`extras/bots/`, `extras/connectors/`), with private details removed.
 - **Fixes for contradictions** between files, and for runner commands in `.agents/team/config.ini` that no longer match an agent CLI.
 - **Reviews:** review a release against what its changelog claims, run the tests yourself, and say what is missing, risky or could be simpler.
 

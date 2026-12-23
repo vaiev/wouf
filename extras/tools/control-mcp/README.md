@@ -7,7 +7,7 @@ A small, local MCP server that lets a coding agent operate infrastructure throug
 Every path below is relative to your project root, the folder the agent CLI starts in. The tool lives in `control-mcp/` there, with its own virtualenv and configuration:
 
 ```bash
-cp -r catalog/tools/control-mcp control-mcp
+cp -r extras/tools/control-mcp control-mcp
 python3 -m venv control-mcp/.venv && control-mcp/.venv/bin/pip install -r control-mcp/requirements.txt   # the MCP SDK, only the server needs it
 cp control-mcp/control.example.toml control-mcp/control.toml   # adapt: actions, workdir, audit log
 ```
@@ -24,7 +24,7 @@ Register it as a stdio server in your agent CLI, for example in Claude Code's `.
 Run the tests from the repository root (standard library only, the SDK is not needed):
 
 ```bash
-python3 -m unittest discover -s catalog/tools/control-mcp/tests
+python3 -m unittest discover -s extras/tools/control-mcp/tests
 ```
 
 ## Tools

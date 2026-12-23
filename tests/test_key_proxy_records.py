@@ -35,7 +35,7 @@ from teamlib import core, engine, evidence  # noqa: E402
 GOLDEN = {"receipt-v1.json": "7e972b60c1b7e21dc3bc44096ec54f8f2b66471309bee2b5033b930303f55f9c",
           "allowed_signers": "2735452ed9c8644faa9d5d39cc8adf522b14d60efc82dcfef54b673b5e9b016c"}
 
-# What the key proxy writes (catalog/tools/egress-proxy/key_proxy.py: _write, _log_request, _count), with a cap of 3:
+# What the key proxy writes (.agents/tools/key_proxy.py: _write, _log_request, _count), with a cap of 3:
 # three calls passed, the fourth refused with 429 and the cap logged once, and one refused for its path.
 STAMP = "2026-12-17T10:00:00Z"
 CALL = (STAMP + " route=/anthropic path={path} method=POST status={status} reason={reason} bytes_out=120 bytes_in=640"

@@ -7,7 +7,7 @@ at `--pack DIR` or `WOUF_PACK`.
 ## Run
 
 ```sh
-cp -r catalog/tools/companion ~/tools/companion
+cp -r extras/tools/companion ~/tools/companion
 python3 ~/tools/companion/companion.py --team .agents/team           # http://127.0.0.1:8765/
 python3 ~/tools/companion/companion.py --team .agents/team --hub ~/.local/share/hub/hub.db --port 8800
 python3 ~/tools/companion/companion.py --team .agents/team --json    # the state once, for scripts
@@ -180,5 +180,5 @@ gates, waves, the log and the Trusted Bar's command list, on the v8 tokens. Ther
 ## Tests
 
 ```sh
-python3 -m unittest discover -s catalog/tools/companion
+python3 -m unittest discover -s extras/tools/companion
 ```

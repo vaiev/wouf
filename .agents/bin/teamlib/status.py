@@ -231,6 +231,11 @@ def cmd_doctor(ini, clean: bool = False) -> int:
     pin_doctor(ini, current, runners, check, lambda cli: observed_version(ini, current, cli, bwrap_usable, built))
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
+            if CONNECTOR.match(name) and not (team_dir() / "connectors" / f"{name}.md").is_file():
+                check(False, f"{decl['id']}: connector {name} is not in team/connectors/",
+                      f".agents/bin/team connector restore (copies one the pack shipped until 0.2.5), or write "
+                      f"team/connectors/{name}.md ({EXTRAS_HINT})")
+                continue
             needs = words(connector(name).get("secrets", ""))
             if needs:
                 check(len(stored(needs)) == len(needs), f"{decl['id']}: connector {name} keys ({', '.join(needs)})",

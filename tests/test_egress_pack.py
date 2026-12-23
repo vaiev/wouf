@@ -37,15 +37,13 @@ class ShippedFilesTest(unittest.TestCase):
         for name in ("egress_proxy.py", "key_proxy.py"):
             self.assertTrue((tools / name).is_file() and not (tools / name).is_symlink(), name)
 
-    def test_the_catalog_keeps_a_readme_that_points_to_the_pack(self) -> None:
-        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", "catalog/tools/egress-proxy"],
-                                 capture_output=True, text=True, check=True).stdout.split()
-        self.assertEqual(tracked, ["catalog/tools/egress-proxy/README.md"])
-        readme = (ROOT / "catalog/tools/egress-proxy/README.md").read_text(encoding="utf-8")
+    def test_the_manual_is_a_repository_document_that_points_to_the_pack(self) -> None:
+        self.assertFalse((ROOT / "catalog").exists())  # the manual left the catalog when that became extras/ (T-67)
+        readme = (ROOT / "docs/EGRESS-PROXY.md").read_text(encoding="utf-8")
         for words in ("`.agents/tools/egress_proxy.py`", "`.agents/tools/key_proxy.py`", "`tests/test_egress_proxy.py`",
                       "`tests/test_key_proxy.py`"):
             self.assertIn(words, readme)
-        self.assertNotIn("discover -s catalog/tools/egress-proxy", readme)
+        self.assertNotIn("discover -s ", readme)
 
     def test_the_shipped_config_sets_neither_name_and_says_what_empty_means(self) -> None:
         text = (ROOT / ".agents/team/config.ini").read_text(encoding="utf-8")

@@ -29,7 +29,7 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import isolate_wouf_env, TIME_FACTOR, writable_copy  # noqa: E402
+from support import add_team_connectors, isolate_wouf_env, TIME_FACTOR, writable_copy  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / ".agents"
@@ -156,6 +156,7 @@ class Project:
         self.root = Path(self.tmp.name) / f"proj-{uuid.uuid4().hex[:6]}"
         self.root.mkdir()
         writable_copy(SOURCE, self.root / ".agents", ignore=shutil.ignore_patterns("__pycache__"))
+        add_team_connectors(self.root / ".agents" / "team")  # a team that copied two example connectors
         self.config = self.root / ".agents" / "team" / "config.ini"
         self.config.write_text(CONFIG.format(name=name, runner=runner, mode=mode, engine=engine_name,
                                              fake=FAKE_B64, timeout=timeout))
@@ -641,21 +642,100 @@ class PlainEnvironmentTest(unittest.TestCase):
         self.assertEqual(self.p.plan("worker", "T-1", "--brief", str(self.p.brief))["mode"], "container")
 
 
+# An example bot as the extras folder of the WOUF repository holds one (extras/bots/<id>.md); the pack ships none.
+EXAMPLE_BOT = "---\nid: writer\nname: Writer\nrole: specialist\nstatus: available\nrunner: auto\ntier: mid\n" \
+    "connectors: none\n---\n\n# Writer\n"
+
+
 class CatalogTest(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project()
+        self.extras = Path(self.p.tmp.name) / "my extras"
+        (self.extras / "bots").mkdir(parents=True)
+        (self.extras / "bots" / "writer.md").write_text(EXAMPLE_BOT, encoding="utf-8")
 
     def tearDown(self) -> None:
         self.p.close()
 
-    def test_add_an_example_bot_as_proposed_and_require_approval(self) -> None:
-        result = self.p.team("bot", "add", "writer")
+    def test_add_an_example_bot_from_a_folder_as_proposed_and_require_approval(self) -> None:
+        result = self.p.team("bot", "add", "writer", "--from", str(self.extras))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("status: proposed", self.p.bot_file("writer").read_text())
+        self.assertEqual(self.p.bot_file("writer").read_text().replace("status: proposed", "status: available"),
+                         EXAMPLE_BOT)
         refused = self.p.team("bot", "create", "writer")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("approves", refused.stderr)
-        self.assertNotEqual(self.p.team("bot", "add", "writer").returncode, 0)
+        again = self.p.team("bot", "add", "writer", "--from", str(self.extras))
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("exists already", again.stderr)
+
+    def test_a_declaration_from_a_folder_is_never_active(self) -> None:
+        # The folder is whatever the human names: a declaration without a status line, with two, or with an indented
+        # one would be an active bot if only the first `status:` line at a line start were rewritten.
+        head = "---\nid: {id}\nname: X\nrole: specialist\nrunner: auto\ntier: light\nconnectors: github\n"
+        cases = {"nostatus": head + "---\n\n# X\n", "twice": head + "status: proposed\nstatus: active\n---\n\n# X\n",
+                 "indented": head + "  status : active\n---\n\n# X\n",
+                 "later": head + "status: available\ncommits: no\nstatus: active\n---\nstatus: active\n"}
+        for member, text in cases.items():
+            (self.extras / "bots" / f"{member}.md").write_text(text.format(id=member), encoding="utf-8")
+            with self.subTest(member=member):
+                result = self.p.team("bot", "add", member, "--from", str(self.extras))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                written = self.p.bot_file(member).read_text()
+                front = written[4:written.index("\n---", 4)].splitlines()
+                self.assertEqual([line for line in front if line.partition(":")[0].strip() == "status"],
+                                 ["status: proposed"])
+                refused = self.p.team("bot", "create", member)
+                self.assertEqual(refused.returncode, 2)
+                self.assertIn("is proposed; the human approves it first", refused.stderr)
+        self.assertTrue(self.p.bot_file("later").read_text().endswith("\n---\nstatus: active\n"))  # the body is kept
+
+    def test_a_link_or_a_file_without_frontmatter_is_no_example(self) -> None:
+        secret = Path(self.p.tmp.name) / "elsewhere.md"
+        secret.write_text(EXAMPLE_BOT.replace("writer", "linked"), encoding="utf-8")
+        (self.extras / "bots" / "linked.md").symlink_to(secret)
+        (self.extras / "bots" / "plain.md").write_text("# no frontmatter\nstatus: active\n", encoding="utf-8")
+        for member in ("linked", "plain"):
+            with self.subTest(member=member):
+                result = self.p.team("bot", "add", member, "--from", str(self.extras))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"no example bot {member!r}", result.stderr)
+                self.assertFalse(self.p.bot_file(member).exists())
+
+    def test_without_a_folder_the_error_names_the_extras(self) -> None:
+        self.assertFalse((SOURCE / "bots").exists())  # the pack ships no example bots
+        result = self.p.team("bot", "add", "writer")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--from", result.stderr)
+        self.assertIn("extras", result.stderr)
+        self.assertFalse(self.p.bot_file("writer").exists())
+
+    def test_a_folder_without_that_bot_is_named(self) -> None:
+        result = self.p.team("bot", "add", "ops", "--from", str(self.extras))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no example bot 'ops'", result.stderr)
+        self.assertIn("writer", result.stderr)  # what the folder does hold
+        self.assertFalse(self.p.bot_file("ops").exists())
+
+    def test_a_connector_is_found_in_team_connectors_only(self) -> None:
+        self.assertFalse((SOURCE / "connectors").exists())  # the pack ships no example connectors
+        block = '```json\n{"transport": "http", "url": "https://mcp.example.invalid/mcp", "headers": {}}\n```\n'
+        text = f"---\nname: docs\nkind: mcp\nsecrets:\ninstall:\naccess: read-only\n---\n\n# Docs\n\n{block}"
+        pack_copy = self.p.root / ".agents" / "connectors" / "docs.md"
+        pack_copy.parent.mkdir()
+        pack_copy.write_text(text, encoding="utf-8")
+        decl = self.p.bot_file("worker")
+        decl.write_text(re.sub(r"(?m)^connectors:.*$", "connectors: docs", decl.read_text()))
+        refused = self.p.team("run", "worker", "T-1", "--brief", str(self.p.brief), "--dry-run")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("unknown connector 'docs'", refused.stderr)
+        self.assertIn("team/connectors/docs.md", refused.stderr)
+        self.assertNotIn(".agents/connectors", refused.stderr)
+        team_copy = self.p.root / ".agents" / "team" / "connectors" / "docs.md"
+        team_copy.parent.mkdir(exist_ok=True)
+        pack_copy.rename(team_copy)
+        self.assertEqual(self.p.plan("worker", "T-1", "--brief", str(self.p.brief))["connectors"], ["docs"])
 
     def test_install_goes_into_the_team_recipe(self) -> None:
         result = self.p.team("install", "--", "apt-get install -y ffmpeg")

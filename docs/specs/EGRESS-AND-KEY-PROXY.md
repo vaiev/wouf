@@ -52,7 +52,7 @@ in the container and needs root. **C** meets G1 to G4.
    aardvark-dns 1.11.0 ("Do not allow 'internal' networks to access DNS" [S3]); older versions forward unknown
    names to the host's resolvers, which carries data out in DNS queries. Docker had the same hole on `--internal`
    networks until the fix for CVE-2024-29018 [S4]. So `network = egress` needs those versions.
-2. **Proxy container.** The same team image runs a small standard-library Python proxy (in `catalog/tools/`,
+2. **Proxy container.** The same team image runs a small standard-library Python proxy (in `.agents/tools/`,
    about 300 lines), started with `--network wouf-<run>-in --network wouf-<run>-out` [S5], and removed with the
    run, under `HARDEN` and a read-only root.
    - **Not pasta mode:** Podman refuses named networks with any mode but bridge [S8], so no container joins
@@ -107,7 +107,7 @@ container's network, so egress changes nothing there; review and decide get the 
 
 ## Rollout
 
-1. **Proxy tool** in `catalog/tools/egress-proxy/`, with tests: allowlist matching, refused IP literals and
+1. **Proxy tool** in `.agents/tools/`, with tests in `tests/`: allowlist matching, refused IP literals and
    private resolutions, key injection, no key in the logs, budget stop. It runs with nothing but Python.
 2. **`team run`:** `network = egress` creates the networks and the proxy, passes the keys to the proxy instead of
    the bot, and removes both after the run, also after a timeout or crash (labels and `team doctor --clean`).

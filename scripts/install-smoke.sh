@@ -305,7 +305,7 @@ export_import() {
 names_exist() {
   local pack=$1 words span first rest path sub help cmd allow here=$PWD spans
   # Paths the "Existing agent setups" line lists relative to .agents/.
-  for path in START.md rules.md roles skills bin bots connectors team; do
+  for path in START.md rules.md roles skills bin team; do
     [ -e "$pack/.agents/$path" ] || fail ".agents/$path (named in INSTALL.md) is not in the pack"
   done
   check "list the .agents/ paths INSTALL.md names" -s 0,1 -- grep -o '`\.agents/[^`]*`' "$GUIDE"
@@ -347,10 +347,12 @@ PY
     help=$OUTPUT
     [ -z "$sub" ] || check "allow list: '${cmd##*/} $sub' is not a command" -- grep -Eq "^ +${cmd##*/} $sub( |\$)" <<<"$help"
   done 3<<<"$allow"
-  # Example bots and connectors the hand-over names, and the skill the setup follows.
+  # Example bots and connectors the hand-over names live in extras/, outside the pack: a release archive holds
+  # none, so they are checked only where the folder is (a checkout), and the pack must not ship them.
   for path in bots/research.md bots/writer.md bots/tester.md bots/ops.md connectors/github.md connectors/context7.md \
               connectors/playwright.md connectors/memory.md; do
-    [ -f "$pack/.agents/$path" ] || fail ".agents/$path (example named in INSTALL.md) is not in the pack"
+    [ ! -d "$pack/extras" ] || [ -f "$pack/extras/$path" ] || fail "extras/$path (example named in INSTALL.md) is missing"
+    [ ! -e "$pack/.agents/$path" ] || fail ".agents/$path: the pack ships no example bots or connectors"
   done
   for w in research writer tester ops GitHub Context7 Playwright Memory; do
     check "INSTALL.md no longer names $w; update this script" -- grep -q "$w" "$GUIDE"

@@ -14,5 +14,5 @@ A persistent note store (entities, relations, observations) that lives in the bo
 - What the whole team should know goes to `out/knowledge/` instead, so WOUF can add it to the team's knowledge.
 
 ```json
-{"transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_FILE_PATH": "/bot/memory.json"}}
+{"transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory@2.2.4"], "env": {"MEMORY_FILE_PATH": "/bot/memory.json"}}
 ```

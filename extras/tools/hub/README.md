@@ -8,7 +8,7 @@ SQLite WAL and FTS5, with optional sqlite-vec/fastembed semantic search.
 Needs Python 3.9+ with SQLite FTS5 (standard). Copy this folder anywhere and use it in place:
 
 ```sh
-cp -r catalog/tools/hub ~/tools/hub
+cp -r extras/tools/hub ~/tools/hub
 export HUB_HOME=~/tools/hub          # optional; the wrapper defaults to its own folder
 export HUB_BOT=worker                # your identity for claims and handoffs
 ~/tools/hub/hub brief
@@ -32,7 +32,7 @@ Refresh reports missing files without removing their existing indexed content.
 Tests use temporary databases. From the repository root:
 
 ```sh
-python3 -m unittest discover -s catalog/tools/hub
+python3 -m unittest discover -s extras/tools/hub
 ```
 
 The semantic-search test is skipped when `sqlite-vec` and `fastembed` are not installed.

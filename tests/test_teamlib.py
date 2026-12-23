@@ -88,7 +88,7 @@ HELP_BEFORE = '''team: run this folder's agent team. Every bot works in its own 
   team context [--claude]             open board rows, questions and unfinished flows, for a new session
                                       (--claude: as a Claude Code SessionStart hook)
 
-  team bot add ID                     copy an example bot from .agents/bots/ into the team (status: proposed)
+  team bot add ID --from DIR          copy the example bot DIR/bots/ID.md into the team (status: proposed)
   team bot create ID                  give an active bot its own storage (and build the team image if needed)
   team bot stop ID                    stop the bot's running task at once
   team bot reset ID                   archive the bot's files, then give it clean storage
