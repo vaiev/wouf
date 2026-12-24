@@ -359,7 +359,8 @@ class NoteTest(unittest.TestCase):
     def test_the_note_shows_the_check_by_hand_for_the_last_unsigned_step(self) -> None:
         for phrase in ('**The step from 0.2.5 is the last one without a signature.**',
                        'it clones a git repository and checks no signature', 'In a new, empty folder',
-                       '`SHA256SUMS`, `SHA256SUMS.sig` and `wouf-0.2.6.tar.gz`', "`install.sh` between the quotes after `SIGNERS=`",
+                       '`SHA256SUMS`, `SHA256SUMS.sig` and `wouf-0.2.6.tar.gz`',
+                       "`install.sh` between the quotes after `SIGNERS=`",
                        '`.agents/release_signers` at the tag',
                        '`Good "wouf-release" signature for NAME with ED25519 key SHA256:...`',
                        '`wouf-0.2.6.tar.gz: OK`', 'That line alone proves little',

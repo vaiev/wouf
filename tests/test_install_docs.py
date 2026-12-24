@@ -89,7 +89,7 @@ class PageTextTest(unittest.TestCase):
     def test_the_check_by_hand_asks_for_the_fingerprint_comparison_and_one_archive(self) -> None:
         # A good signature by the key in your own file says nothing until that key's fingerprint is compared.
         by_hand = self.text.split("## Check by hand", 1)[1].split("\n## ", 1)[0]
-        for needed in ("Make a new, empty folder", "after `SIGNERS=`", "`.agents/release_signers` at the release tag",
+        for needed in ("Make a new, empty folder", "between the quotes after `SIGNERS=`", "`.agents/release_signers` at the release tag",
                        '`Good "wouf-release" signature for NAME with ED25519 key SHA256:...`',
                        'Compare the fingerprint it prints with the one under "The release key" above, and stop if '
                        "they differ.", "`wouf-X.Y.Z.tar.gz: OK`"):

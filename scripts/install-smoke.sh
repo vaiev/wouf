@@ -526,10 +526,12 @@ printf '# Claude notes\nUse tabs.\n' > CLAUDE.md
 echo 'my own tool' > .agents/mytool.sh
 echo 'our own skill' > .agents/skills/custom.md
 echo 'our own rules, not the pack'"'"'s' > .agents/rules.md
+echo 'our own template: a second pack file, so that team init names more than one kept file' > .agents/skills/_template.md
 printf '%s\n' '{' '  "model": "x",' \
   '  "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": ".agents/bin/guard"}]}], "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "echo existing"}]}]},' \
   '  "permissions": { "allow": ["Bash(ls:*)", "Bash(.agents/bin/log:*)"], "deny": ["Bash(rm:*)"] }' '}' > .claude/settings.json
-for f in AGENTS.md CLAUDE.md .agents/mytool.sh .agents/skills/custom.md .agents/rules.md .claude/settings.json; do
+for f in AGENTS.md CLAUDE.md .agents/mytool.sh .agents/skills/custom.md .agents/rules.md .agents/skills/_template.md \
+  .claude/settings.json; do
   check "keep $f for comparison" -- cp "$f" "$WORK/orig-${f//\//_}"
 done
 
@@ -539,7 +541,9 @@ PACK=$EXIST
 same .agents/rules.md "$WORK/orig-.agents_rules.md" "an existing .agents/rules.md was overwritten"
 same .agents/mytool.sh "$WORK/orig-.agents_mytool.sh" "an existing .agents file was changed"
 same .agents/skills/custom.md "$WORK/orig-.agents_skills_custom.md" "an existing .agents/skills/custom.md was changed"
-[ "$EXISTED" = ".agents/rules.md" ] || fail "pre-existing pack files should be exactly .agents/rules.md, got: $EXISTED"
+same .agents/skills/_template.md "$WORK/orig-.agents_skills__template.md" "an existing .agents/skills/_template.md was overwritten"
+[ "$EXISTED" = ".agents/rules.md"$'\n'".agents/skills/_template.md" ] ||
+  fail "pre-existing pack files should be exactly .agents/rules.md and .agents/skills/_template.md, got: $EXISTED"
 echo "      already existed (tell the human): $EXISTED; also kept, not part of the pack: .agents/mytool.sh, .agents/skills/custom.md"
 ok
 

@@ -166,7 +166,7 @@ BODY = (
      'T-64).'),
     ('- A stolen release key signs anything, a new signers file included. There is no revocation: a team '
      'drops a key by installing a release whose `.agents/release_signers` leaves it out, or by editing that '
-     'file by hand (T-59, T-63).'),
+     'file by hand, which lasts until it installs a release that still lists the key (T-59, T-63).'),
     ('- The gzip bytes of `wouf-X.Y.Z.tar.gz` can differ between zlib versions, so an archive built again '
      'may not match its line; the `.tar` line of `SHA256SUMS` does not depend on zlib (T-59).'),
     ('- `team update` of 0.2.5 clones a git repository and checks no signature, so the step from 0.2.5 to '

@@ -21,8 +21,9 @@ under the release directory must appear exactly once as a `Step:` line; list
 steps in execution order. Do not put Python helpers in that directory. The runner
 sorts release entries numerically and requires a complete chain from the installed
 version to the target; it refuses missing links and undeclared scripts. Updating
-the same version runs no steps. Downgrades need both an explicit `--ref` and
-`--force`; no scripts run backwards. Use rollback to restore a prior installation.
+the same version runs no steps. Downgrades need both `--to` naming the older
+release (with `--unsigned`, an explicit `--ref`) and `--force`; no scripts run
+backwards. Use rollback to restore a prior installation.
 
 Scripts use Python 3.9+ and the standard library only, and define `plan()` and
 `apply()` with no arguments. `plan()` returns a list of short, human-readable
