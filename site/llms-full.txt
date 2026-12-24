@@ -44,7 +44,7 @@ The safety part of this guide explains the sandbox modes and their trade-offs, a
 
 ## Status
 
-This guide describes the repository as it is on `main`. Version 0.2.6, dated 2026-12-DD, is the latest release. See the changelog for what it contains.
+This guide describes the repository as it is on `main`. Version 0.2.6, dated 2026-12-24, is the latest release. See the changelog for what it contains.
 
 # Getting started
 
@@ -127,7 +127,7 @@ cd my-project && .agents/bin/team setup
 
 ## The release key
 
-The release key's fingerprint is not published yet: no release before 0.2.6 is signed.
+The release key's fingerprint is `SHA256:D4rsGRkJ4LAgFnqzZpnxeKGSHNF/3SxVOfJQZjWH1z0` (key type ED25519); 0.2.6 is the first signed release.
 
 Compare the fingerprint in two places that do not depend on each other, for example wouf.dev and the text of the release tag on GitHub. Two hosts are better than one, and neither is proof.
 
@@ -516,7 +516,7 @@ These are plans, not promises; `docs/ROADMAP.md` in the repository lists them.
 
 ## Version 0.2.6
 
-Version 0.2.6, dated 2026-12-DD, is the latest release; 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3, 0.2.4, 0.2.5 and 0.2.6.
+Version 0.2.6, dated 2026-12-24, is the latest release; 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06, came before it. This guide describes `main`; the changelog says what each contains, and lists the known limits of 0.2.2, 0.2.3, 0.2.4, 0.2.5 and 0.2.6.
 
 0.2.6 has one upgrade step, done by hand: after `team update`, a team whose bots name a connector runs `.agents/bin/team connector restore`, because the pack ships no example bots and connectors any more and a connector is read in `team/connectors/<name>.md` alone. From 0.2.6 on, `team update` takes release files only after a key in the installed `.agents/release_signers` signed `SHA256SUMS`, and a git source needs `--unsigned`. The updater of 0.2.5 checks no signature, so the step from 0.2.5 to 0.2.6 is the last unsigned one, and `.agents/upgrade/0.2.6.md` shows the check by hand for it. A signature says who published the bytes, not that the code is safe: a first install trusts the fingerprint a person compared, a host can keep a newer release back, and a stolen release key signs anything until a team installs a release whose signers file leaves it out. An empty `[egress] proxy` now means the pack's own file, so in `bwrap` mode a `team bot login` and the prefix build have the network the proxy gives them, where they had none. One config key is new and optional, `[egress] parent`, one upstream HTTP proxy for a network where nothing connects to the internet directly; `.agents/team/config.ini` is kept as it is.
 

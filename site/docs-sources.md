@@ -36,7 +36,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ### Status
 
-- Version 0.2.6, dated 2026-12-DD, is the latest release, guide describes `main`: `CHANGELOG.md::[0.2.6] - 2026-12-DD`, `.agents/VERSION`. Publishing a release needs owner approval: `AGENTS.md::Guardrails`. Test not found.
+- Version 0.2.6, dated 2026-12-24, is the latest release, guide describes `main`: `CHANGELOG.md::[0.2.6] - 2026-12-24`, `.agents/VERSION`. Publishing a release needs owner approval: `AGENTS.md::Guardrails`. Test not found.
 
 ## Method
 
@@ -295,7 +295,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ### Version 0.2.6
 
-- Dated 2026-12-DD, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.6] - 2026-12-DD`. Test not found.
+- Dated 2026-12-24, the latest release, guide describes `main`: see Overview, Status; `CHANGELOG.md::[0.2.6] - 2026-12-24`. Test not found.
 - One upgrade step, done by hand, `team connector restore`; a connector is read in `team/connectors/<name>.md` alone; config.ini kept: `.agents/upgrade/0.2.6.md::0.2.6`, `.agents/bin/teamlib/connectors.py::do_connector`. Tests: `tests/test_upgrade_0_2_6.py::UpgradeTo026Test.test_the_update_retires_the_pack_connectors_and_doctor_names_the_way_back`, `tests/test_upgrade_0_2_6.py::UpgradeTo026Test.test_restore_previews_then_copies_from_the_backup_and_doctor_is_content`, `tests/test_upgrade_0_2_6.py::NoteTest.test_the_note_is_a_release_entry_with_one_manual_step`.
 - `team update` takes release files only after a key of the installed signers file signed `SHA256SUMS`; a git source needs `--unsigned`: `.agents/bin/teamlib/update.py::checked_release`, `.agents/bin/teamlib/update.py::source_mode`. Tests: `tests/test_team_update_release.py::ReleaseTest.test_a_signed_release_folder_is_planned_and_applied`, `tests/test_team_update_release.py::ReleaseTest.test_what_the_owner_did_not_sign_is_refused_before_anything_is_unpacked`, `tests/test_team_update_release.py::ReleaseTest.test_a_git_source_needs_unsigned_and_says_so_first`, `tests/test_upgrade_0_2_6.py::UpgradeTo026Test.test_a_team_at_0_2_5_takes_a_signed_release_folder_and_not_one_another_key_signed`; they sign with throwaway keys.
 - The updater of 0.2.5 checks no signature, the last unsigned step, the check by hand in the note: `.agents/upgrade/0.2.6.md::0.2.6`. Test: `tests/test_upgrade_0_2_6.py::NoteTest.test_the_note_shows_the_check_by_hand_for_the_last_unsigned_step`. The updater of 0.2.5 on a checked, unpacked release: test not found; tried by hand on 2026-12-24.

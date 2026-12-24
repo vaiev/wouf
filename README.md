@@ -66,7 +66,7 @@ sh install.sh my-project
 cd my-project && .agents/bin/team setup
 ```
 
-Read `install.sh` before you run it. It checks the release's signature and digest, shows the fingerprint of the key that signed it and asks before it installs. The release key's fingerprint is not published yet: no release before 0.2.6 is signed.
+Read `install.sh` before you run it. It checks the release's signature and digest, shows the fingerprint of the key that signed it and asks before it installs. The release key's fingerprint is `SHA256:D4rsGRkJ4LAgFnqzZpnxeKGSHNF/3SxVOfJQZjWH1z0` (key type ED25519); 0.2.6 is the first signed release.
 
 [Install](docs/guide/install.md) is the one description: what you need, the check by hand, what the check proves and what not, and the sentence that lets your agent CLI run the same commands. Afterwards you just talk: "WOUF, what can you do?"
 

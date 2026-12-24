@@ -1,6 +1,6 @@
 # Roadmap
 
-This page says what version 0.2.6 contains, what is being built now, and what may come after. Version 0.2.6 is the latest release, dated 2026-12-DD (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.6 contains, what is being built now, and what may come after. Version 0.2.6 is the latest release, dated 2026-12-24 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
@@ -135,7 +135,7 @@ Not in 0.2.4; `CHANGELOG.md` lists them under "[0.2.5] - 2026-12-21", with the k
 
 ## New in 0.2.6
 
-Not in 0.2.5; `CHANGELOG.md` lists them under "[0.2.6] - 2026-12-DD", with the known limits. There is one upgrade step, which a team does by hand: `.agents/bin/team connector restore` after the update (`.agents/upgrade/0.2.6.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
+Not in 0.2.5; `CHANGELOG.md` lists them under "[0.2.6] - 2026-12-24", with the known limits. There is one upgrade step, which a team does by hand: `.agents/bin/team connector restore` after the update (`.agents/upgrade/0.2.6.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
 
 - The files of a release, built from a commit and checked against a signers file: `wouf-X.Y.Z.tar.gz`, `wouf-verify.py`, `install.sh` and `SHA256SUMS`, which the owner signs with a key of their own in the namespace `wouf-release`; the script never signs. The pack carries `.agents/release_signers` (`scripts/release_pack.py::build_files`, `scripts/release_pack.py::check`, `scripts/release_pack.py::signed_by`).
 - `team init` puts the pack into a folder with only Python: no agent CLI, no git, no network. It keeps every file that is already there, refuses a folder that has a team and removes what it wrote when it stops half way (`teamlib/init.py::do_init`, `teamlib/init.py::plan_for`, `teamlib/init.py::undo`).

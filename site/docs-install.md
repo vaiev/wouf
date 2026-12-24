@@ -26,7 +26,7 @@ cd my-project && .agents/bin/team setup
 
 ## The release key
 
-The release key's fingerprint is not published yet: no release before 0.2.6 is signed.
+The release key's fingerprint is `SHA256:D4rsGRkJ4LAgFnqzZpnxeKGSHNF/3SxVOfJQZjWH1z0` (key type ED25519); 0.2.6 is the first signed release.
 
 Compare the fingerprint in two places that do not depend on each other, for example wouf.dev and the text of the release tag on GitHub. Two hosts are better than one, and neither is proof.
 

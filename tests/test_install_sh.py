@@ -83,7 +83,8 @@ def release_repo(folder: Path, signers: list, version: str | None = None) -> Pat
             (repo / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, repo / name)
     signers_file = repo / ".agents/release_signers"
-    signers_file.write_text((ROOT / ".agents/release_signers").read_text() + "".join(f"{line}\n" for line in signers))
+    shipped = (ROOT / ".agents/release_signers").read_text().splitlines()  # its comments only: the tests' keys alone sign
+    signers_file.write_text("".join(f"{line}\n" for line in [x for x in shipped if x.startswith("#")] + list(signers)))
     if version:
         (repo / ".agents/VERSION").write_text(version + "\n")
     env = {**os.environ, **GIT_ENV}

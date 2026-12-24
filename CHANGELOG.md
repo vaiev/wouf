@@ -4,7 +4,7 @@ All notable changes to WOUF are recorded in this file. The format follows Keep a
 
 ## [Unreleased]
 
-## [0.2.6] - 2026-12-DD
+## [0.2.6] - 2026-12-24
 
 The eighth release; it follows 0.2.5 and has one upgrade step, which a team does by hand (`.agents/upgrade/0.2.6.md`): after `team update`, a team whose bots name a connector runs `.agents/bin/team connector restore`, because the pack ships no example bots and connectors any more (T-67). `.agents/team/config.ini` and a team's own bots are kept as they are, and the upgrade never touches bot storages or logins. One config key is new and optional, `[egress] parent`, documented in the comments of the shipped `config.ini`, which does not set it (T-69). Two things change without a config edit: an empty `[egress] proxy` now means the pack's own file, so a `team bot login` and the prefix build in `bwrap` mode have the network the proxy gives them, where they had none (T-60); and `team update` takes signed release files, so a git source needs `--unsigned` (T-63). The updater of 0.2.5 does this update and checks no signature: the step from 0.2.5 to 0.2.6 is the last unsigned one, and the upgrade note shows the check by hand for it.
 
