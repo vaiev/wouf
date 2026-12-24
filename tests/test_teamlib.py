@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -210,10 +211,24 @@ class RegistryTest(unittest.TestCase):
         assert_help(self, done.stdout, hello=True)
 
     def test_without_added_modules_help_is_the_built_in_help(self) -> None:
-        for args in (("help",), ("--help",), ("-h",), ()):
+        for args in (("help",), ("--help",), ("-h",)):
             done = self.pack.team(*args)
             self.assertEqual(done.returncode, 0, args)
             assert_help(self, done.stdout)
+
+    def test_team_alone_is_a_short_page_that_names_only_commands_there_are(self) -> None:
+        done = self.pack.team()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertLessEqual(len(done.stdout.splitlines()), 15)
+        named = re.findall(r"^  \.agents/bin/team ([a-z-]+)  ", done.stdout, re.M)
+        self.assertGreaterEqual(len(named), 5)
+        self.assertEqual([name for name in named if name not in team_module().registry()[0]], [])
+        self.assertIn("Every command and option: .agents/bin/team help\n", done.stdout)
+
+    def test_a_mistyped_command_names_the_near_ones(self) -> None:
+        done = self.pack.team("stauts")
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertRegex(done.stderr, r"unknown command: stauts \(did you mean [a-z- ]*\bstatus\b[a-z- ]*\? see: team help\)")
 
     def test_a_clash_with_a_built_in_command_dies_with_both_names(self) -> None:
         self.pack.module("clash.py", HELLO.replace('{"hello": hello}', '{"help": hello}'))

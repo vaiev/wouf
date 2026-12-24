@@ -187,7 +187,7 @@ adapters() { # step 2 in the current folder; records what was added, team init's
   fi
   for f in CLAUDE.md GEMINI.md; do
     if [ ! -e "$f" ]; then echo "@AGENTS.md" > "$f"; ADDED="$ADDED $f"
-    elif ! probe "$f mentions AGENTS.md" "$f" -q 'AGENTS\.md'; then
+    elif ! probe "$f imports AGENTS.md" "$f" -q '@AGENTS\.md'; then
       end_line "$f"
       echo "@AGENTS.md" >> "$f"; ADDED="$ADDED $f"
     fi
@@ -310,6 +310,8 @@ export_import() {
 }
 
 # Every command, file and path INSTALL.md names must exist in the pack.
+usage() { case $1 in */team) "$1" help;; *) "$1";; esac; } # every command of a helper: bare `team` shows a short start page
+
 names_exist() {
   local pack=$1 words span first rest path sub help cmd allow here=$PWD spans
   # Paths the "Existing agent setups" line lists relative to .agents/.
@@ -327,7 +329,7 @@ names_exist() {
     case $first in .agents/bin/?*)
       [ -x "$pack/$first" ] || fail "$first is not executable"
       cd "$pack" || fail "cannot enter $pack"
-      check "usage of $first" -- "$first"
+      check "usage of $first" -- usage "$first"
       cd "$here" || fail "cannot enter $here"
       help=$OUTPUT
       sub=""
@@ -350,7 +352,7 @@ PY
   while IFS='|' read -r -u 3 cmd sub; do
     [ -x "$pack/$cmd" ] || fail "allow list: $cmd is not an executable of the pack"
     cd "$pack" || fail "cannot enter $pack"
-    check "usage of $cmd" -- "$cmd"
+    check "usage of $cmd" -- usage "$cmd"
     cd "$here" || fail "cannot enter $here"
     help=$OUTPUT
     [ -z "$sub" ] || check "allow list: '${cmd##*/} $sub' is not a command" -- grep -Eq "^ +${cmd##*/} $sub( |\$)" <<<"$help"
@@ -368,7 +370,7 @@ PY
   # The folder names Remove and the hand-over mention.
   check "INSTALL.md no longer names team bot remove" -- grep -q 'team bot remove' "$GUIDE"
   cd "$pack" || fail "cannot enter $pack"
-  check "team bot remove is a command of team" -m '^  team bot remove ID' -- .agents/bin/team
+  check "team bot remove is a command of team" -m '^  team bot remove ID' -- .agents/bin/team help
   cd "$here" || fail "cannot enter $here"
 }
 

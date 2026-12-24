@@ -20,8 +20,8 @@ This folder runs an agent team. Every agent session reads .agents/START.md first
 
 Some CLIs read their own file instead, so setup adds a small adapter:
 
-- **Claude Code** reads `CLAUDE.md`: setup creates it with the single line `@AGENTS.md`, or adds that line, and lets the helpers run without prompts in `.claude/settings.json`. With your yes it also adds session hooks.
-- **Gemini CLI** reads `GEMINI.md`: the same, with the line `@AGENTS.md`.
+- **Claude Code** reads `CLAUDE.md`: setup creates it with the single line `@AGENTS.md`, or adds that line at its end. With your yes the lead also lets the helpers run without prompts in `.claude/settings.json` and adds session hooks.
+- **Gemini CLI** reads `GEMINI.md`: the lead adds the same line there.
 - **Codex CLI, Antigravity, Grok Build, Cursor and GitHub Copilot** read `AGENTS.md` directly; nothing more to do.
 
 So setup is a few added lines, not a single line for every CLI.
@@ -46,6 +46,7 @@ Each runner maps the tiers to its own models. An empty entry means the CLI's own
 
 ## First steps
 
+- `.agents/bin/team` alone shows the few commands you may want yourself; `.agents/bin/team help` lists all of them.
 - Try `.agents/bin/team demo` for an offline demonstration with a fake agent.
 - Talk to the lead by name: "WOUF, what can you do?"
 - Start a session with "without WOUF" when you want your CLI without the team.

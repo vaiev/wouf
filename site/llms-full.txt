@@ -68,8 +68,8 @@ This folder runs an agent team. Every agent session reads .agents/START.md first
 
 Some CLIs read their own file instead, so setup adds a small adapter:
 
-- **Claude Code** reads `CLAUDE.md`: setup creates it with the single line `@AGENTS.md`, or adds that line, and lets the helpers run without prompts in `.claude/settings.json`. With your yes it also adds session hooks.
-- **Gemini CLI** reads `GEMINI.md`: the same, with the line `@AGENTS.md`.
+- **Claude Code** reads `CLAUDE.md`: setup creates it with the single line `@AGENTS.md`, or adds that line at its end. With your yes the lead also lets the helpers run without prompts in `.claude/settings.json` and adds session hooks.
+- **Gemini CLI** reads `GEMINI.md`: the lead adds the same line there.
 - **Codex CLI, Antigravity, Grok Build, Cursor and GitHub Copilot** read `AGENTS.md` directly; nothing more to do.
 
 So setup is a few added lines, not a single line for every CLI.
@@ -94,6 +94,7 @@ Each runner maps the tiers to its own models. An empty entry means the CLI's own
 
 ## First steps
 
+- `.agents/bin/team` alone shows the few commands you may want yourself; `.agents/bin/team help` lists all of them.
 - Try `.agents/bin/team demo` for an offline demonstration with a fake agent.
 - Talk to the lead by name: "WOUF, what can you do?"
 - Start a session with "without WOUF" when you want your CLI without the team.
@@ -108,22 +109,25 @@ Three commands put WOUF into a folder and set the team up. None of them needs an
 - Linux or macOS. On Windows, use WSL 2.
 - `python3` 3.9 or newer, `git` and `ssh-keygen`.
 - A terminal.
+- On Linux, for bots in `bwrap` with Claude Code or Codex CLI: `npm`, installed for the whole computer (Debian and Ubuntu: `sudo apt install npm`). The team installs that CLI for its bots with it, and a sandbox does not see an `npm` in your home, as nvm puts it there.
 
 An agent CLI comes later: the team's lead is a session of the one you use. The install itself runs without it.
 
 ## The three commands
 
-Take `install.sh` from the release page, read it, then run it. Replace `X.Y.Z` with the release you want.
+Download `install.sh` of the newest release, read it, then run it.
 
 ```bash
-curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh
+curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh
 sh install.sh my-project
 cd my-project && .agents/bin/team setup
 ```
 
-1. The first line downloads the installer. It is a short shell script. Read it before you run it (`less install.sh`), and never pipe a download into a shell.
+1. The first line downloads the installer. For another release, put `download/vX.Y.Z` in place of `latest/download`. It is a short shell script. Read it before you run it (`less install.sh`), and never pipe a download into a shell.
 2. The second line downloads the release, checks it and puts the pack into the folder `my-project`. Before it installs, it shows the fingerprint of the key that signed the release and asks. Compare the fingerprint with the one below, then answer `y`.
-3. The third line asks where the bots run, which agent CLI they use, the lead's name, how much it decides alone and your test command. Each question has a default. It never takes a key, and it ends with `team doctor`, which says what is still missing.
+3. The third line asks where the bots run, which agent CLI they use, the lead's name, how much it decides alone and your test command. Each question has a default. It never takes a key, and it ends with `team doctor`, which says what is still missing, and with your next steps.
+
+Two steps are left, and the setup prints both. Store the key it names, if your agent CLI needs one. Then start that CLI in `my-project` and say: "WOUF, finish the setup." The lead creates the bots and gives the worker a first small task, so that you see the team answer.
 
 ## The release key
 
@@ -257,7 +261,7 @@ Host mode runs the bots directly on your computer, without a sandbox. It needs n
 4. Answer the assistant's questions. It recommends containers; say that you want host mode for now. Its other recommendations are fine to accept.
 5. If your agent CLI needs a key, the assistant tells you which one and gives you one line to paste into a second terminal window. You type the key there. It stays hidden and never goes into the chat.
 
-In host mode, the setup creates each bot as a folder in `.agents/team/env/`, not as a container. Then it runs `.agents/bin/team doctor` until it says `all good`. In host mode, the doctor checks Python, git, that your agent CLI is installed on this computer, and, if it uses a key, that the key is stored. It does not look for a container program.
+In host mode, the setup creates each bot as a folder in `.agents/team/env/`, not as a container. Then it runs `.agents/bin/team doctor` until it says `all good`. In host mode, the doctor checks Python, git, that your agent CLI is installed on this computer, and, if it uses a key, that the key is stored. It also names the setting `network = egress`, because host mode refuses every run with it. It does not look for a container program.
 
 ### The first signed return block
 

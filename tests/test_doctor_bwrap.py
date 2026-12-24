@@ -226,6 +226,28 @@ class FirstBotDoctorTest(unittest.TestCase):
                 self.assertEqual(code, 1, text)
                 self.assertIn('fix  fake CLI inside the sandbox', text)
 
+    def test_a_missing_cli_is_one_item_and_npm_is_named_where_its_install_needs_it(self):
+        # T-79: the first run of a team without npm said three things about one cause, and none named npm.
+        self.ini['runner.fake'].update({'install': 'npm install -g fake-cli@{version}', 'version': '1.2.3'})
+        self.missing = {'fake-cli', 'npm'}
+        code, text = self.doctor()
+        self.assertIn('fix  fake CLI inside the sandbox: its install needs npm, which is not there\n', text)
+        self.assertIn('install Node.js with npm for the whole computer', text)
+        self.assertIn('1 item(s) to fix', text)
+        self.missing = {'fake-cli'}
+        code, text = self.doctor()
+        self.assertIn('fix  fake CLI inside the sandbox\n     → .agents/bin/team image (installs it, takes minutes once), '
+                      'or install it on this computer', text)
+        self.assertNotIn('npm', text)
+        self.assertIn('1 item(s) to fix', text)
+        self.ini['runner.fake']['install'] = 'curl -fsSL https://example.invalid/install.sh | sh'
+        self.missing = {'fake-cli', 'npm'}
+        self.assertNotIn('npm', self.doctor()[1], 'another installer needs none')
+        self.ini['runner.fake'].update({'install': '', 'version': ''})
+        text = self.doctor()[1]
+        self.assertIn('fix  fake CLI inside the sandbox\n     → install it on this computer', text)
+        self.assertNotIn('team image', text, 'there is no install line it could run')
+
     def test_prefix_skipped_install_is_reported(self):
         with patch.object(status, 'read_json', return_value={'skipped': ['synthetic-install']}):
             code, text = self.doctor()

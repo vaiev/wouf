@@ -7,22 +7,25 @@ Three commands put WOUF into a folder and set the team up. None of them needs an
 - Linux or macOS. On Windows, use WSL 2.
 - `python3` 3.9 or newer, `git` and `ssh-keygen`.
 - A terminal.
+- On Linux, for bots in `bwrap` with Claude Code or Codex CLI: `npm`, installed for the whole computer (Debian and Ubuntu: `sudo apt install npm`). The team installs that CLI for its bots with it, and a sandbox does not see an `npm` in your home, as nvm puts it there.
 
 An agent CLI comes later: the team's lead is a session of the one you use. The install itself runs without it.
 
 ## The three commands
 
-Take `install.sh` from the release page, read it, then run it. Replace `X.Y.Z` with the release you want.
+Download `install.sh` of the newest release, read it, then run it.
 
 ```bash
-curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh
+curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh
 sh install.sh my-project
 cd my-project && .agents/bin/team setup
 ```
 
-1. The first line downloads the installer. It is a short shell script. Read it before you run it (`less install.sh`), and never pipe a download into a shell.
+1. The first line downloads the installer. For another release, put `download/vX.Y.Z` in place of `latest/download`. It is a short shell script. Read it before you run it (`less install.sh`), and never pipe a download into a shell.
 2. The second line downloads the release, checks it and puts the pack into the folder `my-project`. Before it installs, it shows the fingerprint of the key that signed the release and asks. Compare the fingerprint with the one below, then answer `y`.
-3. The third line asks where the bots run, which agent CLI they use, the lead's name, how much it decides alone and your test command. Each question has a default. It never takes a key, and it ends with `team doctor`, which says what is still missing.
+3. The third line asks where the bots run, which agent CLI they use, the lead's name, how much it decides alone and your test command. Each question has a default. It never takes a key, and it ends with `team doctor`, which says what is still missing, and with your next steps.
+
+Two steps are left, and the setup prints both. Store the key it names, if your agent CLI needs one. Then start that CLI in `my-project` and say: "WOUF, finish the setup." The lead creates the bots and gives the worker a first small task, so that you see the team answer.
 
 ## The release key
 

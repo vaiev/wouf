@@ -8,10 +8,12 @@ brackets: where bots run, which agent CLI, the team's name, autonomy and the tes
 only those keys (and, for bwrap, network = egress; for a container engine other than the configured one, engine),
 each on the line it already has, so comments and every other line stay as they were; an unchanged answer writes
 nothing. It never takes a key: it prints the line that stores one, or the login to run. It ends with the five lines
-skills/setup.md returns, then runs team doctor and exits with its status."""
+skills/setup.md returns, then runs team doctor and exits with its status; at a terminal it says last what to do next.
+Where Claude Code is used it sees to it that CLAUDE.md leads to AGENTS.md (init.claude_line)."""
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import shlex
@@ -44,6 +46,8 @@ KEYS = {"mode": ("environment", "mode"), "runner": ("team", "runner"), "name": (
         "autonomy": ("team", "autonomy"), "gate": ("flow", "gate")}
 HOST_LINE = "no sandbox: to try things out only"
 NO_GATE = "Paths only; no tests configured"
+# Where a first key comes from; a name not here is one the provider's own console gives out.
+KEY_FROM = {"CLAUDE_CODE_OAUTH_TOKEN": "claude setup-token prints one for a Claude subscription"}
 REMOTE = ("DOCKER_HOST", "DOCKER_CONTEXT", "CONTAINER_HOST", "CONTAINER_CONNECTION")
 
 
@@ -315,6 +319,27 @@ def report(ini, chosen: dict) -> None:
     say(f"Still missing: {'; '.join(missing) or 'nothing setup can see; team doctor below checks the rest'}")
 
 
+def meet_claude(chosen: dict, found: dict) -> None:
+    """CLAUDE.md leads to AGENTS.md where Claude Code runs the bots or is installed: the lead may be a session of it."""
+    if chosen["runner"] == "claude" or "claude" in found["clis"]:
+        said = importlib.import_module("teamlib.init").claude_line(PROJECT.resolve())
+        if said:
+            say(said)
+
+
+def next_steps(ini, chosen: dict, found: dict) -> list[str]:
+    """What a human at the terminal does after setup, in order: the key if one is missing, then the lead's session,
+    which does the rest (skills/setup.md: bots, doctor, smoke test)."""
+    runner, steps = chosen["runner"], []
+    auth = words(get(ini, f"runner.{runner}", "auth")) if runner != "auto" else []
+    if auth and "login" not in auth and key_line(ini, chosen["mode"], runner)[1]:
+        source = f" ({KEY_FROM[auth[0]]})" if auth[0] in KEY_FROM else ""
+        steps.append(f"store the key: .agents/bin/secret set {auth[0]}{source}")
+    cli = cli_of(ini, runner) if runner in found["clis"] else ""
+    steps.append(f"start {cli or 'your agent CLI'} in this folder and say: \"{chosen['name']}, finish the setup.\"")
+    return [f"  {number}. {step}" for number, step in enumerate(steps, 1)]
+
+
 def do_setup(args: list[str]) -> int:
     given, yes = parse(args)
     ini = config()
@@ -329,9 +354,13 @@ def do_setup(args: list[str]) -> int:
         save(wanted)
     ini = config()
     say(f"team/config.ini: {len(wanted)} value(s) changed" if wanted else "team/config.ini: unchanged")
+    meet_claude(chosen, found)
     report(ini, chosen)
     sys.stdout.flush()
-    return subprocess.run([sys.executable, str(PACK / "bin" / "team"), "doctor"]).returncode
+    code = subprocess.run([sys.executable, str(PACK / "bin" / "team"), "doctor"]).returncode
+    if not yes:  # with --yes the lead runs it and goes on by skills/setup.md
+        say("\n".join(["", "The settings are written. Next:", *next_steps(ini, chosen, found)]))
+    return code
 
 
 COMMANDS = {"setup": do_setup}

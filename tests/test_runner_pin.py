@@ -357,9 +357,10 @@ class Doctor(unittest.TestCase):
         self.assertIn("ok   alpha CLI reports version 1.2.3, the pin\n", self.doctor(p))
         p.set("version = 1.2.3", "version = 1.2.4")
         out = self.doctor(p)
-        self.assertIn("fix  alpha CLI reports 'alpha 1.2.3', not 1.2.4, the pin: host runs do not check it\n", out)
-        self.assertIn("install version 1.2.4 on this computer ([runner.alpha] install), or set [runner.alpha] version",
-                      out)
+        # T-79: a CLI that updated itself kept a team in host mode from ever reading "all good".
+        self.assertIn("note alpha CLI reports 'alpha 1.2.3', not 1.2.4, the pin: host runs do not check it; the pin counts "
+                      "once the bots run in a sandbox\n", out)
+        self.assertNotIn("fix  alpha CLI reports", out)
         self.assertNotIn("team image", out)
 
     def test_boxed_doctor_asks_in_the_box_with_the_step_seconds(self) -> None:

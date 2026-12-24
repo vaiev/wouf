@@ -150,11 +150,14 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 ### What you need
 
 - Linux or macOS, WSL 2 on Windows; `python3` 3.9 or newer, `git`, `ssh-keygen`: `install.sh::have` (the tools it stops without), `.agents/bin/teamlib/status.py::cmd_doctor`, `INSTALL.md::1. Get the pack`. Test: `tests/test_install_docs.py::PageTextTest.test_it_names_what_you_need_and_the_five_steps`.
+- `npm` for the whole computer, for bots in `bwrap`: `.agents/team/config.ini::[runner.claude]` and `.agents/team/config.ini::[runner.codex]` (the install lines), `.agents/bin/teamlib/status.py::bwrap_cli_doctor`. Test: `tests/test_doctor_bwrap.py::FirstBotDoctorTest.test_a_missing_cli_is_one_item_and_npm_is_named_where_its_install_needs_it`.
 
 ### The three commands
 
 - `install.sh` downloads the release, checks signature and digest, shows the signer's fingerprint and asks before it installs: `install.sh::fetch`, `install.sh::refuse`. Tests: `tests/test_install_sh.py::InstallTest.test_a_signed_release_is_checked_shown_and_installed`, `tests/test_install_docs.py::PageTextTest.test_no_command_pipes_a_download_into_a_shell`.
 - `team setup` asks five things with defaults, takes no key and ends with `team doctor`: `.agents/bin/teamlib/setup.py::do_setup`. Test: `tests/test_team_setup.py::SetupTest.test_it_ends_with_the_five_lines_then_doctor_and_its_status`.
+- The two steps after it, the key and "finish the setup": `.agents/bin/teamlib/setup.py::next_steps`, `.agents/skills/setup.md::Sequence of work`. Test: `tests/test_team_setup.py::SetupTest.test_at_a_terminal_it_ends_with_the_next_steps_in_order`. That the lead then does the rest: test not found (it is a model).
+- `releases/latest/download/` gives the newest release's file: `docs/RELEASING.md::The steps`. Test not found (GitHub's address, checked by the owner at each release).
 
 ### The release key
 
@@ -181,6 +184,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 ### `AGENTS.md` and adapters
 
 - The `AGENTS.md` line; `CLAUDE.md` and `GEMINI.md` with `@AGENTS.md`; permissions and optional hooks for Claude Code; other CLIs read `AGENTS.md` directly: `INSTALL.md::2. Adapters for the CLI`. Script: `scripts/install-smoke.sh::adapters`. Tests: `tests/test_install_smoke.py::InstallSmokeContainerTest.test_install_in_fresh_containers` (skipped without an engine), `tests/test_install_smoke.py::InstallSmokeHostTest.test_wrong_session_hook_fails_the_script` (the script fails on a wrong session hook; needs git and bash, `tests/test_install_smoke.py::InstallSmokeHostTest.setUpClass`).
+- Setup writes the `CLAUDE.md` line where Claude Code is used: `.agents/bin/teamlib/init.py::claude_line`. Tests: `tests/test_team_setup.py::SetupTest.test_claude_md_leads_to_agents_md_where_claude_code_is_used`, `tests/test_team_setup.py::SetupTest.test_a_linked_claude_md_is_left_as_it_is_and_setup_goes_on`.
 
 ### Runners: which CLI runs the bots
 
@@ -196,6 +200,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 
 ### First steps
 
+- `team` alone and `team help`: `.agents/bin/teamlib/help.py::show`. Test: `tests/test_teamlib.py::RegistryTest.test_team_alone_is_a_short_page_that_names_only_commands_there_are`.
 - `team demo`, talk by name, "without WOUF", settings and bots: `README.md::WOUF`, `README.md::Use it`, `INSTALL.md::5. Hand over`. Test: `tests/test_demo.py::DemoTest.test_cli_json_repeat_cleanup_and_text`; the rest test not found (instructions).
 
 ## The first ten minutes
@@ -226,7 +231,7 @@ Every factual claim in this guide and in the changelog, grouped by document and 
 - The sentence from the install page with "use host mode" added; the setup recommends containers and offers host only to try things out: `docs/guide/install.md::With your agent CLI`, `.agents/skills/setup.md::Sequence of work`. Test not found (instruction to the setup).
 - The key typed hidden in a second terminal, never in the chat: `.agents/skills/setup.md::Sequence of work`, `.agents/rules.md::5. Secrets`. Test: `tests/test_secret.py::SecretTest.test_set_refuses_without_a_terminal`.
 - In host mode a bot is a folder in `.agents/team/env/`, no image: `.agents/bin/teamlib/engine.py::bot_command`. Test: `tests/test_install_smoke.py::InstallSmokeHostTest.test_unchanged_guide_passes` (host mode, `team bot create worker`; `scripts/install-smoke.sh::standin_run`).
-- The doctor in host mode: Python, git, the agent CLI on this computer and, for a runner with a key, the stored key; no container engine: `.agents/bin/teamlib/status.py::cmd_doctor`. Tests: `tests/test_doctor_bwrap.py::WrappedCliTest.test_host_doctor_does_not_accept_an_installed_wrapper_as_the_cli` (the CLI on this computer), `tests/test_team_cli.py::DoctorTest.test_keys_of_every_active_bot_runner` (a missing key). That host mode does not check an engine follows from the code.
+- The doctor in host mode: Python, git, the agent CLI on this computer; for a runner with a key, the stored key; the setting `network = egress`, which a host run refuses; no container engine: `.agents/bin/teamlib/status.py::cmd_doctor`, `.agents/bin/teamlib/status.py::host_doctor`. Tests: `tests/test_doctor_bwrap.py::WrappedCliTest.test_host_doctor_does_not_accept_an_installed_wrapper_as_the_cli` (the CLI on this computer), `tests/test_team_cli.py::DoctorTest.test_keys_of_every_active_bot_runner` (a missing key). That host mode does not check an engine follows from the code.
 
 ### The first signed return block
 

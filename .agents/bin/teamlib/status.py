@@ -32,7 +32,8 @@ def runner_cli(command: str) -> str:
     return (runner_tools(command) or [""])[-1]
 
 
-def bwrap_doctor(ini, runner, runners, check) -> bool:
+def bwrap_doctor(ini, runner, runners, check) -> tuple[bool, set]:
+    """(whether the sandbox starts, the CLIs missing in it)."""
     bwrap = BOX[0]
     path = shutil.which("bwrap")
     check(bool(path), "bwrap found", "install bubblewrap 0.8.0 or later")
@@ -61,7 +62,7 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
         usable = False
         check(False, "trial sandbox", "install bubblewrap and allow unprivileged user namespaces")
     check(bwrap.scope_usable(), "systemd user scope", "enable a working systemd user manager for resource limits")
-    bwrap_cli_doctor(ini, runner, runners, usable, check)
+    absent = bwrap_cli_doctor(ini, runner, runners, usable, check)
     check(not get(ini, "environment", "docker_host"), "docker_host is unset",
           "remove docker_host: bwrap runs on this computer only")
     check("local" not in runners and runner != "local" and not get(ini, "runner.local", "command"),
@@ -80,7 +81,7 @@ def bwrap_doctor(ini, runner, runners, check) -> bool:
     stamp = read_json(bwrap.prefix_dir() / "stamp.json")
     for line in stamp.get("skipped", []):
         check(False, f"prefix skipped {visible(line)!r}", bwrap.NEEDS_ROOT)
-    return usable
+    return usable, absent
 
 
 def parent_doctor(ini, check) -> None:
@@ -105,8 +106,32 @@ def container_proxy_doctor(ini, check) -> None:
         check(*proxy_line(ini), PROXY_FIX)
 
 
-def bwrap_cli_doctor(ini, runner, runners, usable, check) -> None:
-    bwrap = BOX[0]
+NPM_FIX = ("install Node.js with npm for the whole computer (Debian and Ubuntu: sudo apt install npm; one in your home, "
+           "as nvm installs it, is not seen in a sandbox), then .agents/bin/team image")
+
+
+def missing_cli(ini, name: str, usable: bool, probe) -> tuple[str, str]:
+    """(what to add to the item, its fix) for a CLI not in the sandbox: npm first, where its install line needs one."""
+    install = get(ini, f"runner.{name}", "install").strip()
+    if usable and re.match(r"npm\s", install) and not probe(["npm"]):
+        return ": its install needs npm, which is not there", NPM_FIX
+    if not install:
+        return "", "install it on this computer"
+    return "", ".agents/bin/team image (installs it, takes minutes once), or install it on this computer"
+
+
+def host_doctor(ini, runner, check) -> None:
+    if runner:
+        check(bool(shutil.which(cli_of(ini, runner) or "")), f"{runner} CLI on this computer", f"install {runner}")
+    if get(ini, "environment", "network", "bridge") == "egress":  # flow.prepare_egress refuses the run
+        check(False, "network = egress: every run is refused in host mode, which has no sandbox to filter",
+              "set [environment] network = bridge in team/config.ini; set it back to egress when the bots move to a sandbox")
+
+
+def bwrap_cli_doctor(ini, runner, runners, usable, check) -> set:
+    """The CLIs, git and python3 inside the sandbox; returns the CLIs that are not there: a missing one is
+    one item, so pin_doctor is not told that it reports no version."""
+    bwrap, absent = BOX[0], set()
 
     def probe(tools) -> bool:
         if not usable or not tools:
@@ -122,10 +147,16 @@ def bwrap_cli_doctor(ini, runner, runners, usable, check) -> None:
 
     for name in sorted(runners | ({runner} if runner else set())):
         command = get(ini, f"runner.{name}", "command") or get(ini, f"runner.{name}", "host_command")
-        check(probe(runner_tools(command)), f"{name} CLI inside the sandbox",
-              f"install {name} and its wrappers in the team prefix or on this computer")
+        there = probe(runner_tools(command))
+        if there:
+            check(True, f"{name} CLI inside the sandbox")
+            continue
+        absent.add(version_cli(command))
+        why, fix = missing_cli(ini, name, usable, probe)
+        check(False, f"{name} CLI inside the sandbox{why}", fix)
     for tool in ("git", "python3"):
         check(probe([tool]), f"{tool} inside the sandbox", f"install {tool} on this computer")
+    return absent
 
 
 GIT_MIN = (2, 31)  # INSTALL.md: the import of a bot's task branch uses git fetch --atomic
@@ -220,13 +251,13 @@ def cmd_doctor(ini, clean: bool = False) -> int:
                 runners.add(pick_runner(ini, decl.get("runner")))
             except SystemExit:
                 check(False, f"{decl['id']}: runner", "fix the runner in that bot's declaration")
-    bwrap_usable = False
+    bwrap_usable, absent = False, set()
     if current == "bwrap":
         if runner:
             runners.add(runner)
-        bwrap_usable = bwrap_doctor(ini, runner, runners, check)
-    if current == "host" and runner:
-        check(bool(shutil.which(cli_of(ini, runner) or "")), f"{runner} CLI on this computer", f"install {runner}")
+        bwrap_usable, absent = bwrap_doctor(ini, runner, runners, check)
+    if current == "host":
+        host_doctor(ini, runner, check)
     for name in sorted(runners):
         keys = words(get(ini, f"runner.{name}", "auth"))
         if uses_login(ini, name):
@@ -246,7 +277,8 @@ def cmd_doctor(ini, clean: bool = False) -> int:
                   f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {keys[0]}")
     key_doctor(ini, current, runners, check)
     parent_doctor(ini, check)
-    pin_doctor(ini, current, runners, check, lambda cli: observed_version(ini, current, cli, bwrap_usable, built))
+    pin_doctor(ini, current, runners, check, lambda cli: observed_version(
+        ini, current, cli, bwrap_usable and cli not in absent, built))
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
             if CONNECTOR.match(name) and not (team_dir() / "connectors" / f"{name}.md").is_file():
@@ -262,6 +294,20 @@ def cmd_doctor(ini, clean: bool = False) -> int:
         item(ini, check)
     say("all good" if not problems else f"{problems} item(s) to fix")
     return 1 if problems else 0
+
+
+def version_item(name: str, pin: str, printed: str, host: bool, check) -> None:
+    """The CLI's version against the pin: an item where a run would stop, a note on the host, where none does."""
+    same, section = pin_matches(printed, pin), f"runner.{name}"
+    said = f"{name} CLI reports {visible(printed)[:80]!r}, not {pin}, the pin: " + (
+        "host runs do not check it" if host else "its runs stop before the agent CLI")
+    if host and printed != "unknown" and not same:  # nothing stops a host run, so nothing is to be fixed before it
+        say(f"note {said}; the pin counts once the bots run in a sandbox")
+        return
+    check(same, f"{name} CLI reports version {pin}, the pin" if same else said,
+          (f"install version {pin} on this computer ([{section}] install)" if host
+           else "rebuild with the pin (.agents/bin/team image)")
+          + f", or set [{section}] version to the version you checked")
 
 
 def pin_doctor(ini, current: str, runners: set, check, observed) -> None:
@@ -289,13 +335,7 @@ def pin_doctor(ini, current: str, runners: set, check, observed) -> None:
         if printed is None:
             say(f"note {name}: version {pin} is pinned; this doctor could not ask the CLI where its bots run")
             continue
-        host = current == "host"  # a host run has no version step: nothing stops it
-        check(pin_matches(printed, pin), f"{name} CLI reports version {pin}, the pin" if pin_matches(printed, pin)
-              else f"{name} CLI reports {visible(printed)[:80]!r}, not {pin}, the pin: "
-                   + ("host runs do not check it" if host else "its runs stop before the agent CLI"),
-              (f"install version {pin} on this computer ([{section}] install)" if host
-               else "rebuild with the pin (.agents/bin/team image)")
-              + f", or set [{section}] version to the version you checked")
+        version_item(name, pin, printed, current == "host", check)
 
 
 def asked_here(argv: list[str]) -> subprocess.CompletedProcess:

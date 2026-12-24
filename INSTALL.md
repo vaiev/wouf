@@ -17,7 +17,7 @@ On Windows, run this setup and the lead inside WSL 2 (the helpers need a POSIX e
 
 Otherwise install a signed release into this folder. [docs/guide/install.md](docs/guide/install.md) is the description; you run the same commands a person would:
 
-- The short form: download `install.sh` from the release page (`curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh`, with the release the human wants), let the human read it if they wish, then run `sh install.sh .` in this folder. It downloads the release, checks the signature and the digest, shows the fingerprint of the key that signed it and asks. Never pipe a download into a shell.
+- The short form: download `install.sh` of the newest release (`curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh`; `download/vX.Y.Z` in place of `latest/download` for another one), let the human read it if they wish, then run `sh install.sh .` in this folder. It downloads the release, checks the signature and the digest, shows the fingerprint of the key that signed it and asks. Never pipe a download into a shell.
 - By hand: the three release files, `ssh-keygen -Y verify`, the digest check, unpack, then `wouf-X.Y.Z/.agents/bin/team init .`, as the page shows.
 
 The fingerprint is the human's to compare, with the one on the install page and in the text of the release tag. Where your session has no terminal, `install.sh` stops after it has shown the fingerprint: show that line to the human, wait for their yes, then run it again with `--yes`. Never add `--yes` before they have answered, and do not compare the fingerprint for them: name the places to look (wouf.dev, the text of the release tag) and let them read it there themselves.
@@ -30,7 +30,8 @@ Both ways end in `team init`: it copies `.agents/` into this folder, never repla
 
 - **`AGENTS.md`** (read by most agent CLIs): this line stands at the end, or the file was created with it:
   `This folder runs an agent team. Every agent session reads .agents/START.md first.`
-- **Claude Code** reads `CLAUDE.md`: if it does not exist, create it with the single line `@AGENTS.md`; if it exists and does not mention `AGENTS.md`, add that line.
+- **Claude Code** reads `CLAUDE.md`: if it does not exist, create it with the single line `@AGENTS.md`; if it exists without the import `@AGENTS.md`, add that line (a mention in words loads nothing).
+  `team setup` (step 4) does this itself where Claude Code is used, and says so.
   Then let the helpers run without prompts: add to `.claude/settings.json` (create it, or merge into the existing `permissions.allow` list):
 
   ```json

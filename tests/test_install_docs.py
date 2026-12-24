@@ -73,6 +73,17 @@ class PageTextTest(unittest.TestCase):
                        "team init my-project", ".agents/bin/team setup", "sh install.sh my-project"):
             self.assertIn(needed, self.text, needed)
 
+    def test_every_place_downloads_the_installer_of_the_newest_release(self) -> None:
+        # A stranger pastes the line as it stands: no X.Y.Z to look up first (T-79).
+        line = "curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh"
+        for name in ("docs/guide/install.md", "README.md", "INSTALL.md", "install.sh"):
+            with self.subTest(place=name):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertEqual(text.count(line), 1)
+                self.assertNotIn("vX.Y.Z/install.sh", text)
+        for name in ("docs/guide/install.md", "README.md"):
+            self.assertIn('"WOUF, finish the setup."', (ROOT / name).read_text(encoding="utf-8"), name)
+
     def test_no_command_pipes_a_download_into_a_shell(self) -> None:
         for block in blocks(self.text):
             for line in block.splitlines():

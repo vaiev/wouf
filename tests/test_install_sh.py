@@ -383,7 +383,7 @@ class InstallTest(unittest.TestCase):
         text = (ROOT / "install.sh").read_text()
         head = text.split("\nVERSION=")[0]
         self.assertIn("download this script, read it, then run it", head)
-        for command in ("curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh",
+        for command in ("curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh",
                         "less install.sh", "sh install.sh [DIR]"):
             self.assertIn(command, head)
         self.assertNotIn("| sh", text)

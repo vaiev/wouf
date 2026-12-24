@@ -513,18 +513,18 @@ def prepare_prompt(ini, o: dict, decl: dict, current: str, stage: Path, connecto
     prompt = (f"You are {name} ({member}), a bot in the agent team {lead}. Read {work}/in/LOGIN.md first, then {pack}/rules.md, "
               f"{pack}/roles/{role}.md and your declaration {me}; the team's knowledge is in {knowledge}. "
               f"Work only in {work}: inputs are in {work}/in, put results in {work}/out. {' '.join(notes)} "
-              f"Log with: python3 {pack}/bin/log add {member} {task} <outcome> \"<signal>\". "
+              f"Log with: python3 {shlex.quote(pack + '/bin/log')} add {member} {task} <outcome> \"<signal>\". "
               f"Questions go to {lead}, never to the human. Deliver exactly what the brief asks, nothing more. "
               f"Your final reply must end with your signed return block, starting with the line "
               f"`{name} · {task} ·`; it is all {lead} reads.\n\n--- BRIEF {task} ---\n{brief}\n--- END BRIEF ---")
     return work, prompt, (name, lead, role, brief)
 
-def prepare_argv(ini, section: str, command: str, prompt: str, work: str, model: str, effort: str,
-                 connectors: list) -> tuple[list[str], str]:
-    """The agent CLI's command line; an effort the runner cannot pass is left out (returned empty)."""
-    argv = [part.replace("{prompt}", prompt).replace("{workdir}", work) for part in shlex.split(command)]
-    flag = get(ini, section, "model_flag")
-    argv += [flag, model] if model and flag else []
+def prepare_argv(ini, section: str, command: str, prompt: str, work: str, model: str, effort: str, connectors: list):
+    """(The agent CLI's command line, the effort): an effort the runner cannot pass is left out (returned empty)."""
+    pack = "/wouf" if mode(ini) in BOXED else str(PACK)  # one pass below: a brief may hold the text {pack}
+    names = {"{pack}": pack, "{log}": shlex.quote(f"{pack}/bin/log"), "{prompt}": prompt, "{workdir}": work}
+    argv = [re.sub(r"\{(pack|log|prompt|workdir)\}", lambda m: names[m[0]], part) for part in shlex.split(command)]
+    argv += [get(ini, section, "model_flag"), model] if model and get(ini, section, "model_flag") else []
     if effort and get(ini, section, "effort_arg"):
         argv += [p.replace("{effort}", effort) for p in shlex.split(get(ini, section, "effort_arg"))]
     elif effort:

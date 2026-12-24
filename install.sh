@@ -1,7 +1,7 @@
 #!/bin/sh
 # WOUF install: download this script, read it, then run it. Never pipe it into a shell.
 #
-#   curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/install.sh
+#   curl -fLO https://github.com/vaiev/wouf/releases/latest/download/install.sh
 #   less install.sh
 #   sh install.sh [DIR]
 #

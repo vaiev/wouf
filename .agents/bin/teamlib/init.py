@@ -16,6 +16,8 @@ A write that fails half way, or Ctrl-C, removes what this call made and cuts the
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import stat
 from pathlib import Path
 
@@ -47,6 +49,10 @@ HOOKS = """{ "hooks": {
 "command": ".agents/bin/team context --claude" }] }],
   "SessionEnd": [{ "hooks": [{ "type": "command", "command": ".agents/bin/team session end --claude" }] }]
 } }"""
+
+
+FENCED = re.compile(rb"^ {0,3}(```|~~~).*?(?:^ {0,3}\1|\Z)", re.M | re.S)  # Claude Code imports nothing in a code block
+IMPORT = re.compile(rb"(?:^|\s)@(?:\./)?AGENTS\.md(?![\w/-]|\.\w)")
 
 
 class Refused(Exception):
@@ -153,16 +159,22 @@ def state(root: Path, rel: str) -> str:
     return "kept"
 
 
+def leads(name: str, now: bytes) -> bool:
+    """The file already has what a session needs: the team's line in AGENTS.md, the import @AGENTS.md in an adapter.
+    AGENTS.md named in words, or in backticks, is not loaded: the CLI opens it only if it chooses to."""
+    if b"\0" in now:
+        raise Refused(f"{name} is not UTF-8 text")
+    return LINE.encode() in now.splitlines() if name == "AGENTS.md" else bool(IMPORT.search(FENCED.sub(b"", now)))
+
+
 def adapter_plan(root: Path, adapters: list[str]) -> list[tuple[str, bytes | None, bytes]]:
     """(file, its bytes now or None, the bytes to add) for each adapter that needs a line."""
     plan = []
-    for name, line, needed in (("AGENTS.md", LINE, LINE), *(
-            (ADAPTERS[a], "@AGENTS.md", "AGENTS.md") for a in adapters)):
+    for name, line in (("AGENTS.md", LINE), *((ADAPTERS[a], "@AGENTS.md") for a in adapters)):
         now = read_regular_at(root, name) if state(root, name) == "kept" else None
         if now is not None and os.lstat(root / name).st_nlink > 1:
             raise Refused(f"{name} has another name (a hard link): the line would land in both")
-        if now is not None and (needed.encode() in now.splitlines() if name == "AGENTS.md"
-                                else needed.encode() in now):
+        if now is not None and leads(name, now):
             continue
         end = b"\r\n" if now and now.endswith(b"\r\n") else b"\n"
         lead = end if now and not now.endswith(b"\n") else b""
@@ -288,6 +300,27 @@ def plan_for(root: Path, adapters: list[str]):
     return files, states, adapter_plan(root, adapters)
 
 
+def claude_line(root: Path) -> str:
+    """For team setup: CLAUDE.md in root leads Claude Code to AGENTS.md. It reads AGENTS.md by itself only from 2.1.277 on
+    and only where no CLAUDE.md stands here or above, so a project with one of its own would never meet the team.
+    Says what was done, or why not; '' when the file imports AGENTS.md already."""
+    try:
+        plan = {name: (before, line) for name, before, line in adapter_plan(root, ["claude"])}
+        if "CLAUDE.md" not in plan:
+            return ""
+        before, line = plan["CLAUDE.md"]
+        if before is None:
+            write_new(root, "CLAUDE.md", line, 0o644, [])
+        else:
+            append(root, "CLAUDE.md", line)
+        return (f"CLAUDE.md: {'created with the line @AGENTS.md' if before is None else 'line @AGENTS.md added at its end'}"
+                + (f"; AGENTS.md does not name the team yet; add the line: {LINE}" if "AGENTS.md" in plan
+                   else ", so Claude Code meets the team"))
+    except (Refused, OSError) as why:
+        said = str(why) if isinstance(why, Refused) else f"CLAUDE.md: {why.strerror or why}"
+        return f"CLAUDE.md: left as it is ({said}); Claude Code meets the team only if it leads to AGENTS.md"
+
+
 def do_init(args: list[str]) -> int:
     folder, adapters = parse(args)
     root = target_of(folder)
@@ -317,6 +350,8 @@ def do_init(args: list[str]) -> int:
             raise
         die(f"init stopped at {visible(current)}: {error.strerror or error}; what this call wrote is removed", 1)
     report(root, files, states, owned, lines, adapters)
+    here = root == Path(os.getcwd()).resolve()
+    say(f"next: {'' if here else f'cd {visible(shlex.quote(str(folder)))} && '}.agents/bin/team setup")
     return 0
 
 
@@ -334,7 +369,6 @@ def report(root: Path, files: dict, states: dict, owned: list, lines: list, adap
             "team init never writes that file:")
         say(SETTINGS)
         say(HOOKS)
-    say("next: .agents/bin/team setup")
 
 
 COMMANDS = {"init": do_init}

@@ -57,7 +57,7 @@ The key that signs releases is the owner's own. It is not the team's signing key
 
    The last line starts `verified-release X.Y.Z` and names the key's fingerprint. Anything else ends `refused: <reason>`.
 
-5. Upload the five files to the release: the archive, `wouf-verify.py`, `install.sh`, `SHA256SUMS` and `SHA256SUMS.sig` (four for a commit without `install.sh`).
+5. Upload the five files to the release: the archive, `wouf-verify.py`, `install.sh`, `SHA256SUMS` and `SHA256SUMS.sig` (four for a commit without `install.sh`). Mark the release as the latest one: the README and the install page download `install.sh` from `releases/latest/download/`, which answers only for the release GitHub calls latest. Check that this address gives you the `install.sh` you uploaded.
 
 ## The public history
 

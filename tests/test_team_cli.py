@@ -487,6 +487,36 @@ class RunPlanTest(unittest.TestCase):
         for name in ("codex", "agy"):
             self.assertNotIn("dangerously", ini[f"runner.{name}"]["host_command"], name)
 
+    def test_a_host_command_may_name_the_pack(self) -> None:
+        shipped = configparser.ConfigParser(interpolation=None)
+        shipped.read(SOURCE / "team" / "config.ini")
+        command = shipped["runner.claude"]["host_command"]
+        # A headless Claude Code is refused what it would have to ask for: reading outside its folder, any command.
+        self.assertTrue(command.endswith(' --allowedTools "Read(/{pack}/**)" "Bash(python3 {log} add:*)"'), command)
+        self.p.set("host_command = alpha-cli --safe -p {prompt}", "host_command = alpha-cli -p {prompt} \"Read(/{pack}/**)\" "
+                   "\"Bash(python3 {log} add:*)\"")
+        self.p.set("mode = container", "mode = host")
+        self.p.brief.write_text("Objective: say what {pack} means.\n")
+        plan = self.p.plan("worker", "T-1", "--brief", str(self.p.brief))
+        pack = str((self.p.root / ".agents").resolve())
+        self.assertIn(f"Read(/{pack}/**)", plan["argv"])
+        prompt = plan["argv"][plan["argv"].index("-p") + 1]
+        self.assertIn("say what {pack} means", prompt, "the brief is not a template")
+        self.assertIn(f"Bash(python3 {pack}/bin/log add:*)", plan["argv"])
+        self.assertIn(f"Log with: python3 {pack}/bin/log add worker T-1 ", prompt)
+
+    def test_a_folder_with_a_space_is_quoted_the_same_in_the_prompt_and_in_the_rule(self) -> None:
+        self.p.set("host_command = alpha-cli --safe -p {prompt}", "host_command = alpha-cli -p {prompt} \"Bash(python3 {log} add:*)\"")
+        self.p.set("mode = container", "mode = host")
+        moved = self.p.root.with_name("my team")
+        brief = moved / self.p.brief.relative_to(self.p.root)
+        self.p.root.rename(moved)
+        self.p.root, self.p.brief = moved, brief
+        plan = self.p.plan("worker", "T-1", "--brief", str(brief))
+        log = f"python3 '{moved.resolve()}/.agents/bin/log' add"
+        self.assertIn(f"Bash({log}:*)", plan["argv"])
+        self.assertIn(f"Log with: {log} worker T-1 ", plan["argv"][plan["argv"].index("-p") + 1])
+
     def test_the_human_or_the_session_can_choose_the_runner(self) -> None:
         self.p.env["WOUF_RUNNER"] = "beta"
         self.assertEqual(self.p.plan("worker", "T-1", "--brief", str(self.p.brief))["runner"], "beta")

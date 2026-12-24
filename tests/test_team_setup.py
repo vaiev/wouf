@@ -410,6 +410,90 @@ class SetupTest(unittest.TestCase):
         self.assertIn("all good" if code == 0 else "item(s) to fix", out)
         self.assertEqual(code, self.doctor())
 
+    # ---- a first run: Claude Code meets the team, and the human knows what comes next (T-79)
+
+    def test_claude_md_leads_to_agents_md_where_claude_code_is_used(self):
+        code, out, err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        note = self.root / "CLAUDE.md"
+        self.assertEqual(note.read_text(), "@AGENTS.md\n")
+        self.assertIn("CLAUDE.md: created with the line @AGENTS.md", out)
+        code, out, err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertEqual(note.read_text(), "@AGENTS.md\n")
+        self.assertNotIn("CLAUDE.md", out + err)
+        note.write_text("# Our notes\nUse tabs.")  # a project's own file keeps its text
+        code, out, err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertEqual(note.read_text(), "# Our notes\nUse tabs.\n@AGENTS.md\n")
+        self.assertIn("CLAUDE.md: line @AGENTS.md added at its end", out)
+
+    def test_a_claude_md_that_only_mentions_agents_md_does_not_lead_there(self):
+        # Claude Code loads a file named with @; a name in words it opens only if it chooses to.
+        note = self.root / "CLAUDE.md"
+        for text in ("For style see AGENTS.md.\n", "Never read `@AGENTS.md`.\n", "See @AGENTS.md.bak\n", "@docs/AGENTS.md\n",
+                     "```text\n@AGENTS.md\n```\n"):
+            note.write_text(text)
+            _code, out, _err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+            self.assertEqual(note.read_text(), text + "@AGENTS.md\n")
+            self.assertIn("CLAUDE.md: line @AGENTS.md added at its end", out)
+        for text in ("Rules: @AGENTS.md, then ours.\n", "```\nx\n```\n@AGENTS.md\n~~~\ny\n~~~\n", "@./AGENTS.md"):
+            note.write_text(text)
+            self.setup("--yes", "--mode", "host", "--runner", "claude")
+            self.assertEqual(note.read_text(), text)
+
+    def test_a_claude_md_that_is_not_plain_text_is_left_alone(self):
+        ours = "# Notes\n".encode("utf-16")
+        (self.root / "CLAUDE.md").write_bytes(ours)
+        _code, out, _err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertEqual((self.root / "CLAUDE.md").read_bytes(), ours)
+        self.assertIn("CLAUDE.md: left as it is (CLAUDE.md is not UTF-8 text)", out)
+
+    def test_setup_does_not_promise_the_team_where_agents_md_does_not_name_it(self):
+        _code, out, _err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertIn("AGENTS.md does not name the team yet; add the line: This folder runs an agent team.", out)
+        (self.root / "CLAUDE.md").unlink()
+        (self.root / "AGENTS.md").write_text(
+            "This folder runs an agent team. Every agent session reads .agents/START.md first.\n")
+        _code, out, _err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertIn("so Claude Code meets the team", out)
+        self.assertNotIn("does not name the team", out)
+
+    def test_the_lead_may_be_claude_code_while_the_bots_run_on_another_cli(self):
+        self.setup("--yes", "--mode", "host", "--runner", "codex")
+        self.assertFalse((self.root / "CLAUDE.md").exists(), "no Claude Code here: no file for it")
+        stub(self.bin, "claude")
+        self.setup("--yes", "--mode", "host", "--runner", "codex")
+        self.assertEqual((self.root / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+
+    def test_a_linked_claude_md_is_left_as_it_is_and_setup_goes_on(self):
+        (self.root / "AGENTS.md").write_text("# Ours\n")
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        code, out, err = self.setup("--yes", "--mode", "host", "--runner", "claude")
+        self.assertEqual((self.root / "AGENTS.md").read_text(), "# Ours\n")
+        self.assertTrue((self.root / "CLAUDE.md").is_symlink())
+        self.assertIn("CLAUDE.md: left as it is (CLAUDE.md is a link)", out)
+        self.assertIn("item(s) to fix", out)
+
+    def test_a_team_that_moves_from_bwrap_to_host_is_told_why_its_runs_are_refused(self):
+        said = "fix  network = egress: every run is refused in host mode"
+        self.setup("--yes", "--mode", "bwrap", "--runner", "claude")
+        code, out, err = self.setup("--yes", "--mode", "host")
+        self.assertIn(said, out)
+        self.assertIn(b"\nnetwork = egress\n", self.config.read_bytes(), "setup never opens the network by itself")
+        self.config.write_bytes(self.config.read_bytes().replace(b"\nnetwork = egress\n", b"\nnetwork = bridge\n", 1))
+        self.assertNotIn(said, self.setup("--yes", "--mode", "host")[1])
+
+    def test_at_a_terminal_it_ends_with_the_next_steps_in_order(self):
+        stub(self.bin, "claude")
+        code, out, err, prompts = self.answered("", "host", "claude", "Atlas", "", "")
+        tail = out.rsplit("item(s) to fix\n", 1)[1].splitlines()
+        self.assertEqual(tail, ["", "The settings are written. Next:",
+                                "  1. store the key: .agents/bin/secret set CLAUDE_CODE_OAUTH_TOKEN "
+                                "(claude setup-token prints one for a Claude subscription)",
+                                '  2. start claude in this folder and say: "Atlas, finish the setup."'])
+        code, out, err, prompts = self.answered("", "", "agy", "", "", "")
+        self.assertEqual(out.splitlines()[-1], '  1. start your agent CLI in this folder and say: "Atlas, finish the setup."')
+        code, out, err = self.setup("--yes")
+        self.assertNotIn("Next:", out, "with --yes the lead runs it and knows its own next step")
+
 
 if __name__ == "__main__":
     unittest.main()

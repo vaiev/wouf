@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -118,7 +119,7 @@ class InitTest(unittest.TestCase):
         self.assertEqual((self.dir / MANIFEST).read_bytes(), (other / MANIFEST).read_bytes())
         self.assertNotIn(".agents/team/", (self.dir / MANIFEST).read_text())
         self.assertNotIn("kept:", out)
-        self.assertEqual(out.rstrip("\n").splitlines()[-1], "next: .agents/bin/team setup")
+        self.assertEqual(out.rstrip("\n").splitlines()[-1], f"next: cd {shlex.quote(str(self.dir))} && .agents/bin/team setup")
 
     def test_files_that_were_there_are_kept_named_and_left_out_of_the_manifest(self):
         for into in (self.dir, self.base / "by-install-md"):
@@ -134,7 +135,7 @@ class InitTest(unittest.TestCase):
         self.assertIn("kept: .agents/rules.md", out)
         self.assertNotIn("mytool", out)
         self.assertNotIn(".agents/rules.md\n", (self.dir / MANIFEST).read_text())
-        self.assertLess(out.index("kept: .agents/rules.md"), out.index("next: .agents/bin/team setup"))
+        self.assertLess(out.index("kept: .agents/rules.md"), out.index("next: cd "))
 
     def test_the_folder_defaults_to_the_current_one(self):
         code, out, err = self.init(cwd=self.dir)
@@ -285,12 +286,12 @@ class InitTest(unittest.TestCase):
         self.assertEqual(sorted(tree(self.dir)), ["AGENTS.md"])
 
     def test_adapters_for_claude_and_gemini_and_the_settings_left_to_the_human(self):
-        (self.dir / "CLAUDE.md").write_text("# Notes\nSee AGENTS.md.\n")
+        (self.dir / "CLAUDE.md").write_text("# Notes\nSee @AGENTS.md first.\n")
         (self.dir / "GEMINI.md").write_text("# Notes\n")
         code, out, err = self.init(str(self.dir), "--adapter", "claude", "--adapter", "gemini")
         self.assertEqual(code, 0, out + err)
         self.assertEqual((self.dir / "AGENTS.md").read_text(), f"{LINE}\n")
-        self.assertEqual((self.dir / "CLAUDE.md").read_text(), "# Notes\nSee AGENTS.md.\n")
+        self.assertEqual((self.dir / "CLAUDE.md").read_text(), "# Notes\nSee @AGENTS.md first.\n")
         self.assertEqual((self.dir / "GEMINI.md").read_text(), "# Notes\n@AGENTS.md\n")
         self.assertFalse((self.dir / ".claude").exists())
         for want in (fenced_block(INSTALL, "2.", "json", 1), fenced_block(INSTALL, "2.", "json", 2)):

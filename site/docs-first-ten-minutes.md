@@ -75,7 +75,7 @@ Host mode runs the bots directly on your computer, without a sandbox. It needs n
 4. Answer the assistant's questions. It recommends containers; say that you want host mode for now. Its other recommendations are fine to accept.
 5. If your agent CLI needs a key, the assistant tells you which one and gives you one line to paste into a second terminal window. You type the key there. It stays hidden and never goes into the chat.
 
-In host mode, the setup creates each bot as a folder in `.agents/team/env/`, not as a container. Then it runs `.agents/bin/team doctor` until it says `all good`. In host mode, the doctor checks Python, git, that your agent CLI is installed on this computer, and, if it uses a key, that the key is stored. It does not look for a container program.
+In host mode, the setup creates each bot as a folder in `.agents/team/env/`, not as a container. Then it runs `.agents/bin/team doctor` until it says `all good`. In host mode, the doctor checks Python, git, that your agent CLI is installed on this computer, and, if it uses a key, that the key is stored. It also names the setting `network = egress`, because host mode refuses every run with it. It does not look for a container program.
 
 ### The first signed return block
 

@@ -1,4 +1,4 @@
-"""What the README claims (REL022 T-Q, DECISIONS.md 29): from line 1 to the end of its attestation section every claim is the
+"""What the README claims (REL022 T-Q, DECISIONS.md 29): from line 1 to the install section, and in its attestation section, every claim is the
 owner-approved wording of CLAIMS.md or a sentence whose key phrase is backed by a test in the tree, listed in CLAIMS
 below. A sentence without a test is dropped, not weakened. BANNED lists words the README never uses."""
 
@@ -36,7 +36,8 @@ S3 = ("An attestation shows what the team recorded and signed, not that the code
 W2 = "A review by a bot is a review by a model, not by a second person."
 SECTION = "A landing attestation for each landed change"
 
-# The scope byte for byte (DECISIONS.md 29): its blocks in order, joined by one blank line. A paragraph is a tuple
+# The scope byte for byte: the head of the README, then its attestation section, which stands further down (T-79).
+# As (DECISIONS.md 29): its blocks in order, joined by one blank line. A paragraph is a tuple
 # of sentences joined by one space; a code block is a string. Each sentence is owner-approved wording (a heading, W1,
 # or a paragraph that is S1, S2, S3 or W2), one of KEPT, or holds the key phrase of a row of CLAIMS. Nothing here
 # parses Markdown, so no shape of an added fence, line or byte escapes the comparison.
@@ -45,6 +46,12 @@ BLOCKS = (
      '# WOUF',),
     (
      '**Verifiable, contained agent work: an agent team in a folder, set up with the AI tool you already use.**',),
+    (
+     'WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`.',
+     'You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux.',
+     "WOUF's own team runs its bots in `bwrap`; the container flow is tested with Docker and a stand-in agent CLI (see Status).",
+     'Bots run on Claude Code, Codex CLI or Antigravity.',
+     'WOUF is only the example name; call your team whatever you like.',),
     (
      'Before any review, a check without a model compares the changed files with the brief and runs your tests.',
      'An approval counts only for the exact commit it names.',
@@ -64,12 +71,6 @@ BLOCKS = (
      'The demo runs offline with a fake agent CLI and needs Python 3.9+ and git; part 4, the landing attestation, also needs `ssh-keygen` and is skipped without it (the run then ends `PASS (attestation step skipped)`).',
      'Lines it prints, with the others left out:',),
     "```text\nOffline demo: disposable git repository, fake agent CLI, no model or network calls.\n\n1. Gate stops work outside Paths before review\nteam: gate T-1 red: outside Paths: outside.txt\n\n2. Approval on A does not cover B\nReview parser: stale\n\n3. Within Paths and approved exact head\nT-1 proposed: demo 264b665381cd, review approve; nothing merged\n\n4. Every landed change comes with a landing attestation\nverified 9cee1746f9c2 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree of L = tree of H 264b665381cd; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)\nrefused: signature: invalid\nverified-tree f4b3c51797ee0bf37ac2fb903e5cb464672b9940 T-1: signed by demo-team key SHA256:MX2E7vAywDaXW+E4G+W/uHDQMHXbYzt9tzJNIIe/YvI; tree = signed tree of L 9cee1746f9c2; content equal; history, parent and base not checked; gate green (network host); 1 bot approval(s) on H; authority (lead's record): unknown; writer none; reviewer fake/unknown/fake (configured, not observed); 1 host-box run(s)\nrefused: subject: tree binding\nPASS\n```",
-    (
-     'WOUF is a folder of plain instructions plus six small standard-library Python helpers (`team`, `log`, `secret`, `project`, `federate`, `guard`), which you copy into a project and use with Claude Code, Codex CLI, Antigravity (agy), Grok Build or any agent CLI that reads `AGENTS.md`.',
-     'You talk to one lead in your own agent CLI; a worker bot makes the change and a review bot checks it, each in a Docker or Podman container, or `bwrap` on Linux.',
-     "WOUF's own team runs its bots in `bwrap`; the container flow is tested with Docker and a stand-in agent CLI (see Status).",
-     'Bots run on Claude Code, Codex CLI or Antigravity.',
-     'WOUF is only the example name; call your team whatever you like.',),
     (
      '## A landing attestation for each landed change',),
     (
@@ -98,8 +99,8 @@ BLOCKS = (
      "It does not check a person's countersignature, refuses a file of the 0.2.1 form, and checks the body for the fields it reads, not against the full schema.",),
 )
 PROSE = tuple(block for block in BLOCKS if isinstance(block, tuple))
-# The section after the scope.
-NEXT = "## Install"
+# The sections after the two parts of the scope.
+NEXT = ("## Install", "## Built with WOUF")
 
 # Two sentences in scope that stand as they stood before T-Q (release/0.2.2 208aa59) and claim nothing that is checked.
 KEPT = ("Bots run on Claude Code, Codex CLI or Antigravity.",
@@ -242,11 +243,10 @@ def read(path: Path) -> str:
 
 
 def scope() -> str:
-    """The README from line 1 to the end of the attestation section."""
+    """The README from line 1 to its first section, and the attestation section."""
     text = read(README)
-    start = text.index(f"\n## {SECTION}\n")
-    end = text.find("\n## ", start + 1)
-    return text if end < 0 else text[:end + 1]
+    start = text.index(f"\n## {SECTION}\n") + 1
+    return text[:text.index("\n## ") + 1] + text[start:text.index("\n## ", start) + 1]
 
 
 def joined(blocks) -> str:
@@ -487,9 +487,11 @@ class ReadmeTest(unittest.TestCase):
                 for spec in tests:
                     self.assertTrue(defined(spec), spec)
 
-    def test_the_scope_is_blocks_byte_for_byte_and_quickstart_follows(self) -> None:
+    def test_the_scope_is_blocks_byte_for_byte_and_install_comes_before_the_attestation(self) -> None:
         self.assertEqual(self.scope, joined(BLOCKS))
-        self.assertTrue(self.text[len(self.scope):].startswith(NEXT + "\n"))
+        head = self.scope.index(f"## {SECTION}\n")
+        self.assertTrue(self.text.startswith(self.scope[:head] + NEXT[0] + "\n"))
+        self.assertIn(self.scope[head:] + NEXT[1] + "\n", self.text)
 
     def test_every_sentence_of_prose_is_approved_kept_or_holds_a_backed_claim(self) -> None:
         approved = {"# WOUF", W1, f"## {SECTION}", S1, S2, S3, W2}

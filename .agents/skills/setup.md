@@ -2,7 +2,7 @@
 
 ## When to use
 
-On the first session in a folder (`mode = undeclared` in `team/config.ini`), when the human wants to change where bots run or which agent CLI they use, and when `.agents/bin/team doctor` reports a problem. Run it before any other work.
+On the first session in a folder (`mode = undeclared` in `team/config.ini`), when the human says "finish the setup" or wants to change where bots run or which agent CLI they use, and when `.agents/bin/team doctor` reports a problem. Run it before any other work.
 
 ## Required inputs and access
 
@@ -16,7 +16,7 @@ Approval: the human confirms the plan. Installing software on the human's comput
 
 1. Detect what you can. On Windows, run the lead in a WSL 2 terminal first (detached runs, locks and stopping a host run need a POSIX system). Do not read SSH keys or configs; an SSH alias name the human gives you is enough.
 2. Notice who you talk to. Someone who is new to this gets plain words, your recommendation as one yes/no question, and you doing the steps. Someone technical gets the options.
-3. Ask once, recommendation first: read the human the questions of `.agents/bin/team setup` (or they run it themselves):
+3. "Finish the setup" with `mode` set and nothing to change: check the models, offer the signing key (step 4) and the allow list (step 7), then step 5. Otherwise ask once, recommendation first: read the human the questions of `.agents/bin/team setup`:
    - **Where bots run.** Recommended: `container`. The team shares one image with the agent CLIs; each bot has its own storage; a container runs only while a bot works. It needs a container engine:
      - already installed (Docker, Podman, OrbStack, Colima): use it;
      - none on macOS: OrbStack or Colima (light) or Docker Desktop;
@@ -31,9 +31,9 @@ Approval: the human confirms the plan. Installing software on the human's comput
 4. Write the answers: `.agents/bin/team setup --yes --mode <mode> --runner <cli> --name <name> --autonomy <ask|auto> --gate '<command>'` sets `mode`, `[team] runner` (a name: the team image installs that CLI), `name`, `autonomy`, `[flow] gate` and, for `bwrap`, `network = egress`; it prints the key or login line and ends with `team doctor`. Set `docker_host` and `[runner.<cli>]` models/login yourself.
    Signing key, with the human's yes (a new key): landing attestations (`skills/review-merge.md`) and federation use one Ed25519 key that lies outside the project with mode 600 (`ssh-keygen` sets it; the guard refuses your commands and reads that name it). The human makes it, `ssh-keygen -t ed25519 -f ~/.ssh/wouf-a2a`, and you set `[federation] name` (the team's lowercase name) and `signing_key = ~/.ssh/wouf-a2a`; `docs/FEDERATION.md` (Setup) and `docs/RECEIPTS.md` (Signature and trust) in the WOUF repository. Without it `team attest make` refuses.
 5. If this folder is not a git repository or has no commit yet, offer `git init` and an initial commit (local; required before `team flow`, `team goal` or any run with `--repo`). Then `.agents/bin/team bot create <id>` for each active bot (`worker`, `review`, `decide`, `bugfixer`, `scout`, `planner`). The first one builds the team image (with `bwrap`: the team prefix), which takes a few minutes once: run it in the background or with the longest time limit your CLI allows.
-6. `.agents/bin/team doctor` until it says "all good" (doctor checks local prerequisites, sandbox and stored key names or login files; only the smoke run below verifies a live model reply). Then run the smoke test: write `.agents/team/env/lead/T-smoke.md` with `Objective: Reply with the word ready and your return block.`, run `.agents/bin/team run worker T-smoke --brief .agents/team/env/lead/T-smoke.md --tier light --detach`, then poll `.agents/bin/team result worker T-smoke --wait 100` (exit `0`: check the signed return block `WOUF Worker · T-smoke ·`; exit `3`: still working, run `team result` again to keep waiting rather than treating 100 seconds as a failure; exit `4`: usage limit until the reset time shown, wait or switch runner). Three failed attempts: stop and show the human the error in plain words.
-7. For Claude Code, with the human's yes, merge the `SessionStart` and `SessionEnd` hooks from `INSTALL.md` into this folder's `.claude/settings.json`, once each; keep existing hooks and the guard's `PreToolUse` entry in place. Other CLIs follow `START.md` without hooks.
-8. When the human switches to another CLI later, add its adapter in this folder only: `CLAUDE.md` or `GEMINI.md` with the line `@AGENTS.md`.
+6. `.agents/bin/team doctor` until it says "all good" (doctor checks local prerequisites, sandbox and stored key names or login files; only the smoke run below verifies a live model reply). Then run the smoke test: write `.agents/team/env/lead/T-smoke.md` with `Objective: Reply with the word ready and your return block.`, run `.agents/bin/team run worker T-smoke --brief .agents/team/env/lead/T-smoke.md --tier light --detach`, then poll `.agents/bin/team result worker T-smoke --wait 100` (exit `0`: check the signed return block `WOUF Worker · T-smoke ·`; exit `3`: still working, run `team result` again; exit `4`: usage limit until the reset time shown, wait or switch runner). Three failed attempts: stop and show the human the error in plain words.
+7. For Claude Code, with the human's yes, merge the allow list and hooks (`SETTINGS`, `HOOKS` in `bin/teamlib/init.py`) into this folder's `.claude/settings.json`, once each; keep what is there, the guard's `PreToolUse` entry too.
+8. Another CLI later: add its adapter in this folder: `CLAUDE.md` or `GEMINI.md` with the line `@AGENTS.md`.
 
 ## How to validate the result
 

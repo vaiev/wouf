@@ -68,8 +68,9 @@ class SettingsTest(unittest.TestCase):
         # T-0167-2: `login_paths` for agy ships commented out, so it adds no key; the hash is the usage-only set.
         # T-50: `version` in [runner.claude], [runner.codex] (pinned) and [runner.agy] (empty), and the install lines of
         # claude and codex take it as @{version}; nothing else changed.
+        # T-79: `host_command` of [runner.claude] lets a bot on the host read the pack and write the log.
         self.assertEqual(hashlib.sha256(values.encode()).hexdigest(),
-                         "39f9d72ddd703c0ec7d10060da51f8e82a2665821b558a971b53afdf85437361")
+                         "de035bc6e79920b3c7db9c502e8d45fc9969ad336a931f255be954095cf02cb2")
         comments = "\n".join(ln for ln in read(TEAM / "config.ini").splitlines() if ln.startswith("#"))
         for phrase in ("[knowledge]", "sources =", "team ask", "[classify]", "security_globs", "keywords.<class>",
                        "team goal new"):

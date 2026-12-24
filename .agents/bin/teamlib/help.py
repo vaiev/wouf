@@ -1,8 +1,10 @@
 """teamlib.help: what the lead reads instead of a whole file. One skill's "Sequence of work" (team skill), and a brief
-skeleton with the next free task id from the state cache (team brief new) (T-0019-29)."""
+skeleton with the next free task id from the state cache (team brief new) (T-0019-29). And what a person sees first:
+`team` alone, and the near names of a mistyped command (T-79)."""
 
 from __future__ import annotations
 
+import difflib
 import importlib
 import re
 
@@ -14,6 +16,19 @@ USAGE = """
                                       a brief skeleton (skills/brief.md) with the next free task id from the state
                                       cache and the lead's drafts; printed only, every open line says TO FILL
 """
+
+# What `team` alone prints: the few commands a person needs first. The whole list is `team help`.
+START_PAGE = """team: this folder's agent team. You talk to its lead in your agent CLI; the lead runs these for you.
+
+  .agents/bin/team setup      answer a few questions: where the bots run, which agent CLI, the team's name
+  .agents/bin/team doctor     what is still missing, with the fix for each item
+  .agents/bin/team status     the bots and what each one is doing
+  .agents/bin/team context    open tasks and questions
+  .agents/bin/team demo       see the checks work, offline, without a model or a key
+  .agents/bin/team update     look for a newer signed release; changes nothing without --yes
+
+Your keys: .agents/bin/secret set NAME, in your own terminal, never in a chat.
+Every command and option: .agents/bin/team help"""
 
 STEPS = "## Sequence of work"
 SKILL_NAME = re.compile(r"[a-z][a-z0-9-]{0,40}")
@@ -28,6 +43,18 @@ SECTIONS = (
     ("Constraints", "rules, style, limits, deadlines"),
     ("Expected output", "files in out/, commits, the return block"),
 )
+
+
+def show(argv: list[str], usages: list[str]) -> int:
+    """`team` alone: the start page; `team help`: every command."""
+    say("\n\n".join(usages) if argv else START_PAGE)
+    return 0
+
+
+def no_command(argv: list[str], commands: dict) -> str:
+    near = difflib.get_close_matches(argv[0], [name for name in commands if name != argv[0]], 2)
+    return (f"unknown command: {' '.join(argv)} (" + (f"did you mean {' or '.join(near)}? " if near else "")
+            + "see: team help)")
 
 
 def skills() -> list[str]:
