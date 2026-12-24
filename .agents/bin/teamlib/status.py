@@ -18,7 +18,7 @@ from teamlib.flow import FLOW_RUN, flow_line
 from teamlib import keyroute  # BARE_SAID, OAUTH_TOKEN, bare_claude by attribute: a main keyroute.py still loads
 from teamlib.keyroute import key_route, keys_on, where_served
 from teamlib.run import BOX, RESERVED, STORE, TEAM_SENDERS, reserved, shown
-from teamlib.usage import CLI_VERSION_SECONDS, egress_parent, version_cli, version_program
+from teamlib.usage import CLI_VERSION_SECONDS, egress_ech, egress_parent, version_cli, version_program
 
 # teamlib.signer plugs its doctor item in here, as teamlib.bwrap plugs into run.BOX: status imports no leaf module.
 DOCTOR: list = []
@@ -864,7 +864,7 @@ def do_doctor(rest: list[str]) -> int:
     ini = config()
     if rest not in ([], ["--clean"]):
         unknown(["doctor", *rest])
-    egress_parent(ini)  # an unreadable [egress] parent stops here, before any engine is asked
+    egress_parent(ini), egress_ech(ini)  # an unreadable [egress] parent or ech stops here, before any engine is asked
     return cmd_doctor(ini, clean=bool(rest))
 
 

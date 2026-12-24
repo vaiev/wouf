@@ -366,10 +366,39 @@ def egress_parent(ini) -> str:
     return f"{host}:{int(found.group(2))}" if host else ""
 
 
+# ---- [egress] ech ----
+# A human's exception, per host: the egress proxy (--ech) lets a ClientHello with an encrypted_client_hello extension
+# through when its visible server name is the CONNECT name. It opens no host. Only this config line sets it.
+ECH_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*", re.ASCII)
+
+
+def egress_ech(ini) -> list:
+    """[egress] ech as exact host names (comma or space separated; lower case, a trailing dot removed), empty when
+    unset; anything else stops the command here, before anything is staged: no .suffix, no address, no port, no
+    pattern, no URL."""
+    raw = get(ini, "egress", "ech")
+    hosts = [h.lower()[:-1] if h.endswith(".") else h.lower() for h in re.split(r"[\s,]+", raw) if h]
+    for host in hosts:
+        if len(host) > 253 or not ECH_HOST.fullmatch(host) or host.rsplit(".", 1)[-1][:1].isdigit():
+            die(f"[egress] ech in team/config.ini: {visible(host)!r} is not one host name (exact names only, comma "
+                "or space separated; no .suffix, no address, no port, no pattern, no URL)")
+    return list(dict.fromkeys(hosts))
+
+
+def proxy_options(egress: dict) -> list:
+    """The egress proxy's --parent and --ech arguments of a list egress_via filled; never the key proxy's --ech."""
+    parent = ["--parent", egress["parent"]] if egress.get("parent") else []
+    return parent + [arg for host in egress.get("ech", []) for arg in ("--ech", host)]
+
+
 def egress_via(ini) -> dict:
-    """What a proxy list gets for [egress] parent: {"parent": host:port} and one line that says so, or nothing."""
-    parent = egress_parent(ini)
+    """What a proxy list gets for [egress] parent and [egress] ech: {"parent": host:port, "ech": [host, ...]} for those
+    set, and one line for each that says so; nothing when neither is."""
+    parent, ech = egress_parent(ini), egress_ech(ini)
     if parent:
         say(f"team: egress: every public host is reached through the upstream proxy {parent} ([egress] parent); "
             "there is no direct connection beside it", err=True)
-    return {"parent": parent} if parent else {}
+    if ech:
+        say(f"team: egress: an encrypted_client_hello passes for {' '.join(ech)} ([egress] ech) when its visible "
+            "name is the host asked for; the name inside it is not seen", err=True)
+    return {**({"parent": parent} if parent else {}), **({"ech": ech} if ech else {})}

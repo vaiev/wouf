@@ -32,6 +32,7 @@ On start it prints `egress-proxy: listening on <bind>:<port>, <n> allowlist entr
 | `--allow HOST` | none | one allowlist entry, may repeat; added to the files |
 | `--private HOST:PORT` | none | one private pair that passes as it is, may repeat; see "Private pairs" |
 | `--parent HOST:PORT` | none | the one upstream HTTP proxy every allowed public request leaves through; see "An upstream proxy" |
+| `--ech HOST` | none | one host name whose ClientHello may carry `encrypted_client_hello`, may repeat; it opens no host; see "The server name of a tunnel" |
 | `--log FILE` | standard error | the request log, appended |
 | `--bind ADDR`, `--port N` | `127.0.0.1`, `3128` | where it listens |
 | `--max-conns N` | 64 | connections at once; more get `503` |
@@ -138,6 +139,7 @@ with the reason.
 | | the host is not on the allowlist | `403 not-allowed` |
 | | any address the name resolves to is not public: private, loopback, link-local (the `169.254` metadata address), CGNAT (`100.64/10`), multicast, broadcast, unspecified, reserved, documentation, IPv6 unique-local and site-local, IPv4-mapped, NAT64, 6to4 and Teredo forms of these | `403 address-…` |
 | | the name does not resolve, or no address answers | `502 resolve`, `502 upstream` |
+| the bytes after the `200` of a public `CONNECT host:443` | no TLS handshake record (`not-tls`); a ClientHello without `server_name` (`sni-missing`), with another name (`sni-mismatch`), with `encrypted_client_hello` for a host not named by `--ech` (`ech`), over 16 KiB, cut short or malformed (`hello`) | the tunnel is closed, logged `result=refused` with that reason |
 | `GET` / `HEAD http://host/…` | the same host rules, with port `80` instead of `443` | as above |
 | | the request has a body, user info in the URL, or is not an absolute `http://` URL | `400` |
 | any other method | always (`POST`, `PUT`, `DELETE`, `OPTIONS`, …) | `405 method` |
@@ -151,6 +153,33 @@ The name is resolved once, all its answers are checked, and the proxy connects t
 second lookup cannot rebind the name to an inner address. Plain HTTP is sent upstream as one request with
 `Connection: close`, without `Proxy-*` and hop-by-hop headers and with `Host` set from the URL; bytes the client
 sends after it are not forwarded.
+
+## The server name of a tunnel
+
+After the `200` of an allowed public `CONNECT host:443` the proxy reads the bot's TLS records up to one whole
+ClientHello (at most 16 KiB, inside the idle timeout) before any byte goes on to the destination or the parent. Its
+`server_name` must hold exactly one host name equal to the `CONNECT` host (ASCII, lower case, a trailing dot
+removed); then the bytes read go on and the relay runs, logged `reason=ok`. Anything else closes the tunnel with a
+reason of its own (the table above). A hello split over several records, or sent a byte at a time, reads the same.
+The proxy reads only the first ClientHello, so a second one sent after a HelloRetryRequest passes unread.
+A `--private` pair is not checked: it may carry plain HTTP to the team's own model server. With `--parent` the check
+runs the same, before a byte enters the parent's tunnel.
+
+An `encrypted_client_hello` extension (RFC 9849, code point `0xfe0d`) is refused (`ech`): the name the server acts
+on may be inside its encrypted part. An observer cannot tell a real one from a GREASE one (RFC 9849, sections 6.2
+and 10.10.4), so the proxy does not try. `--ech HOST` (`[egress] ech` in `team/config.ini`, empty by default) is a
+human's exception for one host: its ClientHello may carry the extension when its visible `server_name` is the
+`CONNECT` host, logged `reason=ok-ech`; a missing or other name is still refused (`sni-missing`, `sni-mismatch`) and
+every other check stays. The name is matched exactly, never through a `.suffix` entry, and it opens no host: a host
+that is not on the allowlist is refused `not-allowed`. For such a host the check shows the visible name only; the
+name the server acts on may be the encrypted one. That is a gap a human opens per host. An exact host name only:
+a `.suffix`, an address, a port, a pattern or a URL ends the start before anything listens.
+In the 2026-12-24 check, a full agy run needed ECH exceptions for `oauth2.googleapis.com`,
+`daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`.
+
+The proxy does not end TLS, so the request inside stays unseen: a front end that serves several tenants under one
+certificate can be asked there for another one by its `Host` header. The office's gateway or the key proxy closes
+that, not this check.
 
 ## Log
 
@@ -177,7 +206,8 @@ while the test records which checked address it was asked for.
 ## What it does not do
 
 - It does not stop a leak through an allowed host (a gist on an allowed code host); keep the lists short.
-- Over `CONNECT` it sees only the host and port, not the method or path; there is no TLS inspection.
+- Over `CONNECT` it sees only the host, the port and the ClientHello's visible server name, not the method, path or
+  `Host` header inside TLS; there is no TLS inspection.
 - It does not make the networks or the container (`team run`), and it holds no keys.
 
 ## Key proxy

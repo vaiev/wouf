@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "bin"))
 from teamlib import bwrap, engine, usage  # noqa: E402
 
 PROXY = HERE / "egress_proxy.py"
-from test_egress_proxy import PUBLIC_V4, FakeResolver, Upstream, read_head  # noqa: E402
+from test_egress_proxy import HELLO, PUBLIC_V4, FakeResolver, Upstream, echo, read_head  # noqa: E402
 
 LOOP = "127.0.0.1"
 INSIDE = ".".join(str(part) for part in (10, 1, 2, 3))  # built, so the leak scan reads no literal
@@ -226,25 +226,26 @@ class TunnelTest(ParentCase):
     def test_an_allowed_connect_goes_through_the_parent_and_the_name_is_never_resolved(self) -> None:
         sock, head = self.connect_to()
         self.assertEqual(head, b"HTTP/1.1 200 Connection established\r\n\r\n")  # none of the parent's headers
-        sock.sendall(b"hello through the tunnel")
-        self.assertEqual(sock.recv(4096), b"hello through the tunnel")
+        self.assertEqual(echo(sock, HELLO), HELLO)  # a tunnel opens with a ClientHello for its name (T-70)
+        self.assertEqual(echo(sock, b"hello through the tunnel"), b"hello through the tunnel")
         self.assertEqual(self.parent.heads, [b"CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443"])
         self.assertEqual(self.connected, [(LOOP, self.parent.port)])
         self.assertEqual(self.resolver.calls, [])
         sock.close()
-        self.assertRegex(self.log_line(), r"Z host=allowed\.example port=443 result=allowed reason=ok "
-                                          r"bytes_out=24 bytes_in=24$")
+        self.assertRegex(self.log_line(), rf"Z host=allowed\.example port=443 result=allowed reason=ok "
+                                          rf"bytes_out={len(HELLO) + 24} bytes_in={len(HELLO) + 24}$")
 
     def test_bytes_the_client_sent_with_its_connect_reach_the_parent_after_the_answer(self) -> None:
         target = "allowed.example:443"
-        sock, head = self.ask(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\nEARLYCLIENT".encode())
-        head, _, echo = head.partition(b"\r\n\r\n")  # the echo can arrive with the head
+        early = HELLO + b"EARLYCLIENT"
+        sock, head = self.ask(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode() + early)
+        head, _, back = head.partition(b"\r\n\r\n")  # the echo can arrive with the head
         self.assertEqual(head, b"HTTP/1.1 200 Connection established")
         sock.settimeout(3)
-        while len(echo) < 11:
-            echo += sock.recv(4096)
-        self.assertEqual(echo, b"EARLYCLIENT")
-        self.assertEqual(self.parent.after, b"EARLYCLIENT")
+        while len(back) < len(early):
+            back += sock.recv(4096)
+        self.assertEqual(back, early)
+        self.assertEqual(self.parent.after, early)
         self.assertEqual(len(self.parent.heads), 1)
 
 
@@ -257,8 +258,10 @@ class EarlyBytesTest(ParentCase):
         while len(got) < 44:
             got += sock.recv(4096)
         self.assertEqual(got, b"HTTP/1.1 200 Connection established\r\n\r\nEARLY")
+        self.assertEqual(echo(sock, HELLO), HELLO)
         sock.close()
-        self.assertRegex(self.log_line(), r"result=allowed reason=ok bytes_out=0 bytes_in=5$")
+        self.assertRegex(self.log_line(), rf"result=allowed reason=ok bytes_out={len(HELLO)} "
+                                          rf"bytes_in={len(HELLO) + 5}$")
 
 
 class RulesBeforeTheParentTest(ParentCase):
@@ -385,8 +388,7 @@ class InterimTest(ParentCase):
     def test_an_interim_answer_before_the_2xx_is_read_and_dropped(self) -> None:
         sock, head = self.connect_to()
         self.assertEqual(head, b"HTTP/1.1 200 Connection established\r\n\r\n")
-        sock.sendall(b"ping")
-        self.assertEqual(sock.recv(16), b"ping")
+        self.assertEqual(echo(sock, HELLO), HELLO)
 
 
 class InterimsTest(ParentCase):
@@ -521,8 +523,7 @@ class CommandLineTest(unittest.TestCase):
                 with socket.create_connection((LOOP, port), timeout=5) as sock:
                     sock.sendall(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\n")
                     self.assertEqual(read_head(sock), b"HTTP/1.1 200 Connection established\r\n\r\n")
-                    sock.sendall(b"ping")
-                    self.assertEqual(sock.recv(16), b"ping")
+                    self.assertEqual(echo(sock, HELLO), HELLO)
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)

@@ -10,13 +10,18 @@ import importlib
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
 
 import test_budget
+import test_egress_proxy as ept
+import test_egress_sni as sni
 import test_flow_parts
 import test_flow_steps
 from test_flow_parts import HEAD, gate, review, run, team_module
@@ -204,6 +209,54 @@ class EgressSummaryTest(unittest.TestCase):
         self.assertIsNone(self.ev.egress_summary(self.stage, CONTAINER)["log"])
         # A link swapped in after the check is not followed either.
         self.assertIsNone(self.ev.opened(self.stage / "egress.log"))
+
+
+class RefusedTunnelEvidenceTest(unittest.TestCase):
+    """A tunnel whose ClientHello names another host, none, or hides it (T-70) is a refusal in the record: written by
+    the real proxy, read through egress_summary, its host is not among the hosts and it counts in refused."""
+
+    def test_a_tunnel_refused_by_its_server_name_counts_as_refused(self) -> None:
+        ev = evidence_module()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stage, upstream = Path(tmp.name), ept.Upstream("echo")
+        self.addCleanup(upstream.close)
+        proxy = ept.ep.Proxy(
+            ept.ep.Allowlist(["api.example.com", "pypi.org", "cdn.example.com"]), log_path=str(stage / "egress.log"),
+            resolve=ept.FakeResolver({name: [ept.PUBLIC_V4] for name in ("api.example.com", "pypi.org",
+                                                                          "cdn.example.com")}),
+            connect=lambda family, sockaddr, timeout: socket.create_connection(("127.0.0.1", upstream.port), timeout),
+            idle_timeout=2.0)
+        proxy.bind("127.0.0.1", 0)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.close)
+        for host, hello in (("api.example.com", ept.client_hello("api.example.com")),
+                            ("pypi.org", ept.client_hello("other.example")),
+                            ("cdn.example.com", ept.client_hello(None)),
+                            ("api.example.com", sni.by_hand(sni.server_name(b"api.example.com"), sni.ech()))):
+            with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:
+                sock.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode() + hello)
+                got = b""
+                while True:  # the 200, then the echo of an allowed hello or the close of a refused one
+                    data = sock.recv(65536)
+                    if not data or len(got) + len(data) >= 39 + len(hello):
+                        break
+                    got += data
+        deadline = time.time() + 5
+        while time.time() < deadline and (stage / "egress.log").read_text(encoding="utf-8").count("\n") < 4:
+            time.sleep(0.02)  # the allowed line is written when its tunnel ends
+        log = (stage / "egress.log").read_text(encoding="utf-8")
+        self.assertEqual(log.count("\n"), 4, log)
+        for reason in ("sni-mismatch", "sni-missing", "ech"):
+            self.assertIn(f"result=refused reason={reason} ", log)
+        summary = ev.egress_summary(stage, CONTAINER)
+        self.assertEqual(summary["hosts"], ["api.example.com:443"])
+        self.assertEqual(summary["refused"], 3)
+        self.assertEqual(summary["log"], self.digest(stage))
+
+    @staticmethod
+    def digest(stage: Path) -> str:
+        return hashlib.sha256((stage / "egress.log").read_bytes()).hexdigest()
 
 
 class GateEvidenceTest(unittest.TestCase):

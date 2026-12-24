@@ -250,7 +250,10 @@ class DocsTest(unittest.TestCase):
         for words in ('### Your own list of destinations', '--egress-policy FILE', 'host NAME:PORT',
                       'private allowed', WITHIN, "the lead's own session is not in the record",
                       'A routed run names its route\'s host',
-                      'It does not show where a destination processes or stores what it receives'):
+                      'It does not show where a destination processes or stores what it receives',
+                      'The proxy compares the name of the connection request with the server name',
+                      'so it cannot see the request inside', 'A private pair is not checked',
+                      'there the check shows the visible name only'):
             self.assertIn(words, text)
 
 

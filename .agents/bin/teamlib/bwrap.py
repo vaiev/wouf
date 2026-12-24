@@ -361,6 +361,8 @@ def egress_stage(stage_dir: Path, keys: dict | None = None) -> dict:
     lists = {"allow": list(EGRESS[0]["allow"]), "private": egress_pairs(EGRESS[0].get("private", []), keys)}
     if EGRESS[0].get("parent"):  # [egress] parent: both proxies' sandboxes get it, run.json records it
         lists["parent"] = EGRESS[0]["parent"]
+    if EGRESS[0].get("ech"):  # [egress] ech: the egress proxy's alone, run.json records it
+        lists["ech"] = list(EGRESS[0]["ech"])
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
 
 
@@ -479,11 +481,12 @@ def proxy_args(spec: dict, program: str) -> list[str]:
     (--ca-file); both get [egress] parent, which never carries a private pair."""
     inside = BINDS["ctl"][0]
     parent = ["--parent", spec["bwrap_egress"]["parent"]] if spec["bwrap_egress"].get("parent") else []
+    ech = [arg for host in spec["bwrap_egress"].get("ech", []) for arg in ("--ech", host)]  # the egress proxy's
     if program == KEY_PROGRAM:
         return ["--key-unix", f"{inside}/{KEY_SOCKET}", *key_args(KEY_PROXY[0], inside), *parent]
     allow = [arg for host in spec["bwrap_egress"]["allow"] for arg in ("--allow", host)]
     allow += [arg for pair in spec["bwrap_egress"].get("private", []) for arg in ("--private", pair)]
-    return ["--unix", f"{inside}/{SOCKET}", *allow, *parent]
+    return ["--unix", f"{inside}/{SOCKET}", *allow, *parent, *ech]
 
 
 def key_args(proxy: dict, inside: str) -> list[str]:

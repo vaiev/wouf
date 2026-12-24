@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """An egress allowlist proxy for bot containers: HTTP CONNECT to port 443 and plain GET/HEAD to port 80, only for
-host names on an allowlist, and only to public addresses. One narrow exception: --private HOST:PORT names a
+host names on an allowlist, and only to public addresses; a tunnel's first bytes must be a TLS ClientHello whose
+server name is the CONNECT name. One narrow exception: --private HOST:PORT names a
 literal loopback or private address (or the container host alias) and one port that pass as they are, for a model
 server on the host. Standard library only, Python 3.9+.
 
@@ -222,6 +223,113 @@ class Refuse(Exception):
         self.status, self.reason = status, reason
 
 
+# The server name of a tunnel: the ClientHello's layout is RFC 8446 section 4.1.2, server_name RFC 6066 section 3,
+# encrypted_client_hello (code point 0xfe0d) RFC 9849, "TLS Encrypted Client Hello". The bytes are the bot's and
+# hostile: every length is checked against the bytes at hand, nothing is allocated from one, and an odd message is
+# a refusal (a reason), never an exception.
+MAX_HELLO = 16384  # bytes of records the proxy reads for one ClientHello, headers included
+SERVER_NAME = 0  # RFC 6066 section 3
+ENCRYPTED_CLIENT_HELLO = 0xFE0D  # RFC 9849 "TLS Encrypted Client Hello", section 5: encrypted_client_hello (65037)
+
+
+def _after(data: bytes, pos: int, size: int) -> int:
+    """The end of the vector at `pos` whose length takes `size` bytes; -1 when it runs past `data`."""
+    if pos < 0 or pos + size > len(data):
+        return -1
+    end = pos + size + int.from_bytes(data[pos:pos + size], "big")
+    return end if end <= len(data) else -1
+
+
+def _vector(data: bytes, pos: int, size: int, low: int, high: int, step: int = 1) -> int:
+    """_after for a vector whose length must lie in low..high and be a multiple of `step`; -1 when it does not."""
+    end = _after(data, pos, size)
+    length = end - pos - size
+    return end if end >= 0 and low <= length <= high and length % step == 0 else -1
+
+
+def _extensions(block: bytes) -> Optional[dict]:
+    """{type: data} of an extensions block; None when a length runs past it or a type comes twice."""
+    found, pos = {}, 0
+    while pos < len(block):
+        end = _after(block, pos + 2, 2)
+        kind = int.from_bytes(block[pos:pos + 2], "big")
+        if end < 0 or kind in found:
+            return None
+        found[kind], pos = block[pos + 4:end], end
+    return found
+
+
+def _name_refusal(data: bytes, host: str) -> Optional[str]:
+    """server_name's ServerNameList must hold exactly one host_name (type 0), equal to the CONNECT host."""
+    if _after(data, 0, 2) != len(data):
+        return "hello"
+    names, pos = [], 2
+    while pos < len(data):
+        end = _after(data, pos + 1, 2)
+        if end < 0:
+            return "hello"
+        names.append((data[pos], data[pos + 3:end]))
+        pos = end
+    if not names:
+        return "sni-missing"
+    if len(names) != 1 or names[0][0] != 0:
+        return "sni-mismatch"
+    try:
+        name = names[0][1].decode("ascii")
+    except UnicodeDecodeError:
+        return "sni-mismatch"
+    return None if normalize(name) == normalize(host) else "sni-mismatch"
+
+
+def hello_verdict(body: bytes, host: str, ech: bool = False) -> str:
+    """`ok` when a ClientHello's body (after its 4-byte handshake header) names `host` and no other, `ok-ech` when it
+    does and carries an encrypted_client_hello extension that `ech` lets through ([egress] ech, a human's exception:
+    the proxy cannot tell what the encrypted part holds, it checks the visible name only); else the reason: `ech`,
+    `sni-missing`, `sni-mismatch`, or `hello` for a body whose lengths do not add up."""
+    pos = _vector(body, 34, 1, 0, 32)  # legacy_version (2) and random (32), then legacy_session_id<0..32>
+    pos = _vector(body, pos, 2, 2, 65534, 2)  # cipher_suites<2..2^16-2>, two bytes a suite
+    pos = _vector(body, pos, 1, 1, 255)  # legacy_compression_methods<1..2^8-1>
+    if pos == len(body):
+        return "sni-missing"  # no extensions block at all
+    if pos < 0 or _after(body, pos, 2) != len(body):
+        return "hello"
+    found = _extensions(body[pos + 2:])
+    if found is None:
+        return "hello"
+    carried = ENCRYPTED_CLIENT_HELLO in found
+    if carried and not ech:
+        return "ech"  # the name the server acts on may be inside the encrypted part
+    if SERVER_NAME not in found:
+        return "sni-missing"
+    return _name_refusal(found[SERVER_NAME], host) or ("ok-ech" if carried else "ok")
+
+
+def hello_refusal(body: bytes, host: str, ech: bool = False) -> Optional[str]:
+    """hello_verdict as a refusal: None for `ok` and `ok-ech`, else the reason."""
+    verdict = hello_verdict(body, host, ech)
+    return None if verdict in ("ok", "ok-ech") else verdict
+
+
+def _wanted(message: bytes) -> int:
+    """How much of the first handshake message to read: its 4-byte header (msg_type, 3-byte length), then all of
+    it; -1 once the header shows no ClientHello (msg_type 1) or one past MAX_HELLO."""
+    if len(message) < 4:
+        return 4
+    size = 4 + int.from_bytes(message[1:4], "big")
+    return size if message[0] == 1 and size <= MAX_HELLO else -1
+
+
+def _record_refusal(header: bytes, first: bool, used: int) -> Optional[str]:
+    """A record header before the ClientHello is whole: a handshake record (22) of version 3.x, 1 to 2^14 bytes
+    long, inside MAX_HELLO. A first record of another kind is no TLS (`not-tls`), any other fault `hello`."""
+    if header[0] != 22 or header[1] != 3:
+        return "not-tls" if first else "hello"
+    length = int.from_bytes(header[3:5], "big")
+    if not 0 < length <= 16384 or used + 5 + length > MAX_HELLO:
+        return "hello"
+    return None
+
+
 def listen_tcp(host: str, port: int) -> socket.socket:
     host = "" if host == "*" else host
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -267,8 +375,9 @@ class Proxy:
     def __init__(self, allowlist: Allowlist, log_path: Optional[str] = None, resolve: Callable = socket.getaddrinfo,
                  connect: Callable = default_connect, idle_timeout: float = 60.0, connect_timeout: float = 10.0,
                  max_conns: int = 64, max_line: int = 8192, max_header: int = 32768, max_headers: int = 100,
-                 private: Optional[Private] = None, parent: Optional[tuple] = None):
+                 private: Optional[Private] = None, parent: Optional[tuple] = None, ech: Iterable[str] = ()):
         self.allowlist, self.resolve, self.connect, self.parent = allowlist, resolve, connect, parent
+        self.ech = frozenset(normalize(host) for host in ech)  # --ech: exact names, never a suffix
         self.private = private or Private()
         self.idle_timeout, self.connect_timeout = idle_timeout, connect_timeout
         self.max_conns, self.max_line, self.max_header, self.max_headers = max_conns, max_line, max_header, max_headers
@@ -557,13 +666,61 @@ class Proxy:
         else:
             upstream, early = self._dial(host, int(port) if private else 443, private), b""
             opened.append(upstream)
-        rec.update(result="allowed", reason="private" if private else "ok")
+        if private:  # the team's own server: it may speak plain HTTP, so its first bytes are not read
+            rec.update(result="allowed", reason="private")
         conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + early)
         rec["in"] += len(early)
+        if not private:
+            rest, verdict = self._client_hello(conn, host, rest)  # nothing of the bot goes on before the check
+            rec.update(result="allowed", reason=verdict)
         if rest:
             upstream.sendall(rest)
             rec["out"] += len(rest)
         self._relay(conn, upstream, rec, both=True)
+
+    def _client_hello(self, conn: socket.socket, host: str, buf: bytes) -> tuple[bytes, str]:
+        """The bot's first bytes in a public tunnel: its records up to one whole ClientHello, at most MAX_HELLO
+        bytes inside the idle timeout, read never past the record that completes it (what came with the CONNECT is
+        kept whole). Returns every byte read and `ok` or `ok-ech` (hello_verdict) when the hello's server name is
+        `host`; else Refuse, no answer (the 200 is sent), and the tunnel is closed."""
+        deadline, pos, message = time.monotonic() + self.idle_timeout, 0, b""
+        buf = self._fill(conn, buf, 1, deadline)
+        if buf[0] != 22:
+            raise Refuse(0, "not-tls")  # the first byte already shows it: no handshake record follows
+        while len(message) < _wanted(message):
+            if pos + 5 > MAX_HELLO:
+                raise Refuse(0, "hello")  # the next record header alone would pass the cap: it is not read
+            buf = self._fill(conn, buf, pos + 5, deadline)
+            reason = _record_refusal(buf[pos:pos + 5], pos == 0, pos)
+            if reason:
+                raise Refuse(0, reason)
+            end = pos + 5 + int.from_bytes(buf[pos + 3:pos + 5], "big")
+            buf = self._fill(conn, buf, end, deadline)
+            message, pos = message + buf[pos + 5:end], end
+        if _wanted(message) < 0:
+            raise Refuse(0, "hello")  # no ClientHello, or one past the cap: refused before it is read whole
+        verdict = hello_verdict(message[4:_wanted(message)], host, normalize(host) in self.ech)
+        if verdict not in ("ok", "ok-ech"):
+            raise Refuse(0, verdict)
+        return buf, verdict
+
+    def _fill(self, conn: socket.socket, buf: bytes, size: int, deadline: float) -> bytes:
+        """`buf` grown to at least `size` bytes, receiving no more than it lacks; a close, reset or the deadline
+        before that is a hello cut short."""
+        try:
+            while len(buf) < size:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise Refuse(0, "hello")
+                conn.settimeout(left)
+                data = conn.recv(size - len(buf))
+                if not data:
+                    raise Refuse(0, "hello")
+                buf += data
+            conn.settimeout(self.idle_timeout)
+        except OSError:
+            raise Refuse(0, "hello") from None
+        return buf
 
     def _http_upstream(self, host: str, port: str, private: bool, opened: list) -> tuple:
         """(the connection a plain request goes to, what its request line starts with): the host itself and the
@@ -776,6 +933,17 @@ def parent_of(raw: Optional[str]) -> Optional[tuple]:
         raise SystemExit(2) from None
 
 
+def ech_of(raw: list) -> list:
+    """--ech as host names (lower case, no trailing dot); a value that is not one host name ends the start, before
+    anything listens: no .suffix, no address, no port, no pattern, no URL, no list."""
+    for host in raw:
+        if host.startswith(".") or not is_hostname(host):
+            print(f"egress-proxy: --ech: {host!r} is not one host name (no .suffix, address, port, pattern or URL)",
+                  file=sys.stderr)
+            raise SystemExit(2)
+    return list(dict.fromkeys(normalize(host) for host in raw))
+
+
 def run_proxy(args) -> int:
     try:
         allowlist = Allowlist.load(args.allow_file, args.allow)
@@ -787,8 +955,8 @@ def run_proxy(args) -> int:
     except ValueError as error:
         print(f"egress-proxy: {error}", file=sys.stderr)
         return 2
-    parent = parent_of(args.parent)
-    proxy = Proxy(allowlist, parent=parent, log_path=args.log, idle_timeout=args.idle_timeout, connect_timeout=args.connect_timeout,
+    parent, ech = parent_of(args.parent), ech_of(args.ech)
+    proxy = Proxy(allowlist, parent=parent, ech=ech, log_path=args.log, idle_timeout=args.idle_timeout, connect_timeout=args.connect_timeout,
                   max_conns=args.max_conns, max_line=args.max_line, max_header=args.max_header, private=private)
     if args.unix:
         try:
@@ -802,6 +970,7 @@ def run_proxy(args) -> int:
         where = f"{args.bind}:{proxy.port}"
     pairs = f", {len(private.pairs)} private pairs" if private.pairs else ""
     pairs += f", parent {parent[0]}:{parent[1]}" if parent else ""
+    pairs += f", ech {' '.join(ech)}" if ech else ""
     return serve(proxy, f"listening on {where}, {len(allowlist.entries)} allowlist entries{pairs}")
 
 
@@ -820,6 +989,10 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--parent", metavar="HOST:PORT",
                         help="the one upstream HTTP proxy every allowed public request leaves through (no direct "
                              "dial then, and no fallback); a private pair is still dialled directly")
+    parser.add_argument("--ech", action="append", default=[], metavar="HOST",
+                        help="a host name whose ClientHello may carry an encrypted_client_hello extension when its "
+                             "visible server name is the CONNECT name (a human's exception, [egress] ech); it opens "
+                             "no host, may repeat")
     parser.add_argument("--log", help="log file, appended (default standard error)")
     parser.add_argument("--idle-timeout", type=float, default=60.0)
     parser.add_argument("--connect-timeout", type=float, default=10.0)

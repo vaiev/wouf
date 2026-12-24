@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,23 @@ REFUSED = {
 }
 
 
+def client_hello(name: str | None = "allowed.example") -> bytes:
+    """The first bytes a real TLS client sends: its ClientHello records, made in memory by the standard library's
+    ssl module (no socket, no server). With name None the hello carries no server_name extension."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = context.wrap_bio(incoming, outgoing, server_hostname=name)
+    try:
+        client.do_handshake()
+    except ssl.SSLWantReadError:
+        pass  # it waits for the server's answer: the hello is written
+    return outgoing.read()
+
+
+HELLO = client_hello()  # a tunnel to allowed.example opens with it, as a real client's would
+
+
 class FakeResolver:
     """Answers names from a table and counts lookups; an unknown name fails as NXDOMAIN would."""
 
@@ -109,6 +127,7 @@ class Upstream:
                     data = conn.recv(4096)
                     if not data:
                         return
+                    self.received += data
                     conn.sendall(data)
             buf = b""
             while b"\r\n\r\n" not in buf:
@@ -199,6 +218,18 @@ class ProxyCase(unittest.TestCase):
         return self.log_path.read_text(encoding="utf-8").splitlines() if self.log_path.exists() else []
 
 
+def echo(sock: socket.socket, data: bytes) -> bytes:
+    """Send `data` into an echo tunnel and read as many bytes back (fewer when the tunnel closes)."""
+    sock.sendall(data)
+    got = b""
+    while len(got) < len(data):
+        part = sock.recv(len(data) - len(got))
+        if not part:
+            break
+        got += part
+    return got
+
+
 def read_head(sock: socket.socket) -> bytes:
     buf = b""
     try:
@@ -269,23 +300,25 @@ class ConnectTest(ProxyCase):
     def test_an_allowed_host_tunnels_to_the_checked_address(self):
         sock, head = self.request(b"CONNECT allowed.example:443 HTTP/1.1\r\nHost: allowed.example:443\r\n\r\n")
         self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
-        sock.sendall(b"ping")
-        self.assertEqual(sock.recv(4), b"ping")
+        self.assertEqual(echo(sock, HELLO), HELLO)  # a tunnel opens with the bot's ClientHello for the name (T-70)
+        self.assertEqual(echo(sock, b"ping"), b"ping")
         sock.close()
         self.assertEqual(self.connected, [PUBLIC_V4])
         line = self.log_lines()[0]
         self.assertIn("host=allowed.example port=443 result=allowed reason=ok", line)
-        self.assertIn("bytes_out=4 bytes_in=4", line)
+        self.assertIn(f"bytes_out={len(HELLO) + 4} bytes_in={len(HELLO) + 4}", line)
 
     def test_bytes_sent_with_the_connect_are_forwarded(self):
         sock = self.client()
-        sock.sendall(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\nearly")
+        sock.sendall(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\n" + HELLO + b"early")
         head = read_head(sock)
         self.assertTrue(head.startswith(b"HTTP/1.1 200"))
         echoed = head.split(b"\r\n\r\n", 1)[1]
-        while len(echoed) < 5:
-            echoed += sock.recv(5 - len(echoed))
-        self.assertEqual(echoed, b"early")
+        while len(echoed) < len(HELLO) + 5:
+            data = sock.recv(len(HELLO) + 5 - len(echoed))
+            self.assertTrue(data, "the tunnel closed early")
+            echoed += data
+        self.assertEqual(echoed, HELLO + b"early")
 
     def test_suffix_and_exact_entries_through_the_proxy(self):
         self.assertEqual(self.connect_status("files.pypi.org:443"), 200)
@@ -694,9 +727,11 @@ class LimitsTest(ProxyCase):
     def test_an_idle_tunnel_is_closed(self):
         sock, head = self.request(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\n")
         self.assertTrue(head.startswith(b"HTTP/1.1 200"))
+        self.assertEqual(echo(sock, HELLO), HELLO)
         started = time.time()
         self.assertEqual(sock.recv(1), b"")
         self.assertLess(time.time() - started, 3)
+        self.assertIn("result=allowed reason=ok", self.log_lines()[0])
 
     def test_garbage_and_silence_do_not_stop_the_proxy(self):
         silent = self.client()
@@ -744,12 +779,12 @@ class UnixSocketTest(UnixCase):
     def test_an_allowed_host_tunnels_through_the_unix_socket(self):
         sock, head = self.request(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\n")
         self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
-        sock.sendall(b"ping")
-        self.assertEqual(sock.recv(4), b"ping")
+        self.assertEqual(echo(sock, HELLO), HELLO)
+        self.assertEqual(echo(sock, b"ping"), b"ping")
         sock.close()
         self.assertEqual(self.connected, [PUBLIC_V4])
-        self.assertIn("host=allowed.example port=443 result=allowed reason=ok bytes_out=4 bytes_in=4",
-                      self.log_lines()[0])
+        self.assertIn(f"host=allowed.example port=443 result=allowed reason=ok bytes_out={len(HELLO) + 4} "
+                      f"bytes_in={len(HELLO) + 4}", self.log_lines()[0])
 
     def test_an_ip_literal_or_unlisted_host_is_refused(self):
         self.assertEqual(self.connect_status(PUBLIC_V4 + ":443"), 403)
@@ -787,11 +822,11 @@ class RelayTest(UnixCase):
         sock = self.tcp_client()
         sock.sendall(b"CONNECT allowed.example:443 HTTP/1.1\r\n\r\n")
         self.assertTrue(read_head(sock).startswith(b"HTTP/1.1 200"))
-        sock.sendall(b"ping")
-        self.assertEqual(sock.recv(4), b"ping")
+        self.assertEqual(echo(sock, HELLO), HELLO)
+        self.assertEqual(echo(sock, b"ping"), b"ping")
         sock.close()
-        self.assertIn("host=allowed.example port=443 result=allowed reason=ok bytes_out=4 bytes_in=4",
-                      self.log_lines()[0])
+        self.assertIn(f"host=allowed.example port=443 result=allowed reason=ok bytes_out={len(HELLO) + 4} "
+                      f"bytes_in={len(HELLO) + 4}", self.log_lines()[0])
         refused = self.tcp_client()
         refused.sendall(b"CONNECT unlisted.example:443 HTTP/1.1\r\n\r\n")
         self.assertTrue(read_head(refused).startswith(b"HTTP/1.1 403"))

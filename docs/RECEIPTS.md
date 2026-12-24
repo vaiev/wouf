@@ -672,8 +672,14 @@ What the check shows, and what it does not:
 - A destination is a name and a port. It does not show where a destination processes or stores what it receives,
   which model answered there, under which account or contract the run spoke to it, or what was sent. A host that
   several services share (a cloud front end, a code host, a package index) is one entry: approving it approves
-  everything behind that name. The proxy takes the name from the connection request and does not compare it with
-  the name inside the encrypted connection.
+  everything behind that name. The proxy compares the name of the connection request with the server name the
+  bot's TLS handshake opens with, and closes a tunnel whose handshake names another host, names none, hides it
+  (Encrypted Client Hello) or is no TLS: such a tunnel is a refusal, never a host of the record. For a host a human
+  named in `[egress] ech` a hidden name passes when the visible one is right (logged `ok-ech`, a host of the
+  record): there the check shows the visible name only. It does not end
+  TLS, so it cannot see the request inside: a front end that serves several services under one certificate can be
+  asked there for another of them (by its `Host` header). The office's own gateway, or the key proxy for the model
+  host, is what sees that. A private pair is not checked: it may carry plain HTTP.
 - A run that kept its own model key can use that key, or another one, on any listed host. With `[egress] keys =
   proxy` the bot holds no model key and the model host is reachable through the key proxy alone; the record then
   names the route's host. The attestation does not yet say which of the two a run was.

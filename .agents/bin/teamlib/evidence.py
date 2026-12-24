@@ -131,9 +131,9 @@ def private_pair(host: str) -> str | None:
 def egress_summary(stage: Path, spec: dict) -> dict:
     """A run's egress (SPEC 2.1 runs[].egress): {mode, log, hosts, private, refused}. Only a proxy run reads its log,
     the egress.log the lead collected into the run folder, never the bot's output: hosts are the sorted host:port
-    pairs the proxy allowed with reason=ok, private counts its reason=private lines, refused its refusals. A refused
+    pairs the proxy allowed with reason=ok or ok-ech, private counts its reason=private lines, refused its refusals. A refused
     host is a name a bot chose: it is counted, never kept. log is the sha256 (64 lower-case hex) of the egress.log
-    bytes, read in the same single pass, when the log is complete: every allowed reason=ok line names a host and
+    bytes, read in the same single pass, when the log is complete: every allowed reason=ok or ok-ech line names a host and
     port. An allowed line whose host:port is no host name and port (masked, or not the proxy's LOGGABLE) is never
     kept nor replaced; it makes log "unknown", as the log does not name every public host the run reached (so no
     sovereign flag rests on it); so does a line longer than LINE_MAX, which is never held. log is null (None)
@@ -161,11 +161,11 @@ def egress_summary(stage: Path, spec: dict) -> dict:
             summary["refused"] += 1
         elif reason == "private":  # the same for a private connection
             summary["private"] += 1
-        elif result == "allowed" and reason == "ok" and not named:
+        elif result == "allowed" and reason in ("ok", "ok-ech") and not named:  # ok-ech: [egress] ech, counted as ok
             whole = False
         elif not LOGGABLE.fullmatch(host):
             continue
-        elif reason == "ok":
+        elif reason in ("ok", "ok-ech"):
             hosts.add(f"{host}:{port}")
     summary.update(log=digest.hexdigest() if whole else UNKNOWN, hosts=sorted(hosts))
     return summary
