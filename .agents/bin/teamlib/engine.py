@@ -378,11 +378,14 @@ def box_ready(spec: dict, fresh: bool) -> None:
             stamp_clear()
             box_ready(spec, True)
 
+# The container's first line: without a trap its first process ignores TERM, so a stop before the agent CLI started
+# was lost and the kill took the results. With it the launch line starts a stand-in that ends with 143 (run.py).
+STOP_EARLY = "trap 'set -- sh -c \"exit 143\"' TERM\n"
 def box_command(spec: dict) -> list[str]:
     proxy = [a for v in EGRESS_ENV for a in ("-e", f"{v}={EGRESS_ENV[v]}")] if spec.get("egress") else []
     create = ["-i", "--name", spec["container"], *spec["run_labels"], *HARDEN, *proxy, "--network", spec["network"],
               "--cpus", spec["cpus"], "--memory", spec["memory"], "-v", f"{spec['storage']}:/bot", spec["image"],
-              "sh", "-c", spec["script"], "sh", *spec["argv"]]
+              "sh", "-c", STOP_EARLY + spec["script"], "sh", *spec["argv"]]
     return shell(at := spec["where"], START, [at["engine"], spec["container"], spec["image"], spec["storage"], *create])
 
 def inbound(stage: Path, pack: Path, bundle: bool) -> list[tuple[Path, str]]:

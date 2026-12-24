@@ -44,7 +44,9 @@ PEM = "\n".join(PEM_LINES)
 LEAKED = (AWS, GITHUB_UNDERSCORE, SLACK_WORKFLOW, *PEM_BODY, "PRIVATE KEY")
 
 # Stands in for an agent CLI: shows what it can see, uses the key, writes a result, commits, returns a block.
+# Asked for its version (the run script's version step, in a box) it prints one and does nothing else, as a CLI does.
 FAKE_CLI = """#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake 1.0.0"; exit 0; fi
 echo "key length ${#ALPHA_KEY}"
 echo "key value $ALPHA_KEY"
 echo "nested ${CLAUDECODE:-no}"

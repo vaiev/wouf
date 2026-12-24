@@ -145,6 +145,12 @@ BODY = (
      'never named it: such a run had an empty host list and its attestation could carry `flags.sovereign`. '
      "Where `run.json` does not name the route's host, the log is no digest (`unknown`, or `null` without a "
      'log file), so no flag rests on it. The format of the attestation is unchanged (T-58)'),
+    ('- A `team bot stop` that reaches a container before the agent CLI has started is no longer lost. '
+     'Since 0.2.5 the run script asks the CLI for its version first and had no answer to a stop during that '
+     "step (up to 12 seconds): the CLI started all the same, and the engine's kill 20 seconds later took "
+     'the partial results with it. The script now takes the stop once that step has ended, does not start '
+     "the CLI and hands back what is there. No test of the development repository's own runner showed it: "
+     "its container tests run on GitHub's runners only, where they had failed since 0.2.5 (T-78)"),
     '',
     '### Known limits',
     '',

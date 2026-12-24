@@ -14,6 +14,8 @@ import importlib
 import io
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -195,6 +197,35 @@ class Step(unittest.TestCase):
         self.assertEqual(runlib.cli_version_step("tool", ""), runlib.cli_version_step("tool"))
         self.assertEqual(runlib.cli_version_steps(True, "tool -p x", ""), runlib.cli_version_steps(True, "tool -p x"))
         self.assertEqual(runlib.cli_version_steps(False, "tool -p x", "1.2.3"), [])  # a host run has no step
+
+    def test_a_stop_before_the_agent_cli_starts_never_starts_it(self) -> None:
+        """The container's first process ignores TERM while it has no trap: a stop before the agent CLI started was
+        lost, the CLI started, and the engine's kill 20 seconds later took the results with it. The engine puts
+        STOP_EARLY before the run script: the script runs on, and its launch line starts a stand-in that ends 143."""
+        spec = {"container": "c", "run_labels": [], "network": "n", "cpus": "1", "memory": "1g", "storage": "s",
+                "image": "i", "script": "SCRIPT", "argv": ["cli", "a b"], "where": {"engine": "docker"}}
+        words = runlib.box_command(spec)
+        self.assertEqual([word for word in words if "SCRIPT" in word], [engine.STOP_EARLY + "SCRIPT"])
+        source = (ROOT / ".agents/bin/teamlib/run.py").read_text(encoding="utf-8")
+        launch = ['"$@" </dev/null &', "p=$!", "trap 'kill -TERM \"$p\" 2>/dev/null' TERM"]  # run.py's own lines
+        self.assertIn(", ".join(json.dumps(line) for line in launch), source, "the launch lines as run.py has them")
+        for shell in ("sh", "dash", "bash"):
+            if not shutil.which(shell):
+                continue
+            for stopped in (True, False):
+                with self.subTest(shell=shell, stopped=stopped):
+                    with tempfile.TemporaryDirectory() as tmp:  # the script goes on once the file `go` is there
+                        script = engine.STOP_EARLY + "\n".join([
+                            "set -e", f"echo ready; while [ ! -e {tmp}/go ]; do sleep 0.1; done", "set +e", *launch,
+                            'wait "$p"; code=$?', 'echo "code=$code"'])
+                        run = subprocess.Popen([shell, "-c", script, "sh", "sh", "-c", "echo STARTED"],
+                                               stdout=subprocess.PIPE, text=True)
+                        self.assertEqual(run.stdout.readline(), "ready\n")
+                        if stopped:
+                            run.send_signal(signal.SIGTERM)
+                        Path(tmp, "go").touch()
+                        rest = run.communicate(timeout=60)[0].split()
+                    self.assertEqual(rest, ["code=143"] if stopped else ["STARTED", "code=0"])
 
     def test_a_pin_that_is_no_version_never_reaches_the_script(self) -> None:
         for bad in ("1' ; id ; '", "1*", "unknown"):
