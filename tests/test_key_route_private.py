@@ -182,6 +182,14 @@ class StartArgumentsTest(PrivateRouteCase):
         self.assertEqual(lines["ANTHROPIC_BASE_URL"], "http://127.0.0.1:8080/gateway", "the bot reaches the key proxy")
         self.assertTrue(lines["ANTHROPIC_API_KEY"].startswith("wouf-dummy-"), "and holds the dummy only")
 
+    def test_the_run_start_says_the_pair_is_reached_through_the_key_proxy_alone(self) -> None:
+        result, err = self.drive(seam=False, tamper={"launch": True})
+        self.assertNotIn("exit", result, err)
+        line = next(line for line in err.splitlines() if "private host:port of this run" in line)
+        through, _, rest = line.partition("; the proxy lets exactly these through")
+        self.assertTrue(through.endswith(f": {OTHER}"), line)
+        self.assertIn(f"{GATEWAY} is reached through the key proxy alone (this run's key route)", rest)
+
     def test_a_public_route_passes_no_pair_to_the_key_proxy(self) -> None:
         self.p.config.write_text(self.p.config.read_text().replace(route_line(GATEWAY), ""))
         _, argvs = self.launched()
@@ -277,6 +285,8 @@ class KeyCaTest(PrivateRouteCase):
                 self.p.config.write_text(config + f"key_ca = {name}\n")
                 line = self.refusal("[egress] key_ca")
                 self.assertIn("a bot can write", line)
+                self.assertIn("the logs its records go to", line)  # the wording of attest_cli's WordingTest
+                self.assertNotIn("receipt", line)
 
     def test_a_key_ca_for_a_public_route_is_not_used(self) -> None:
         (self.p.root / "tools" / "gateway-ca.pem").write_text(self.PEM)

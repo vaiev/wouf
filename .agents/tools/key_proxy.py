@@ -304,16 +304,29 @@ def tls_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
     if hasattr(context, "keylog_filename"):
         context.keylog_filename = None
     if ca_file:
-        with open(ca_file, encoding="ascii") as handle:
-            text = handle.read()
-        # Every PEM block counts, whatever its label: OpenSSL also loads X509 CERTIFICATE and TRUSTED CERTIFICATE.
-        before = context.cert_store_stats()["x509_ca"]
-        if text.count("-----BEGIN ") != 1 or text.count("-----BEGIN CERTIFICATE-----") != 1:
-            raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
-        context.load_verify_locations(cadata=text)
-        if context.cert_store_stats()["x509_ca"] != before + 1:
-            raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
+        context.load_verify_locations(cadata=one_ca(ca_file))
     return context
+
+
+def one_ca(ca_file: str) -> bytes:
+    """The DER bytes of the one CA certificate in ca_file, counted in its one PEM block and not in the context's
+    store (where a CA the system already holds adds nothing). Every PEM block counts, whatever its label: OpenSSL
+    also loads X509 CERTIFICATE and TRUSTED CERTIFICATE."""
+    with open(ca_file, encoding="ascii") as handle:
+        text = handle.read()
+    begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
+    start, stop = text.find(begin), text.find(end)
+    if text.count("-----BEGIN ") != 1 or text.count(begin) != 1 or text.count(end) != 1 or stop < start:
+        raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
+    der = ssl.PEM_cert_to_DER_cert(text[start:stop + len(end)])
+    alone = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # an empty store: the block's own certificates only
+    alone.load_verify_locations(cadata=der)
+    stats = alone.cert_store_stats()
+    if stats["x509"] != 1:
+        raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
+    if stats["x509_ca"] != 1:
+        raise ValueError(f"--ca-file: {ca_file} holds a certificate that is no CA")
+    return der
 
 
 def read_keys(stream, limit: int = 64) -> dict:

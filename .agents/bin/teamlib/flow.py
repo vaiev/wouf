@@ -395,8 +395,7 @@ def prepare_egress(ini, o: dict, decl: dict, current: str, runner: str) -> dict:
     allow = own + [h for h in extra if h not in own]
     say(f"team: egress: the list of this run ({runner}): {' '.join(allow) or 'nothing but the proxy'}", err=True)
     if private:  # every run that uses the exception says so at start
-        say(f"team: egress: private host:port of this run ({runner}): {' '.join(private)}; the proxy lets exactly "
-            "these through ([egress] private) and refuses every other private address", err=True)
+        say(keyroute.private_said(ini, runner, private, routed), err=True)
     source = egress_proxy_file(ini)
     if source is None:
         die(f"network = egress needs the egress proxy ({egress_proxy_said(ini)} is not a regular file in this "

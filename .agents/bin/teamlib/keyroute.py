@@ -258,6 +258,17 @@ def routed(ini, runner: str) -> bool:
     return keys_on(ini) and not uses_login(ini, runner) and key_route(ini, runner) is not None
 
 
+def private_said(ini, runner: str, private: list, is_routed: bool) -> str:
+    """The run-start line of [egress] private: the pairs the egress proxy lets through, and apart from them the pair
+    of this run's private key route, which only the key proxy reaches (teamlib.bwrap.egress_pairs)."""
+    route = key_route(ini, runner) if is_routed else None
+    pair = route["host"] if route and is_private(route) else None
+    through = " ".join(p for p in private if p != pair) or "none"
+    alone = f"; {pair} is reached through the key proxy alone (this run's key route)" if pair else ""
+    return (f"team: egress: private host:port of this run ({runner}): {through}; the proxy lets exactly these "
+            f"through ([egress] private) and refuses every other private address{alone}")
+
+
 def served_first(ini, current: str, pick) -> None:
     """With the switch on, where_served before bwrap's own checks: a team that asked for the proxy gets its reason.
     pick() names the runner; it is called only with the switch on, so with it off the checks keep main's order."""
@@ -343,14 +354,14 @@ def key_ca(ini, runner: str) -> str:
                        "link or .. is followed)")
     if path and bot_written(path):
         refuse(runner, f"has [egress] key_ca {visible(written)!r}, a file where a bot can write (its box, inbox, "
-                       "outbox, out/ or the logs its receipts go to); keep the gateway's CA outside .agents/team/env "
+                       "outbox, out/ or the logs its records go to); keep the gateway's CA outside .agents/team/env "
                        "and the logs")
     return str(path) if path else ""
 
 
 def bot_written(path: Path) -> bool:
     """Whether a file lies where a bot's run writes: below env/ (every bot's box and its stages: in/, outbox/, out/)
-    or the log folder its receipts are merged into. path is egress_proxy_path's, no link on its way."""
+    or the log folder its records are merged into. path is egress_proxy_path's, no link on its way."""
     return any(path.is_relative_to(top) or path.is_relative_to(top.resolve()) for top in (env_dir(), log_dir()))
 
 

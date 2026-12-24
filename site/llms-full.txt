@@ -679,7 +679,7 @@ private = <gateway address>:<port>
 key_ca = <gateway CA file>
 ```
 
-- `<gateway address>:<port>` is a literal private address and one port, written the same in `key_route` and in `[egress] private`; WOUF refuses a route whose pair is missing there. A host name of your own network is refused: write the address. `<gateway CA file>` is a file in the project, outside `.agents/team/env` and the logs, with the one CA certificate the gateway's certificate is signed with; a gateway without TLS is refused.
+- `<gateway address>:<port>` is a literal private address and one port, written the same in `key_route` and in `[egress] private`; WOUF refuses a route whose pair is missing there. A host name of your own network is refused, except the two container host aliases `host.docker.internal` and `host.containers.internal`: write the address. `<gateway CA file>` is a file in the project, outside `.agents/team/env` and the logs, with the one CA certificate the gateway's certificate is signed with; a gateway without TLS is refused.
 - Store the gateway's token under the route's key name, in your own terminal: `.agents/bin/secret set ANTHROPIC_API_KEY` or `.agents/bin/secret set OPENAI_API_KEY`. WOUF hands the bot a stand-in under the dummy's name and the key proxy puts the real token into the header the route names (`x-api-key`, or `authorization` as a bearer token).
 - What WOUF sets for each run: for Claude Code, `ANTHROPIC_BASE_URL` (the key proxy's address) and `ANTHROPIC_API_KEY` (the stand-in). For Codex CLI, `CODEX_API_KEY` (the stand-in) and the key proxy's address in a Codex config made for the run.
 - Claude Code's documentation says: set the gateway's address in `ANTHROPIC_BASE_URL`; `ANTHROPIC_API_KEY` goes in the `x-api-key` header; set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` beside it, which also turns off automatic updates. The gateway serves `/v1/messages`.
@@ -716,7 +716,7 @@ needs.claude = bedrock-runtime.<region>.amazonaws.com
 - Claude Code's documentation lists the prefixes of the inference profiles: `us-gov.`, `us.`, `eu.`, `apac.` and `global.`. A geographic profile (prefix such as `eu.`) lets AWS pick the processing region within that geography, a global profile any commercial region. AWS says that with cross-Region inference the prompts and results might move outside the source Region.
 - The host: `needs.claude` replaces the built-in list of Claude Code, so the run reaches `bedrock-runtime.<region>.amazonaws.com` and not the vendor's own login hosts. Claude Code's documentation says its WebFetch tool still calls `api.anthropic.com` for a domain safety check unless the setting `skipWebFetchPreflight` is on; that call is refused here and shows in `egress.log`. WOUF has no setting that writes Claude Code's settings file in the box.
 
-What the record then shows: `bedrock-runtime.<region>.amazonaws.com:443` as the host the run reached, and every refused attempt.
+What the record then shows: `bedrock-runtime.<region>.amazonaws.com:443` as the host the run reached, and the count of refused attempts, not each one.
 
 What it cannot show: WOUF's record names only the endpoint host and so does not say in which region a call was processed. The account's CloudTrail does (`additionalEventData.inferenceRegion`), which is the second record here. Nor does the record show which model answered, or under which account; and the bot holds its Bedrock key, so it could use it on any host its list allows.
 
@@ -760,7 +760,7 @@ wire_api = "responses"
 - Where the file goes: the bot's home is `/bot/home` in its box. In `bwrap` mode that is `.agents/team/env/<bot>/box/home` on your computer, so the file is `.agents/team/env/<bot>/box/home/.codex/config.toml`. WOUF has no setting that writes it, and no tested way to put it into a container's storage.
 - `needs.codex` replaces the built-in list of Codex CLI, so the run reaches the provider's host and not the vendor's own login hosts.
 
-What the record then shows: `<project>.openai.azure.com:443` as the host the run reached, and every refused attempt.
+What the record then shows: `<project>.openai.azure.com:443` as the host the run reached, and the count of refused attempts, not each one.
 
 What it cannot show: which deployment or model answered, or where the provider processed the call. The bot holds the provider's key, so it could use it on any host its list allows.
 

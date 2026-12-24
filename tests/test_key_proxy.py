@@ -4,6 +4,7 @@ the openssl CLI. The keys are obvious dummies; no test reaches the network or ho
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import ctypes
 import gzip
@@ -1173,6 +1174,38 @@ class KeyProxyTest(unittest.TestCase):
             proc = self.spawn(["--key-port", "0", "--route", ROUTES[0], "--ca-file", str(path)])
             self.assertEqual(proc.end(), 2)
             self.assertIn("exactly one", proc.stderr())
+
+    def test_ca_file_with_a_ca_the_system_store_already_holds_is_accepted(self):
+        """The count is the one PEM block's, not the store's: a CA the system's store holds adds nothing to it."""
+        a_pem = os.path.join(certs(), "a.pem")
+        system = ssl.SSLContext.load_default_certs
+
+        def system_with_a(context, purpose=ssl.Purpose.SERVER_AUTH):
+            system(context, purpose)
+            context.load_verify_locations(cafile=a_pem)
+
+        with mock.patch.object(ssl.SSLContext, "load_default_certs", system_with_a):
+            context = kp.tls_context(a_pem)
+            self.assertIn("key proxy test CA a", str(context.get_ca_certs()))
+            up = self.upstream("leaf-a")
+            self.start(upstream=up, ca="a")
+        reply = self.exchange(request("GET", "/anthropic/v1/models", [("x-api-key", DUMMY)]))
+        self.assertEqual(status_of(reply), 200)
+
+    def test_ca_file_with_no_ca_or_two_certificates_in_one_block_is_refused(self):
+        tls = Path(certs())
+        der = [ssl.PEM_cert_to_DER_cert((tls / f"{name}.pem").read_text()) for name in ("a", "b")]
+        body = base64.encodebytes(der[0] + der[1]).decode("ascii")
+        two_in_one = tls / "two-in-one.pem"
+        two_in_one.write_text(f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n", encoding="ascii")
+        for path, why in ((tls / "leaf-a.pem", "no CA"), (two_in_one, "exactly one")):
+            with self.subTest(ca_file=path.name):
+                with self.assertRaises(ValueError) as caught:
+                    kp.tls_context(str(path))
+                self.assertIn(why, str(caught.exception))
+                proc = self.spawn(["--key-port", "0", "--route", ROUTES[0], "--ca-file", str(path)])
+                self.assertEqual(proc.end(), 2)
+                self.assertIn(why, proc.stderr())
 
     def test_an_upstream_name_resolving_private_is_refused(self):
         refused = [ADDRESSES[name] for name in ("private 10/8", "loopback", "metadata", "link-local", "cgnat",
