@@ -238,7 +238,7 @@ def stage(member: str, connectors: list, stage_dir, keys: dict | None = None) ->
     ini = config()
     staged = {"network": "none", "box": str(box), "pack": str(run.pack_stage(member, connectors, stage_dir)),
               "memory": get(ini, "environment", "memory", "4g"), "cpus": get(ini, "environment", "cpus", "2")}
-    return {**staged, **egress_stage(stage_dir)}
+    return {**staged, **egress_stage(stage_dir, keys)}
 
 
 def launch(spec: dict) -> tuple:
@@ -325,6 +325,7 @@ INFO: dict = {}
 # ctl/key.sock; a second relay in the bot's sandbox takes 127.0.0.1:8080 there. The routed real key reaches it on its
 # stdin only; the bot gets the route's dummy (teamlib.keyroute.key_split) and the base URL.
 KEY_SOCKET, KEY_PROGRAM, KEY_PORT = "key.sock", "key_proxy.py", 8080
+KEY_CA = "key-ca.pem"  # [egress] key_ca in ctl/, read once at the key proxy start: the gateway's one added CA
 KEY_ADDRESS = f"127.0.0.1:{KEY_PORT}"
 KEY_RELAY = relay(KEY_SOCKET, KEY_PORT)
 KEY_PROXY: list = []  # this run's proxy list (keys, routes, requests), from key_start to proxy_down
@@ -344,10 +345,12 @@ def egress_chosen(egress: dict) -> dict:
     return egress
 
 
-def egress_stage(stage_dir: Path) -> dict:
+def egress_stage(stage_dir: Path, keys: dict | None = None) -> dict:
     """With network = egress: the proxy program into ctl/ (both sandboxes run it from there, read-only) and what
     the run's spec gets; nothing with none. bwrap_egress is the proxy sandbox's input; egress records the lists in
-    run.json as container mode does (egress.private), which teamlib.engine.egress_end leaves alone in bwrap mode."""
+    run.json as container mode does (egress.private), which teamlib.engine.egress_end leaves alone in bwrap mode.
+    keys: the run's key plan; a route to a pair of [egress] private (the team's model gateway) leaves that pair out
+    of the egress proxy's pairs, so the bot reaches it through the key proxy alone."""
     if not EGRESS:
         return {}
     source = EGRESS[0]["source"]  # the path the run's check gave; opened again only through egress_proxy_text
@@ -355,10 +358,18 @@ def egress_stage(stage_dir: Path) -> dict:
     if program is None:
         die(f"the egress proxy {visible(source)} is not a regular file; leave [egress] proxy empty for the pack's own")
     put(stage_dir / "ctl" / PROGRAM, program)
-    lists = {"allow": list(EGRESS[0]["allow"]), "private": list(EGRESS[0].get("private", []))}
+    lists = {"allow": list(EGRESS[0]["allow"]), "private": egress_pairs(EGRESS[0].get("private", []), keys)}
     if EGRESS[0].get("parent"):  # [egress] parent: both proxies' sandboxes get it, run.json records it
         lists["parent"] = EGRESS[0]["parent"]
     return {"network": "egress", "bwrap_egress": lists, "egress": dict(lists)}
+
+
+def egress_pairs(pairs: list, keys: dict | None) -> list:
+    """The egress proxy's private pairs: [egress] private without the pair a run's key route ends at, which is the
+    key proxy's alone (proxy_args); never :3128's, so the bot has no way to the gateway past the key proxy."""
+    route = keys.get("route") if keys else None
+    routed = route["host"] if route and keyroute.is_private(route) else None
+    return [pair for pair in pairs if pair != routed]
 
 
 def egress_launch(spec: dict, script: str) -> tuple[str, list[str]]:
@@ -392,6 +403,12 @@ def key_start(spec: dict, proxy: dict) -> str:
     if program is None:
         keyroute.refuse(spec["runner"], f"needs the key proxy: {visible(proxy['program'])} is not a regular file")
     put(Path(spec["stage"]) / "ctl" / KEY_PROGRAM, program)
+    if proxy.get("ca"):  # [egress] key_ca for a private route: read once, by the rule of the proxy's own file
+        text = egress_proxy_text(proxy["ca"])
+        if text is None:
+            keyroute.refuse(spec["runner"], f"has [egress] key_ca {visible(proxy['ca'])}, which is not a regular file "
+                                            "in this project (no link or .. is followed)")
+        put(Path(spec["stage"]) / "ctl" / KEY_CA, text)
     KEY_PROXY[:] = [proxy]
     return KEY_ADDRESS
 
@@ -443,27 +460,40 @@ def proxy_argv(spec: dict, program: str = PROGRAM) -> list[str]:
     disable = ["--disable-userns"] if bwrap_version() >= DISABLE_USERNS else []
     etc = [arg for name in PROXY_ETC if os.path.exists(f"/etc/{name}") for arg in ("--ro-bind", f"/etc/{name}",
                                                                                    f"/etc/{name}")]
+    ca = key_ca_bind(ctl, inside) if program == KEY_PROGRAM else []
     return [shutil.which("bwrap") or "bwrap", "--unshare-all", "--share-net", "--unshare-user", "--clearenv",
             "--new-session", "--cap-drop", "ALL", *disable, *host_mounts(), *etc, *PRIVATE, "--bind", ctl, inside,
-            "--ro-bind", os.path.join(ctl, program), f"{inside}/{program}", "--chdir", "/", "--setenv", "PATH",
+            "--ro-bind", os.path.join(ctl, program), f"{inside}/{program}", *ca, "--chdir", "/", "--setenv", "PATH",
             INSIDE_PATH, "--", "sh", "-c", SANDBOXES[program][4], f"{inside}/{program}", *proxy_args(spec, program)]
+
+
+def key_ca_bind(ctl: str, inside: str) -> list[str]:
+    """The key proxy sandbox's read-only bind of [egress] key_ca in ctl/, where its run has one."""
+    return ["--ro-bind", os.path.join(ctl, KEY_CA), f"{inside}/{KEY_CA}"] if KEY_PROXY[0].get("ca") else []
 
 
 def proxy_args(spec: dict, program: str) -> list[str]:
     """The egress proxy's: its socket, the allowlist and the private pairs. The key proxy's: its socket, the routes
-    (PREFIX=HOST,HEADER,KEYNAME,PATH...: names only, the key comes on stdin) and the request cap of [budget]
-    requests_per_run."""
+    (PREFIX=HOST,HEADER,KEYNAME,PATH...: names only, the key comes on stdin), the request cap of [budget]
+    requests_per_run, and for a route to a pair of [egress] private that pair (--private) and [egress] key_ca
+    (--ca-file); both get [egress] parent, which never carries a private pair."""
     inside = BINDS["ctl"][0]
     parent = ["--parent", spec["bwrap_egress"]["parent"]] if spec["bwrap_egress"].get("parent") else []
     if program == KEY_PROGRAM:
-        proxy = KEY_PROXY[0]
-        routes = [arg for r in proxy["routes"] for arg in
-                  ("--route", ",".join([f"{r['prefix']}={r['host']}", r["header"], r["key"], *r["paths"]]))]
-        cap = ["--max-requests", str(proxy["requests"])] if proxy.get("requests") else []
-        return ["--key-unix", f"{inside}/{KEY_SOCKET}", *routes, *cap, *parent]
+        return ["--key-unix", f"{inside}/{KEY_SOCKET}", *key_args(KEY_PROXY[0], inside), *parent]
     allow = [arg for host in spec["bwrap_egress"]["allow"] for arg in ("--allow", host)]
     allow += [arg for pair in spec["bwrap_egress"].get("private", []) for arg in ("--private", pair)]
     return ["--unix", f"{inside}/{SOCKET}", *allow, *parent]
+
+
+def key_args(proxy: dict, inside: str) -> list[str]:
+    """The key proxy's routes, its request cap, the pair of a route to [egress] private and [egress] key_ca."""
+    routes = [arg for r in proxy["routes"] for arg in
+              ("--route", ",".join([f"{r['prefix']}={r['host']}", r["header"], r["key"], *r["paths"]]))]
+    cap = ["--max-requests", str(proxy["requests"])] if proxy.get("requests") else []
+    pairs = [arg for r in proxy["routes"] if keyroute.is_private(r) for arg in ("--private", r["host"])]
+    ca = ["--ca-file", f"{inside}/{KEY_CA}"] if proxy.get("ca") else []
+    return [*routes, *cap, *pairs, *ca]
 
 
 def proxy_up(spec: dict, program: str = PROGRAM, stdin: str = "") -> None:

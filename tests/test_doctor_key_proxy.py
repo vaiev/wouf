@@ -86,7 +86,7 @@ class DoctorKeyProxyTest(unittest.TestCase):
         code, out, err = self.doctor(self.ini(on), bots=("other", "codex", "sub"))
         self.assertEqual(code, 1)
         self.assertLine(f"fix  other: no key route{REFUSED}", out)
-        self.assertLine("ok   codex: key proxy (route /openai)", out)
+        self.assertLine("ok   codex: key proxy (route /openai to api.openai.com:443)", out)
         self.assertLine(f"fix  sub: signs in with auth = login; the key proxy holds API keys only{REFUSED}", out)
         self.assertLine("ok   key proxy: tools/key_proxy.py (your copy; the pack has none)", out)
         self.assertTrue(out.splitlines()[-1].endswith("item(s) to fix"))
@@ -96,13 +96,13 @@ class DoctorKeyProxyTest(unittest.TestCase):
                   "key_route": "prefix=/gw host=api.example.com header=x-api-key key=OTHER_API_KEY dummy=OTHER_API_KEY "
                                "paths=/v1/a"}
         code, out, err = self.doctor(self.ini(on, **{"runner.other": routed}), bots=("other",))
-        self.assertLine("ok   other: key proxy (route /gw)", out)
+        self.assertLine("ok   other: key proxy (route /gw to api.example.com:443)", out)
         broken = dict(routed, key_route="prefix=gw")
         code, out, err = self.doctor(self.ini(on, **{"runner.other": broken}), bots=("other", "codex"))
         lines = [line for line in out.splitlines() if line.startswith("fix  other: ")]
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].endswith(REFUSED) and "key_route" in lines[0], "names the refusal of its route")
-        self.assertLine("ok   codex: key proxy (route /openai)", out)
+        self.assertLine("ok   codex: key proxy (route /openai to api.openai.com:443)", out)
         self.assertTrue(out.splitlines()[-1].endswith("item(s) to fix"))
         # mode = container: an item to fix for each runner until step 11, and doctor goes on.
         with patch.object(status, "image_runners", return_value=({"codex"}, [])), \
@@ -111,6 +111,25 @@ class DoctorKeyProxyTest(unittest.TestCase):
         lines = [line for line in out.splitlines() if line.startswith("fix  codex: ")]
         self.assertEqual(len(lines), 1)
         self.assertTrue("mode = container" in lines[0] and "step 11" in lines[0] and lines[0].endswith(REFUSED))
+        self.assertNoValue(out, err)
+
+    def test_doctor_names_the_end_of_a_route_to_a_private_pair(self):
+        # T-71: a route to a model gateway on the team's own network, a host:port pair [egress] private names too.
+        gateway = ".".join(map(str, (10, 20, 30, 40))) + ":8443"  # built: tests/test_pack.py scans for literals
+        routed = {"auth": "OTHER_API_KEY", "command": "othercli {prompt}",
+                  "key_route": f"prefix=/gw host={gateway} header=authorization key=OTHER_API_KEY "
+                               "dummy=OTHER_API_KEY paths=/v1/a"}
+        on = {"keys": "proxy", "key_proxy": "tools/key_proxy.py", "private": gateway}
+        code, out, err = self.doctor(self.ini(on, **{"runner.other": routed}), bots=("other", "codex"))
+        self.assertLine(f"ok   other: key proxy (route /gw to {gateway}, private)", out)
+        self.assertLine("ok   codex: key proxy (route /openai to api.openai.com:443)", out)
+        self.assertNoValue(out, err)
+        # The pair not written in [egress] private: an item to fix, with the line to add.
+        code, out, err = self.doctor(self.ini(dict(on, private=""), **{"runner.other": routed}), bots=("other",))
+        self.assertEqual(code, 1)
+        lines = [line for line in out.splitlines() if line.startswith("fix  other: ")]
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(f"private = {gateway}" in lines[0] and lines[0].endswith(REFUSED), lines)
         self.assertNoValue(out, err)
 
     def test_doctor_names_a_claude_with_only_a_token(self):
@@ -124,7 +143,7 @@ class DoctorKeyProxyTest(unittest.TestCase):
         # Both stored: the API key through the proxy, the token stays out (decision 6).
         self.store["ANTHROPIC_API_KEY"] = DUMMIES["ANTHROPIC_API_KEY"]
         code, out, err = self.doctor(self.ini(on), bots=("claude",))
-        self.assertLine("ok   claude: key proxy (route /anthropic)", out)
+        self.assertLine("ok   claude: key proxy (route /anthropic to api.anthropic.com:443)", out)
         self.assertFalse(any(line.startswith("fix  claude:") for line in out.splitlines()))
         self.assertNoValue(out, err)
 

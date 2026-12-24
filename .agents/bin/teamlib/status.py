@@ -371,8 +371,8 @@ def proxy_line(ini, key: str = "proxy") -> tuple[bool, str]:
 
 def key_doctor(ini, current: str, runners: set, check) -> None:
     """With [egress] keys = proxy (step 6 of docs/plans/KEY-PROXY.md): the key proxy's file, and for each runner a bot
-    uses whether its runs are served by the key proxy or refused, and why, by keyroute's own rules. Names only: a
-    stored value is never shown. With the switch off (or unset) nothing."""
+    uses whether its runs are served by the key proxy, and where its route ends (route_end), or refused, and why, by
+    keyroute's own rules. Names only: a stored value is never shown. With the switch off (or unset) nothing."""
     on, why = refusal(keys_on, ini)
     if why:
         check(False, why, "set [egress] keys = proxy, or leave it empty for the key in the bot")
@@ -389,7 +389,12 @@ def key_doctor(ini, current: str, runners: set, check) -> None:
             why = key_missing(ini, name, route["key"])
             fix = f"in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set {route['key']}"
         check(not why, f"{name}: " + (why + "; its runs are refused while [egress] keys = proxy" if why
-                                      else f"key proxy (route {route['prefix']})"), fix)
+                                      else f"key proxy (route {route['prefix']} to {route_end(route)})"), fix)
+
+
+def route_end(route: dict) -> str:
+    """Where a route ends, as doctor says it: a public host at port 443, or a pair of [egress] private, said so."""
+    return f"{route['host']}, private" if keyroute.is_private(route) else f"{route['host']}:443"
 
 
 def key_missing(ini, runner: str, key: str) -> str:

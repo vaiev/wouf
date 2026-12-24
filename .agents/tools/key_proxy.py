@@ -182,7 +182,9 @@ def parse_private(raw: str) -> tuple:
 
 
 class Private:
-    """The host:port pairs a route may name although they are private (a test seam: team never passes one)."""
+    """The host:port pairs a route may name although they are private: team passes the one pair of a route to a
+    model gateway on the team's own network ([egress] private names it too). A literal is dialled as it is, a host
+    alias only where it resolves to private addresses; TLS is checked against the route's host either way."""
 
     def __init__(self, entries: Iterable[str] = ()):
         self.pairs = tuple(dict.fromkeys(parse_private(raw) for raw in entries))
@@ -293,8 +295,9 @@ def parse_route(raw: str) -> Route:
 
 
 def tls_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
-    """The system's CAs with certificate and host name checks; --ca-file adds exactly one CA (a test seam). Built
-    by hand, not with create_default_context, which would write TLS secrets to a set SSLKEYLOGFILE."""
+    """The system's CAs with certificate and host name checks; --ca-file adds exactly one CA ([egress] key_ca, for
+    a private route's gateway). Built by hand, not with create_default_context, which would write TLS secrets to a
+    set SSLKEYLOGFILE."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # CERT_REQUIRED and check_hostname
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_default_certs(ssl.Purpose.SERVER_AUTH)
@@ -303,9 +306,13 @@ def tls_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
     if ca_file:
         with open(ca_file, encoding="ascii") as handle:
             text = handle.read()
-        if text.count("-----BEGIN CERTIFICATE-----") != 1:
+        # Every PEM block counts, whatever its label: OpenSSL also loads X509 CERTIFICATE and TRUSTED CERTIFICATE.
+        before = context.cert_store_stats()["x509_ca"]
+        if text.count("-----BEGIN ") != 1 or text.count("-----BEGIN CERTIFICATE-----") != 1:
             raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
         context.load_verify_locations(cadata=text)
+        if context.cert_store_stats()["x509_ca"] != before + 1:
+            raise ValueError(f"--ca-file: {ca_file} must hold exactly one PEM certificate")
     return context
 
 
@@ -1120,11 +1127,13 @@ def parse_args(argv: Optional[list]):
                         help="a route, may repeat")
     parser.add_argument("--max-requests", type=positive, metavar="N", help="answer 429 after N routed requests")
     parser.add_argument("--private", action="append", default=[], metavar="HOST:PORT",
-                        help="test seam: a private address and port a route may name, may repeat")
+                        help="a private address and port a route may name (a model gateway on the team's "
+                             "network), may repeat")
     parser.add_argument("--parent", metavar="HOST:PORT",
                         help="the one upstream HTTP proxy every route's public host is reached through (no direct "
                              "dial then, and no fallback); a private pair is still dialled directly")
-    parser.add_argument("--ca-file", metavar="PATH", help="test seam: one more CA for the upstream checks")
+    parser.add_argument("--ca-file", metavar="PATH",
+                        help="one more CA for the upstream checks (one PEM certificate)")
     return parser.parse_args(argv)
 
 

@@ -1156,12 +1156,23 @@ class KeyProxyTest(unittest.TestCase):
         both.write_text((tls / "a.pem").read_text() + (tls / "b.pem").read_text(), encoding="ascii")
         empty = tls / "empty.pem"
         empty.write_text("", encoding="ascii")
-        for path in (both, empty, tls / "missing.pem"):
+        b_text = (tls / "b.pem").read_text()
+        mixed = tls / "mixed.pem"  # OpenSSL also reads the old X509 CERTIFICATE label: two CAs from one file
+        mixed.write_text((tls / "a.pem").read_text() + b_text.replace("BEGIN CERTIFICATE", "BEGIN X509 CERTIFICATE")
+                         .replace("END CERTIFICATE", "END X509 CERTIFICATE"), encoding="ascii")
+        old_only = tls / "old-label.pem"
+        old_only.write_text((tls / "a.pem").read_text().replace(" CERTIFICATE-----", " X509 CERTIFICATE-----"),
+                            encoding="ascii")
+        trusted = tls / "trusted.pem"
+        trusted.write_text((tls / "a.pem").read_text() + b_text.replace(" CERTIFICATE-----",
+                                                                       " TRUSTED CERTIFICATE-----"), encoding="ascii")
+        for path in (both, empty, tls / "missing.pem", mixed, old_only, trusted):
             with self.subTest(ca_file=path.name), self.assertRaises((ValueError, OSError)):
                 kp.tls_context(str(path))
-        proc = self.spawn(["--key-port", "0", "--route", ROUTES[0], "--ca-file", str(both)])
-        self.assertEqual(proc.end(), 2)
-        self.assertIn("exactly one", proc.stderr())
+        for path in (both, mixed):
+            proc = self.spawn(["--key-port", "0", "--route", ROUTES[0], "--ca-file", str(path)])
+            self.assertEqual(proc.end(), 2)
+            self.assertIn("exactly one", proc.stderr())
 
     def test_an_upstream_name_resolving_private_is_refused(self):
         refused = [ADDRESSES[name] for name in ("private 10/8", "loopback", "metadata", "link-local", "cgnat",

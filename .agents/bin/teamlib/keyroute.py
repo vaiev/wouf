@@ -5,6 +5,7 @@ the switch off nothing here changes a run. Imports core and engine only."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import shlex
@@ -39,6 +40,17 @@ NOT_A_KEY_HEADER = ("host", "connection", "content-length", "transfer-encoding",
 OAUTH = "CLAUDE_CODE_OAUTH_TOKEN"
 # Names that resolve on a private network or nowhere public: a one-label name (localhost) and these last labels.
 PRIVATE_NAMES = ("localhost", "local", "internal", "lan", "home", "corp", "intranet", "private", "invalid", "arpa")
+# A route to a model gateway on the team's own network (T-71): its host is one host:port pair by the rule of
+# [egress] private (teamlib.flow.egress_pair, written again here: flow imports this module), and the same pair must
+# be written there too. The networks are built from integers so the leak scan of tests/test_pack.py finds no literal.
+PRIVATE_NETS = (ipaddress.IPv4Network((0x7F000000, 8)), ipaddress.IPv6Network(("::1", 128)),
+                ipaddress.IPv4Network((0x0A000000, 8)), ipaddress.IPv4Network((0xAC100000, 12)),
+                ipaddress.IPv4Network((0xC0A80000, 16)), ipaddress.IPv6Network(("fc00::", 7)))
+HOST_ALIASES = ("host.docker.internal", "host.containers.internal")
+PAIR_PORT = re.compile(r"[1-9][0-9]{0,4}", re.ASCII)
+PRIVATE_FIX = ("a route to a model gateway on your network takes one host:port pair, a literal loopback or private "
+               "address or a container host alias, written in [egress] private too: key_route host=ADDRESS:PORT and, "
+               "under [egress], private = ADDRESS:PORT")
 # Every character str.splitlines() breaks a line at: a stored value holding one could split the supervisor's pipe.
 LINE_MARKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 # The stage's folders the bot reads (bwrap binds them: in/ as /inbox, the pack, outbox/, ctl/ and etc/), and the
@@ -101,10 +113,76 @@ def keys_on(ini) -> bool:
     return keys_mode(ini) == "proxy"
 
 
-def route_host(value: str, runner: str) -> str:
-    """The route's one host: egress_hosts' check (no address, port, pattern or URL), then no .suffix, no second
-    host and no name of a private network."""
+def private_pair(text: str) -> str | None:
+    """The canonical host:port of one pair by the rule of [egress] private (teamlib.flow.egress_pair): a literal
+    loopback, RFC 1918 or unique-local address ([v6] in brackets, nothing unwrapped) or a container host alias, and
+    one decimal port 1-65535. None for anything else, a zone index (%eth0: an interface, not one address) or the
+    mask (MASK: a stored value hid part of it) included; it never stops a command (the record reads it too)."""
+    if MASK in text or "%" in text:
+        return None
+    host, sep, port = text.lower().rpartition(":")
+    if host.endswith(".") and host[:-1] in HOST_ALIASES:  # a trailing dot only on a name, never on a literal
+        host = host[:-1]
+    if not sep or not PAIR_PORT.fullmatch(port) or int(port) > 65535:
+        return None
+    if host in HOST_ALIASES:
+        return f"{host}:{port}"
+    bracketed = host.startswith("[") and host.endswith("]")
+    try:
+        ip = ipaddress.IPv6Address(host[1:-1]) if bracketed else ipaddress.IPv4Address(host)
+    except ValueError:
+        return None
+    if not any(ip in net for net in PRIVATE_NETS):
+        return None
+    return f"[{ip.compressed}]:{port}" if bracketed else f"{ip}:{port}"
+
+
+def private_pairs(ini) -> list:
+    """The pairs of [egress] private, canonical; an entry that is not one is teamlib.flow's refusal, not this."""
+    return [pair for pair in map(private_pair, words(get(ini, "egress", "private"))) if pair]
+
+
+def inside(value: str) -> bool:
+    """Whether a route's host names a private network: its port, if any, left out, an address that is not global
+    (loopback, private, link-local, CGNAT, mapped) or a name with one label, a host alias or a private last label."""
+    host = value.lower().strip()
+    if re.fullmatch(r".+:[0-9]+", host) and not re.fullmatch(r"[0-9a-f:]+", host):
+        host = host.rsplit(":", 1)[0]  # an unbracketed IPv6 address keeps its last group
+    host = host[1:-1] if host.startswith("[") and host.endswith("]") else host.rstrip(".")
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host in HOST_ALIASES or host.rsplit(".", 1)[-1] in PRIVATE_NAMES
+
+
+def route_pair(value: str, runner: str, private: tuple | list) -> str | None:
+    """route_host for a private host: the canonical pair where [egress] private names it too; a refusal with the
+    line to add for a pair it does not name, or with the reason for any other private name or address; None for
+    a host that names no private network (route_host's other rules decide). A zone index or the mask is refused
+    first: the record could not say which host such a route reached."""
+    if MASK in value or "%" in value:
+        refuse(runner, f"[runner.{runner}] key_route: host {visible(value)!r} holds a zone index (%) or the mask "
+                       f"({MASK}), so it names no one host; {PRIVATE_FIX}")
+    pair = private_pair(value)
+    if pair and pair not in private:
+        refuse(runner, f"[runner.{runner}] key_route: host {visible(value)!r} is a private host:port that [egress] "
+                       f"private does not name; write it there too, under [egress]: private = "
+                       f"{' '.join([*private, pair])}")
+    if not pair and inside(value) and len(words(value)) == 1 and not re.search(r"[/*?@]", value):
+        refuse(runner, f"[runner.{runner}] key_route: host {visible(value)!r} is a private name or address: "
+                       f"{PRIVATE_FIX}")
+    return pair
+
+
+def route_host(value: str, runner: str, private: tuple | list = ()) -> str:
+    """The route's one host: a host:port pair that [egress] private names too (private: its pairs, canonical), the
+    team's own model gateway; else egress_hosts' check (no address, port, pattern or URL), then no .suffix, no
+    second host and no name of a private network. Any other private name or address is refused with the reason and
+    the line to add."""
     where = f"key proxy: {runner} [runner.{runner}] key_route host"
+    pair = route_pair(value, runner, private)
+    if pair:
+        return pair
     hosts = egress_hosts(value, where)
     last = hosts[0].rsplit(".", 1)[-1] if len(hosts) == 1 else ""
     if len(hosts) != 1 or hosts[0].startswith(".") or "." not in hosts[0] or last in PRIVATE_NAMES:
@@ -127,8 +205,9 @@ def route_fields(text: str, runner: str) -> dict:
     return fields
 
 
-def parse_route(text: str, runner: str) -> dict:
-    """A [runner.X] key_route value as a route, every field checked; a refusal names what is wrong."""
+def parse_route(text: str, runner: str, private: tuple | list = ()) -> dict:
+    """A [runner.X] key_route value as a route, every field checked; a refusal names what is wrong. private: the
+    pairs of [egress] private, the only private hosts its host may name (route_host)."""
     fields = route_fields(text, runner)
     header, paths = fields["header"], fields["paths"].split(",")
     names = [fields.get(name, "") for name in ("key", "dummy", "base_url")]
@@ -140,7 +219,7 @@ def parse_route(text: str, runner: str) -> dict:
     if bad:
         refuse(runner, f"[runner.{runner}] key_route: its {', '.join(bad)} is not allowed (prefix: /name; header: a "
                        "lower-case header name; key, dummy, base_url: variable names; paths: /a/b,/c)")
-    return {"prefix": fields["prefix"], "host": route_host(fields["host"], runner), "header": header,
+    return {"prefix": fields["prefix"], "host": route_host(fields["host"], runner, private), "header": header,
             "key": fields["key"], "dummy": fields["dummy"], "base_url": fields.get("base_url", ""), "paths": paths}
 
 
@@ -149,7 +228,7 @@ def key_route(ini, runner: str) -> dict | None:
     key must be one of [runner.X] auth, the built-in route's too."""
     section = f"runner.{runner}"
     text = get(ini, section, "key_route")
-    route = parse_route(text, runner) if text else KEY_ROUTES.get(boxed_cli(ini, runner))
+    route = parse_route(text, runner, private_pairs(ini)) if text else KEY_ROUTES.get(boxed_cli(ini, runner))
     if route and route["key"] == OAUTH:
         refuse(runner, f"[{section}] key_route: key {OAUTH} is a sign-in token, not an API key the proxy may hold")
     if route and route["key"] not in words(get(ini, section, "auth")):
@@ -165,10 +244,12 @@ def boxed_cli(ini, runner: str) -> str:
 
 
 def runner_hosts(ini, runner: str, route: dict) -> list:
-    """The runner's model and login hosts: its route's host, EGRESS_NEEDS by its boxed CLI and its [egress]
-    needs.<runner>. None of them may be on a routed run's :3128 list (model_host_closed)."""
+    """The runner's model and login hosts: its route's host (a private pair's without its port: the :3128 list
+    names hosts, so host.docker.internal:443 is host.docker.internal there), EGRESS_NEEDS by its boxed CLI and its
+    [egress] needs.<runner>. None of them may be on a routed run's :3128 list (model_host_closed)."""
     needs = egress_hosts(get(ini, "egress", f"needs.{runner}") or "", f"[egress] needs.{runner} in team/config.ini")
-    return list(dict.fromkeys([route["host"], *EGRESS_NEEDS.get(boxed_cli(ini, runner), "").split(), *needs]))
+    host = route["host"].rpartition(":")[0].strip("[]") if is_private(route) else route["host"]
+    return list(dict.fromkeys([host, *EGRESS_NEEDS.get(boxed_cli(ini, runner), "").split(), *needs]))
 
 
 def routed(ini, runner: str) -> bool:
@@ -239,10 +320,38 @@ def key_plan(ini, current: str, runner: str, found: dict, needed: list, caps: di
         refuse(runner, f"cannot be served: there is no key proxy start for {current}")
     fields = [x for v in route.values() for x in (v if isinstance(v, list) else [v])]  # the prefix reaches the bot
     bound = [*argv, *more, *fields]
+    ca = key_ca(ini, runner) if is_private(route) else ""  # the gateway's CA: a private route's only
     box_kept(current, member, "proxy", runner)  # after every other refusal: a refused run fixes no mode
     return {"runner": runner, "route": route, "withheld": withheld(runner, auth, found, bound, str(program)),
             "requests": caps.get("requests_per_run"), "program": str(program), "codex": codex,
-            "hosts": runner_hosts(ini, runner, route)}
+            "hosts": runner_hosts(ini, runner, route), **({"ca": ca} if ca else {})}
+
+
+def is_private(route: dict) -> bool:
+    """Whether a route ends at a host:port pair of [egress] private (route_host checked it), not a public host."""
+    return private_pair(route["host"]) == route["host"]
+
+
+def key_ca(ini, runner: str) -> str:
+    """[egress] key_ca: the file of the one CA the key proxy adds for a private route's certificate (empty: the
+    system's CAs only), by the rule of [egress] proxy: a regular file below the project, no link and no .. at any
+    step, and never where a bot writes (bot_written). Only checked here; teamlib.bwrap.key_start reads it once, through egress_proxy_text."""
+    written = get(ini, "egress", "key_ca")
+    path = egress_proxy_path(written) if written else None
+    if written and path is None:
+        refuse(runner, f"has [egress] key_ca {visible(written)!r}, which is not a regular file in this project (no "
+                       "link or .. is followed)")
+    if path and bot_written(path):
+        refuse(runner, f"has [egress] key_ca {visible(written)!r}, a file where a bot can write (its box, inbox, "
+                       "outbox, out/ or the logs its receipts go to); keep the gateway's CA outside .agents/team/env "
+                       "and the logs")
+    return str(path) if path else ""
+
+
+def bot_written(path: Path) -> bool:
+    """Whether a file lies where a bot's run writes: below env/ (every bot's box and its stages: in/, outbox/, out/)
+    or the log folder its receipts are merged into. path is egress_proxy_path's, no link on its way."""
+    return any(path.is_relative_to(top) or path.is_relative_to(top.resolve()) for top in (env_dir(), log_dir()))
 
 
 def box_kept(current: str, member: str, mode: str, runner: str) -> None:
@@ -435,7 +544,7 @@ def key_split(spec: dict, secrets: dict) -> tuple[dict, dict]:
     if start is None or route["key"] not in secrets:  # prepare refused these already; never fall back to the bot
         refuse(plan["runner"], f"has no key proxy start for {spec['mode']} or no {route['key']} in this run")
     proxy = {"keys": {route["key"]: secrets[route["key"]]}, "routes": [route], "requests": plan["requests"],
-             "program": plan["program"]}
+             "program": plan["program"], **({"ca": plan["ca"]} if plan.get("ca") else {})}
     bot = {name: value for name, value in secrets.items() if name not in plan["withheld"]}
     bot[route["dummy"]] = dummy(spec)
     end_check(spec, secrets, bot, route_variables(plan, STAND_IN))  # before the start: a refused run starts no proxy

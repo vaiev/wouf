@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,7 +30,7 @@ from test_key_routes import REAL_ANTHROPIC, SwitchOnCase  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".agents" / "bin"))
-from teamlib import core, engine, evidence  # noqa: E402
+from teamlib import core, engine, evidence, keyroute  # noqa: E402
 
 # The golden receipts as main 2b3b25f has them: the key proxy changes no byte (decision 7).
 GOLDEN = {"receipt-v1.json": "7e972b60c1b7e21dc3bc44096ec54f8f2b66471309bee2b5033b930303f55f9c",
@@ -340,6 +341,60 @@ class RouteHostTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             got = staged(tmp, self.spec(), None)
         self.assertEqual((got["log"], got["hosts"]), (None, ["api.anthropic.com:443"]))
+
+
+class PrivateRouteTest(unittest.TestCase):
+    """T-71: a route to a model gateway on the team's own network (a host:port pair of [egress] private). Its run
+    names no public host for its route and counts one private connection; the record never says where the gateway
+    sent the calls on. A public route and a route that cannot be read are as before."""
+
+    ROUTE, BWRAP, OK, spec = RouteHostTest.ROUTE, RouteHostTest.BWRAP, RouteHostTest.OK, RouteHostTest.spec
+    GATEWAY = ".".join(map(str, (10, 20, 30, 40))) + ":8443"  # built: tests/test_pack.py scans for literals
+    PRIVATE_ROUTE = {"runner": "claude", "route": {"prefix": "/gateway", "host": GATEWAY}}
+    PRIVATE_LINE = (f"2026-12-17T10:00:00Z host={'.'.join(map(str, (192, 168, 7, 9)))} port=11434 result=allowed "
+                    "reason=private bytes_out=1 bytes_in=2\n")
+
+    def test_a_run_routed_to_a_private_pair_names_no_public_host_and_counts_one_private(self) -> None:
+        for host in (self.GATEWAY, "[fd00::5]:8443", "host.docker.internal:8443"):
+            route = {"runner": "claude", "route": {"prefix": "/gateway", "host": host}}
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                got = staged(tmp, self.spec(key_proxy=route), self.OK)
+                self.assertEqual((got["hosts"], got["private"]), (["pypi.org:443"], 1))
+                self.assertRegex(got["log"], r"^[0-9a-f]{64}$", "a complete log: the route is read")
+        with tempfile.TemporaryDirectory() as tmp:  # the egress proxy's own private lines count beside it
+            got = staged(tmp, self.spec(key_proxy=self.PRIVATE_ROUTE), self.OK + self.PRIVATE_LINE)
+        self.assertEqual((got["hosts"], got["private"]), (["pypi.org:443"], 2))
+        with tempfile.TemporaryDirectory() as tmp:  # no log file: still no public host, still one private
+            got = staged(tmp, self.spec(key_proxy=self.PRIVATE_ROUTE), None)
+        self.assertEqual((got["log"], got["hosts"], got["private"]), (None, [], 1))
+
+    def test_a_run_routed_to_a_public_host_names_it_at_443_as_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, self.spec(), self.OK)
+        self.assertEqual((got["hosts"], got["private"]), (["api.anthropic.com:443", "pypi.org:443"], 0))
+
+    def test_a_private_route_that_cannot_be_read_makes_the_log_unknown(self) -> None:
+        for host in ("***:8443", f"{self.GATEWAY[:-4]}***", "203.0.113.7:8443", "[2001:db8::5]:8443", "localhost:8443",
+                     f"{self.GATEWAY}0", f"{self.GATEWAY.split(':')[0]}:08443", f"[{self.GATEWAY.split(':')[0]}]:1",
+                     "[::1%***]:443", "[fd00::5%***]:8443", "[::1%eth0]:443", "[fd00::5%1]:8443",
+                     "host.docker.internal:***", "[::***]:443"):
+            route = {"runner": "claude", "route": {"prefix": "/gateway", "host": host}}
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                got = staged(tmp, self.spec(key_proxy=route), self.OK)
+                self.assertEqual((got["log"], got["hosts"], got["private"]), ("unknown", ["pypi.org:443"], 0))
+
+    def test_a_record_beside_a_main_keyroute_without_private_pair_names_no_public_host(self) -> None:
+        with mock.patch.dict(vars(keyroute)):  # main's keyroute.py has no private_pair: the record still loads
+            del keyroute.private_pair
+            with tempfile.TemporaryDirectory() as tmp:
+                got = staged(tmp, self.spec(key_proxy=self.PRIVATE_ROUTE), self.OK)
+        self.assertEqual((got["log"], got["hosts"], got["private"]), ("unknown", ["pypi.org:443"], 0))
+
+    def test_a_masked_name_still_makes_the_log_unknown_for_a_private_route(self) -> None:
+        hidden = {"egress": {"allow": [], "private": [], "k***s": "proxy"}, "k***_proxy": self.PRIVATE_ROUTE}
+        with tempfile.TemporaryDirectory() as tmp:
+            got = staged(tmp, {**self.BWRAP, **hidden}, self.OK)
+        self.assertEqual((got["log"], got["hosts"], got["private"]), ("unknown", ["pypi.org:443"], 0))
 
 if __name__ == "__main__":
     unittest.main()

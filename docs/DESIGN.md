@@ -37,6 +37,26 @@ needs entry or a brief's `Egress:` line, refuses the run before either proxy sta
 switch refuses every run until the container step of `docs/plans/KEY-PROXY.md`; host mode stays refused under
 `egress`. With the switch off (empty or `bot`, the default) every run is as described above.
 
+**A model gateway on the team's own network (`[runner.X] key_route host=ADDRESS:PORT`).** A key route can end at a
+model gateway on the team's own network, so every model call of a bot goes through one door the organisation runs.
+The route's host is then one host:port pair, a literal loopback or private address or a container host alias, and
+the same pair must be written in `[egress] private`; any other private name or address is refused with the reason
+and the line to add. The pair comes from the human's config alone, twice: a brief, a bot's outbox or a decided
+`Egress:` host cannot add it. `team` passes the pair to the key proxy as `--private` and to nothing else: the egress
+proxy does not get the pair, so the bot reaches the gateway through the key proxy alone and holds neither the
+gateway's token nor a model key. The gateway's token is the route's `key`, stored with `.agents/bin/secret set` like a
+model key: only the key proxy gets it, on its standard input. The key proxy dials a literal pair as it is, and a host
+alias only where it resolves to private addresses only, so a route cannot be turned into an exit. The connection is
+TLS with the certificate checked against the route's host; `[egress] key_ca = FILE` (empty by default: the system's
+CAs) adds exactly one CA for that check, a regular file below the project read once, with no link and no `..`
+followed, and never one where a bot writes (below `.agents/team/env` or the logs). A host with a zone index (`%`) or
+the mask is refused, and an alias route's host is closed on the `:3128` list by its bare name. A private route is dialled directly also when `[egress] parent` is set. What the record shows: such a run
+names no public host for its route and counts one connection in `runs[].egress.private`, so
+`team attest verify --egress-policy` passes it only with `private allowed`. What it does not show: a private host can
+pass traffic on, and the record says `private`, never where the gateway sent the calls. Not done: a gateway without
+TLS, more than one route per runner, the key proxy in container mode, and calls that must be signed per request (AWS
+SigV4): route them to a gateway that signs them, or use the vendor's bearer keys.
+
 **Bubblewrap (`[environment] mode = bwrap`, Linux, for people without Docker or Podman).** Each run is a `bwrap` sandbox started as the human's own user, with nothing of their environment (`--clearenv`; it gets `PATH` and, with `egress`, the proxy variables), no capabilities, no controlling terminal, and no new user namespace inside (on bubblewrap 0.8.0 and newer). Mounted: the host's programs (`/usr`, `/bin`, `/sbin`, `/lib*`) and a fixed few files of `/etc` (certificates, the loader's settings, the time zone, `nsswitch.conf` and `hosts`), all read-only; the bot's own `passwd` and `group`; the team prefix at `/opt/wouf` read-only; the bot's storage `env/<member>/box` (readable by the human's user only) as `/bot`, writable; the inputs, the pack and the repository bundle read-only; an outbox and a control folder; a private `/tmp`, a minimal `/dev` and its own `/proc`. Nothing else: not the human's home, not the project folder. Before a run a trial sandbox must start; without bubblewrap or with unprivileged user namespaces turned off the run is refused. Keys go in on the sandbox's standard input only, as in a container run. When bwrap has exited, results come back as regular files only, masked, with only the bot's own receipts. The network is `none` (its own network namespace: loopback only) or `egress`: the proxy (`[egress] proxy`, empty: the pack's own `.agents/tools/egress_proxy.py`; the same lists as above) runs in a sandbox of its own that shares this computer's network, with no keys, and listens on a socket in the control folder; inside the bot a relay takes `127.0.0.1:3128` to it. `bridge` is refused, because bwrap would share the host's network and loopback with the bot, and with it every local service. **The team prefix** `env/_prefix` stands in for the team image (T-0073): the runners', connectors' and `team/provision.sh` install lines run as the human's user in a build sandbox with the new prefix writable at `/opt/wouf`, reaching the network only through `[egress] proxy` (its `allow` plus the hosts the lines name; no network without it), and the prefix is rebuilt only when its recipe changes. **The gate** (T-0079) runs in a bwrap sandbox too: no keys, no network (`gate_network` other than `none` is refused), a fresh `/bot` with home, checkout and an empty read-only hooks folder, and only a copy of the gate cache writable. Every bwrap run says at start what it lacks.
 
 With `[egress] keys = proxy` a second sandbox beside the egress proxy's runs the key proxy: the file `[egress] key_proxy`
@@ -84,7 +104,8 @@ A connector (an MCP server) is one Markdown file in `team/connectors/`: a usage 
 The human stores a key with `.agents/bin/secret set NAME`, which only works in an interactive terminal. On each run the lead passes it to the bot through the container's standard input, as an environment variable of that one run; it is masked in the output and never written into the image, the bot's storage or the container's configuration. A bot can also print a key nobody passed it, and a gate command can too. So every key shape the helpers recognize (one pattern list, the same block in `team` and `log`) is masked as well: in a bot's output, its return block, the gate's output and every receipt, when it is written, brought back or imported, and again before anything is shown or indexed. A private key is masked as a whole block, up to its END line; a block longer than 400 lines is not held but dropped from its header to its END line, so none of its lines is shown. Matches are found in the original text, so a passed value that overlaps a key cannot leave part of it.
 
 **The key proxy** (`[egress] keys = proxy`, off by default; section 2). With the switch on, the routed model key of a
-run (`ANTHROPIC_API_KEY` for Claude Code, `OPENAI_API_KEY` for Codex, or the key a `[runner.X] key_route` names) goes
+run (`ANTHROPIC_API_KEY` for Claude Code, `OPENAI_API_KEY` for Codex, or the key a `[runner.X] key_route` names,
+a model gateway's token included) goes
 only to the key proxy process, on its standard input: the real key lives in the key proxy process only. The bot gets
 a dummy key and a base URL instead: `wouf-dummy-<run>` under the name its CLI reads (`ANTHROPIC_API_KEY`;
 `CODEX_API_KEY` for Codex), and `ANTHROPIC_BASE_URL`, or for Codex `openai_base_url` in a `config.toml` made for the
@@ -101,11 +122,13 @@ member (`env/.locks/<member>`), and `team bot login` signs in only on a `bot` bo
 
 What `team doctor` and the records say. With the switch on, `team doctor` checks the key proxy's file like the
 egress proxy's (`ok   key proxy: the pack's`, or `fix  key proxy: <name>` where the named file is refused) and says for each runner a bot uses
-`ok   <runner>: key proxy (route <prefix>)` or an item to fix that ends
+`ok   <runner>: key proxy (route <prefix> to <host:port>)`, with `, private` after a pair of `[egress] private`
+(`key proxy (route <prefix> to <host:port>, private)`), or an item to fix that ends
 `; its runs are refused while [egress] keys = proxy`; with the switch off it says nothing about
 keys. `run.json` of an egress run has `egress.keys`, `proxy` or
 `bot`; the format of the signed attestation does not change until the next schema change, and a routed run names
-its route's host among `runs[].egress.hosts`, since the key proxy dials it beside the egress proxy. `[budget]
+its route's host among `runs[].egress.hosts`, since the key proxy dials it beside the egress proxy; a route to a
+model gateway on the team's own network names no host and counts one in `runs[].egress.private`. `[budget]
 requests_per_run` caps the
 model requests of one run: the key proxy answers `429` after it, the run is marked over budget (`requests N/N`),
 `team run` says `team: <bot> is over-budget: N/N requests in this run (requests_per_run)`, and its flow waits for

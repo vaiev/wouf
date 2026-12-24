@@ -505,6 +505,7 @@ class KeyProxyLeakTest(egress.EgressProject, unittest.TestCase):
         tls = Path(tempfile.mkdtemp(prefix="key-proxy-tls-"))
         self.addCleanup(shutil.rmtree, tls, True)
         ca, leaf, key = egress.tls_files(tls)
+        self.ca_text = ca.read_text()  # the test CA, for a route that names it in [egress] key_ca
         self.model = egress.ModelUpstream(leaf, key)
         self.addCleanup(self.model.server_close)
         self.addCleanup(self.model.shutdown)
@@ -574,6 +575,9 @@ class KeyProxyLeakTest(egress.EgressProject, unittest.TestCase):
                 kinds["bot"].append(pid)
         return kinds
 
+    def before_reset(self) -> None:
+        """A hook for a subclass's checks of the run's stage and sandboxes: they run before team bot reset archives them."""
+
     def test_one_marker_key_has_no_sink_outside_the_key_proxy(self) -> None:
         started = self.run_bot("WAIT\n", "--detach")
         self.assertEqual(started.returncode, 0, started.stderr + started.stdout)
@@ -597,6 +601,7 @@ class KeyProxyLeakTest(egress.EgressProject, unittest.TestCase):
         self.assertEqual(audit(self.calls), [], "the recorded argv and environment of each bwrap")
         self.assertNotIn(MARKER, started.stdout + started.stderr)
         self.assert_no_key_left()
+        self.before_reset()  # while the stage and the sandboxes' argv are still there
         reset = self.p.team("bot", "reset", "worker")
         self.assertEqual(reset.returncode, 0, reset.stderr)
         archived = list((self.env / "_archive").glob("worker-*/box/home/.cli-key"))
@@ -680,6 +685,36 @@ class KeyProxyLeakTest(egress.EgressProject, unittest.TestCase):
         again = self.run_bot()
         self.assertEqual(again.returncode, 0, "a box used only with the switch on is served again: " + again.stderr)
         self.assert_no_key_left()
+
+
+class PrivateRouteLeakTest(KeyProxyLeakTest):
+    """Every test above for a key route to a model gateway on the team's own network (T-71): the route's host is the
+    upstream's host:port pair, written in [egress] private too, and the gateway's token is the route's key (the
+    marker). The pack's own key_proxy.py runs, without step 1's test seam: team passes it the pair (--private) and
+    the test CA ([egress] key_ca, --ca-file), and the leaf names 127.0.0.1, the route's host."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.p.root / "tools" / "key_proxy.py").write_text(egress.KEY_PROXY.read_text(encoding="utf-8"))
+        pair = f"127.0.0.1:{self.model.server_address[1]}"
+        ca = self.p.root / "tools" / "gateway-ca.pem"
+        ca.write_text(self.ca_text)
+        self.p.set(f"host={egress.MODEL_HOST} ", f"host={pair} ")
+        with self.p.config.open("a") as handle:  # [egress] is the config's last section
+            handle.write(f"private = {pair}\nkey_ca = tools/gateway-ca.pem\n")
+        self.pair = pair
+
+    def test_one_marker_key_has_no_sink_outside_the_key_proxy(self) -> None:
+        super().test_one_marker_key_has_no_sink_outside_the_key_proxy()  # the checks below run before its reset
+
+    def before_reset(self) -> None:
+        super().before_reset()
+        spec = json.loads((self.stage / "run.json").read_text())
+        self.assertEqual((spec["key_proxy"]["route"]["host"], spec["egress"]["private"]), (self.pair, []))
+        keys, proxies, _ = self.sandboxes()
+        self.assertIn(self.pair, keys[0]["argv"], "the key proxy got the pair")
+        self.assertNotIn(self.pair, proxies[0]["argv"], "the egress proxy did not")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -273,6 +273,8 @@ DOCTOR = "tests/test_doctor_key_proxy.py::DoctorKeyProxyTest"
 RECORDS = "tests/test_key_proxy_records.py"
 LEAKS = "tests/test_key_proxy_leaks.py"
 BWRAP_KEYS = "tests/test_bwrap_egress.py::BwrapKeyProxyTest"
+PRIVATE = "tests/test_key_route_private.py"  # T-71: a key route to a model gateway on the team's own network
+LIMITS = "docs/guide/limits.md"
 KEY_PROXY_CLAIMS = (
     (DESIGN, "with `[egress] keys` off, the default, the keys are still in the bot", (
         f"{KEY_ROUTES}::SwitchOffTest::test_with_the_switch_off_the_bots_stdin_and_the_3128_list_are_unchanged",
@@ -327,9 +329,79 @@ KEY_PROXY_CLAIMS = (
         f"{KEY_ROUTES}::SplitTest::test_requests_per_run_reaches_the_proxy_list_and_a_bad_value_is_refused")),
     (DESIGN, "`team: key proxy: <n> model calls, <m> refused (key-proxy.log)`", (
         f"{RECORDS}::ModelCallsTest::test_team_result_counts_model_calls_masked",)),
-    (DESIGN, "`ok <runner>: key proxy (route <prefix>)`", (
+    (DESIGN, "`ok <runner>: key proxy (route <prefix> to <host:port>)`", (
         f"{DOCTOR}::test_doctor_names_a_runner_without_a_route_as_an_item_to_fix",
         f"{DOCTOR}::test_doctor_names_a_claude_with_only_a_token")),
+    (DESIGN, "`key proxy (route <prefix> to <host:port>, private)`", (
+        f"{DOCTOR}::test_doctor_names_the_end_of_a_route_to_a_private_pair",)),
+    (DESIGN, "A key route can end at a model gateway on the team's own network", (
+        f"{PRIVATE}::RouteRuleTest::test_a_route_takes_one_pair_that_egress_private_names_too",
+        f"{PRIVATE}::StartArgumentsTest::test_team_passes_the_pair_to_the_key_proxy_alone")),
+    (DESIGN, "the same pair must be written in `[egress] private`; any other private name or address is refused with "
+             "the reason and the line to add", (
+        f"{PRIVATE}::RouteRuleTest::test_a_pair_not_in_egress_private_is_refused_with_the_line_to_add",
+        f"{PRIVATE}::RouteRuleTest::test_any_other_private_name_or_address_is_refused_with_the_reason_and_the_line_to_add",
+        f"{PRIVATE}::RouteRuleTest::test_the_pair_rule_is_the_rule_of_egress_private")),
+    (DESIGN, "the egress proxy does not get the pair", (
+        f"{PRIVATE}::StartArgumentsTest::test_team_passes_the_pair_to_the_key_proxy_alone",
+        "tests/test_egress_parent.py::BwrapHandOffTest::"
+        "test_a_private_route_is_the_key_proxys_alone_and_dialled_beside_the_parent")),
+    (DESIGN, "only the key proxy gets it, on its standard input", (
+        f"{LEAKS}::PrivateRouteLeakTest::test_one_marker_key_has_no_sink_outside_the_key_proxy",
+        f"{PRIVATE}::PrivatePairDialTest::"
+        "test_a_literal_pair_is_dialled_as_it_is_with_the_gateways_token_in_place_of_the_dummy")),
+    (DESIGN, "a host alias only where it resolves to private addresses only, so a route cannot be turned into an exit", (
+        f"{PRIVATE}::PrivatePairDialTest::test_an_alias_is_dialled_only_where_it_resolves_to_private_addresses",)),
+    (DESIGN, "TLS with the certificate checked against the route's host", (
+        f"{PRIVATE}::PrivatePairDialTest::test_the_certificate_is_checked_against_the_routes_host",
+        f"{PRIVATE}::PrivatePairDialTest::test_a_certificate_of_a_ca_the_proxy_was_not_given_is_refused")),
+    (DESIGN, "`[egress] key_ca = FILE` (empty by default: the system's CAs) adds exactly one CA for that check", (
+        f"{PRIVATE}::KeyCaTest::test_key_ca_reaches_the_key_proxy_as_its_one_added_ca",
+        f"{PRIVATE}::KeyCaTest::test_without_key_ca_the_key_proxy_has_the_systems_cas_only",
+        f"{PRIVATE}::KeyCaTest::test_a_key_ca_that_is_no_regular_file_below_the_project_is_refused_before_staging",
+        "tests/test_key_proxy.py::KeyProxyTest::test_ca_file_adds_one_ca_and_an_unknown_ca_is_still_refused")),
+    (DESIGN, "never one where a bot writes (below `.agents/team/env` or the logs)", (
+        f"{PRIVATE}::KeyCaTest::test_a_key_ca_where_a_bot_writes_is_refused_before_staging",)),
+    (DESIGN, "A host with a zone index (`%`) or the mask is refused", (
+        f"{PRIVATE}::RouteRuleTest::test_a_scoped_or_masked_pair_is_no_private_pair",
+        f"{RECORDS}::PrivateRouteTest::test_a_private_route_that_cannot_be_read_makes_the_log_unknown")),
+    (DESIGN, "an alias route's host is closed on the `:3128` list by its bare name", (
+        f"{PRIVATE}::AliasClosedTest::test_an_alias_route_on_the_3128_list_refuses_the_run_before_either_proxy",
+        f"{PRIVATE}::AliasClosedTest::test_the_runners_hosts_name_the_alias_without_its_port")),
+    (".agents/team/config.ini", "Never a file where a bot writes (.agents/team/env, the", (
+        f"{PRIVATE}::KeyCaTest::test_a_key_ca_where_a_bot_writes_is_refused_before_staging",)),
+    (DESIGN, "A private route is dialled directly also when `[egress] parent` is set", (
+        f"{PRIVATE}::StartArgumentsTest::test_with_a_parent_the_key_proxy_gets_both_and_dials_the_pair_directly",
+        f"{PRIVATE}::PrivatePairDialTest::test_a_parent_never_carries_the_pair",
+        "tests/test_egress_parent.py::KeyProxyParentTest::test_a_route_to_a_private_pair_is_dialled_directly")),
+    (DESIGN, "names no public host for its route and counts one connection in `runs[].egress.private`", (
+        f"{RECORDS}::PrivateRouteTest::test_a_run_routed_to_a_private_pair_names_no_public_host_and_counts_one_private",
+        f"{RECORDS}::PrivateRouteTest::test_a_private_route_that_cannot_be_read_makes_the_log_unknown")),
+    (DESIGN, "`team attest verify --egress-policy` passes it only with `private allowed`", (
+        "tests/test_verify_egress_policy.py::OutsideTest::"
+        "test_a_run_routed_to_a_private_gateway_passes_only_with_private_allowed",)),
+    (DESIGN, "the record says `private`, never where the gateway sent the calls", (
+        f"{RECORDS}::PrivateRouteTest::test_a_run_routed_to_a_private_pair_names_no_public_host_and_counts_one_private",)),
+    (DESIGN, "a route to a model gateway on the team's own network names no host and counts one in "
+             "`runs[].egress.private`", (
+        f"{RECORDS}::PrivateRouteTest::test_a_run_routed_to_a_private_pair_names_no_public_host_and_counts_one_private",
+        f"{RECORDS}::PrivateRouteTest::test_a_run_routed_to_a_public_host_names_it_at_443_as_before")),
+    (DESIGN, "Not done: a gateway without TLS", (
+        f"{PRIVATE}::PrivatePairDialTest::test_a_gateway_without_tls_is_refused",)),
+    (DESIGN, "calls that must be signed per request (AWS SigV4)", (
+        "tests/test_key_proxy.py::KeyProxyTest::test_route_replaces_the_dummy_x_api_key_with_the_real_one",)),
+    (LIMITS, "A key route can end at a model gateway on your own network", (
+        f"{PRIVATE}::RouteRuleTest::test_a_route_takes_one_pair_that_egress_private_names_too",
+        f"{PRIVATE}::StartArgumentsTest::test_team_passes_the_pair_to_the_key_proxy_alone")),
+    (LIMITS, "the record names no public host for such a route and counts one private connection", (
+        f"{RECORDS}::PrivateRouteTest::test_a_run_routed_to_a_private_pair_names_no_public_host_and_counts_one_private",
+        "tests/test_verify_egress_policy.py::OutsideTest::"
+        "test_a_run_routed_to_a_private_gateway_passes_only_with_private_allowed")),
+    (LIMITS, "a gateway without TLS is refused", (
+        f"{PRIVATE}::PrivatePairDialTest::test_a_gateway_without_tls_is_refused",)),
+    (".agents/team/config.ini", "key_ca = <path>: empty (the default), the system's CAs only", (
+        f"{PRIVATE}::KeyCaTest::test_without_key_ca_the_key_proxy_has_the_systems_cas_only",
+        f"{PRIVATE}::KeyCaTest::test_a_key_ca_for_a_public_route_is_not_used")),
     (DESIGN, "`fix key proxy: <name>`", (f"{DOCTOR}::test_doctor_checks_key_proxy_like_the_egress_proxy",)),
     (DESIGN, "with the switch off it says nothing about keys", (
         f"{DOCTOR}::test_doctor_is_silent_on_keys_with_the_switch_off",)),

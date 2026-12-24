@@ -79,8 +79,12 @@ if "decided" in early:  # the lead's recorded Egress: decisions of the task, as 
     sys.modules["teamlib.flow"].egress_decided = lambda task, _hosts=early["decided"]: list(_hosts)
 for name, value in early.get("calls", {}).items():  # a function of bwrap's that only answers value
     setattr(bwrap, name, lambda *args, _value=value, **kwargs: _value)
+argvs = {}  # with "launch": each proxy sandbox's argv, by its program, as its start would have run it
 if early.get("launch"):
-    bwrap.proxy_up = lambda spec, program=bwrap.PROGRAM, stdin="": started.append(program)
+    def up(spec, program=bwrap.PROGRAM, stdin=""):
+        started.append(program)
+        argvs[program] = bwrap.proxy_argv(spec, program)
+    bwrap.proxy_up = up
 if early.get("down"):  # the proxies' end fails, its error saying this text
     def down(*args, **kwargs):
         if early.get("full"):  # from here on what bwrap says goes to a stderr on /dev/full: each write fails
@@ -96,7 +100,7 @@ def attach(spec, stdin_text, masks):
     return 0, False, ""
 run.attach = attach
 core.register_stored()
-result = {"proxy": handed, "stdin": seen, "started": started}
+result = {"proxy": handed, "stdin": seen, "started": started, "argvs": argvs}
 try:
     spec, secrets = run.prepare(core.config(), run.parse_run(args))
     result["spec"] = spec

@@ -10,10 +10,12 @@ from __future__ import annotations
 from teamlib.core import *  # noqa: F401,F403
 from teamlib import gate
 from teamlib.engine import EGRESS_HOST, runner_tools
+from teamlib import keyroute  # private_pair by attribute: a main keyroute.py still loads (T-71)
 from teamlib.run import BOXED
 from teamlib.usage import TOKENS
 
 UNKNOWN = "unknown"
+PRIVATE = "private"  # routed_host's word for a route to a pair of [egress] private: no public host, one private
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 # The networks a receipt names (SPEC 2.1 gate.network); any other value is unknown.
@@ -98,10 +100,12 @@ def egress_mode(spec: dict) -> str:
 
 def routed_host(spec: dict) -> str | None:
     """The public host a routed run's model calls went to, as host:443, from its run.json (key_proxy.route.host, one
-    public host name: teamlib.keyroute.route_host; the key proxy dials port 443 only). None for a run that kept its
-    key. unknown where run.json says the key was at the proxy (key_proxy, or egress.keys = proxy) and names no such
-    host, or where a name of run.json or of its egress block, or egress.keys, holds the mask (run.json is written
-    masked, names included): the run may have reached a public host the record cannot name."""
+    public host name: teamlib.keyroute.route_host; the key proxy dials a public host at port 443 only). PRIVATE for a
+    route to a host:port pair of [egress] private (the team's own model gateway, T-71): it names no public host, and
+    where the gateway sent the calls on is not the record's to say. None for a run that kept its key. unknown where
+    run.json says the key was at the proxy (key_proxy, or egress.keys = proxy) and names neither, or where a name of
+    run.json or of its egress block, or egress.keys, holds the mask (run.json is written masked, names included):
+    the run may have reached a public host the record cannot name."""
     plan, egress = spec.get("key_proxy"), spec.get("egress")
     egress = egress if isinstance(egress, dict) else {}
     if any(MASK in str(name) for name in (*spec, *egress, egress.get("keys"))):
@@ -112,7 +116,16 @@ def routed_host(spec: dict) -> str | None:
     host = route.get("host") if isinstance(route, dict) else None
     if isinstance(host, str) and EGRESS_HOST.fullmatch(host) and not host.startswith("."):
         return f"{host}:443"
+    if isinstance(host, str) and private_pair(host) == host:
+        return PRIVATE
     return UNKNOWN
+
+
+def private_pair(host: str) -> str | None:
+    """keyroute.private_pair, or None beside a keyroute.py that has none: a pair is then no public host and no private
+    one the record can name, so the run reads as unknown, never as a public host."""
+    check = getattr(keyroute, "private_pair", None)
+    return check(host) if check is not None else None
 
 
 def egress_summary(stage: Path, spec: dict) -> dict:
@@ -125,11 +138,12 @@ def egress_summary(stage: Path, spec: dict) -> dict:
     kept nor replaced; it makes log "unknown", as the log does not name every public host the run reached (so no
     sovereign flag rests on it); so does a line longer than LINE_MAX, which is never held. log is null (None)
     without a proxy, without a log file, or when egress.log is a link. A routed run ([egress] keys = proxy) names
-    its route's host too (routed_host): the key proxy dials it beside the egress proxy, so egress.log never does."""
+    its route's host too (routed_host): the key proxy dials it beside the egress proxy, so egress.log never does; a
+    route to a pair of [egress] private counts one in private instead and names no host."""
     mode = egress_mode(spec)
     route = routed_host(spec)
-    known = [route] if route not in (None, UNKNOWN) else []
-    summary = {"mode": mode, "log": None, "hosts": known, "private": 0, "refused": 0}
+    known = [route] if route not in (None, UNKNOWN, PRIVATE) else []
+    summary = {"mode": mode, "log": None, "hosts": known, "private": int(route == PRIVATE), "refused": 0}
     handle = opened(Path(stage) / "egress.log") if mode == "proxy" else None
     if handle is None:
         return summary

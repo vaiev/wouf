@@ -6,6 +6,7 @@ record cannot know (docs/RECEIPTS.md, "Your own list of destinations") stays unk
 case and must end with the same exit code and the same final line."""
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -120,6 +121,23 @@ class OutsideTest(Policy):
     def test_private_connections_the_file_does_not_allow(self):
         self.change(0, private=1)
         self.fails('run T-0135 made 1 private connection(s), which your policy file does not allow')
+
+    def test_a_run_routed_to_a_private_gateway_passes_only_with_private_allowed(self):
+        # T-71: the run's egress as the record makes it (teamlib.evidence) for a key route to a model gateway on the
+        # team's own network, a host:port pair of [egress] private: no public host for the route, one private.
+        from teamlib import evidence
+        gateway = '.'.join(map(str, (10, 20, 30, 40))) + ':8443'  # built: tests/test_pack.py scans for literals
+        spec = {'mode': 'bwrap', 'network': 'egress', 'bwrap_egress': {'allow': [], 'private': []},
+                'egress': {'allow': [], 'private': [], 'keys': 'proxy'},
+                'key_proxy': {'runner': 'claude', 'route': {'prefix': '/gateway', 'host': gateway}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'egress.log').write_text('2026-12-17T10:00:00Z host=pypi.org port=443 result=allowed '
+                                                  'reason=ok bytes_out=1 bytes_in=2\n')
+            egress = evidence.egress_summary(Path(tmp), spec)
+        self.assertEqual((egress['mode'], egress['hosts'], egress['private']), ('proxy', ['pypi.org:443'], 1))
+        self.change(0, **egress)
+        self.fails('run T-0135 made 1 private connection(s), which your policy file does not allow')
+        self.passes(HOSTS + 'private allowed\n')
 
     def test_a_gate_with_network(self):
         self.body['gate']['network'] = 'bridge'

@@ -767,6 +767,28 @@ class BwrapHandOffTest(unittest.TestCase):
         self.assertEqual(egress_args[-2:], ["--parent", "proxy.example:3128"])
         self.assertEqual(key_args[-2:], ["--parent", "proxy.example:3128"])
 
+    def test_a_private_route_is_the_key_proxys_alone_and_dialled_beside_the_parent(self) -> None:
+        # T-71 (D-A): a key route to a model gateway on the team's network, a pair of [egress] private. The key proxy
+        # gets the pair and the parent (it dials a private pair directly); the egress proxy gets neither the pair nor
+        # a way to it, and run.json's egress.private leaves it out.
+        gateway = ".".join(map(str, (10, 20, 30, 40))) + ":8443"
+        other = ".".join(map(str, (192, 168, 7, 9))) + ":11434"
+        route = {"prefix": "/gw", "host": gateway, "header": "authorization", "key": "MODEL_KEY", "paths": ["/v1/x"]}
+        engine.EGRESS[:] = [lambda *args: {"allow": ["pypi.org"], "private": [other, gateway], "source": str(PROXY),
+                                           "parent": "proxy.example:3128"}]
+        engine.egress_prepare(self.ini, {}, {}, "bwrap", "fake")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ctl").mkdir()
+            staged = bwrap.egress_stage(Path(tmp), {"runner": "fake", "route": route})
+            spec = {"stage": tmp, "bwrap_egress": staged["bwrap_egress"]}
+            bwrap.KEY_PROXY[:] = [{"routes": [route], "keys": {}}]
+            egress_args, key_args = bwrap.proxy_args(spec, bwrap.PROGRAM), bwrap.proxy_args(spec, bwrap.KEY_PROGRAM)
+        self.assertEqual(staged["egress"]["private"], [other])
+        self.assertEqual(egress_args[-4:], ["--private", other, "--parent", "proxy.example:3128"])
+        self.assertNotIn(gateway, egress_args)
+        self.assertEqual([key_args[i + 1] for i, arg in enumerate(key_args) if arg in ("--private", "--parent")],
+                         [gateway, "proxy.example:3128"])
+
     def test_without_it_neither_gets_the_option(self) -> None:
         staged, egress_args, key_args = self.staged({"allow": ["pypi.org"], "private": [], "source": str(PROXY)})
         self.assertNotIn("parent", staged["egress"])
