@@ -18,7 +18,7 @@ ABSOLUTE = re.compile(r'\b(?:https?:)?//([a-z0-9.-]+)', re.I)
 FOOTER_HOST = 'vaiev.com'  # only as the href of an <a> in the site-foot footer ("Made by VAIEV", "Privacy")
 # the guide: one page for each part (scripts/build_site_docs.py::PAGES), docs.html is its first
 GUIDE_PAGES = ('docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
-               'docs-limits.html', 'docs-public-sector.html', 'docs-sources.html')
+               'docs-limits.html', 'docs-public-sector.html', 'docs-models.html', 'docs-sources.html')
 # the public sector page in four languages (hand-written): language, file, title
 PUBLIC_SECTOR = (('en', 'public-sector.html', 'WOUF: Public sector'), ('de', 'oeffentliche-hand.html', 'WOUF: Öffentliche Hand'),
                  ('fr', 'secteur-public.html', 'WOUF: Secteur public'), ('it', 'settore-pubblico.html', 'WOUF: Settore pubblico'))
@@ -40,7 +40,7 @@ TITLES = {'index.html': 'WOUF: verifiable, contained agent work', 'docs.html': '
           '404.html': 'WOUF: Page not found', 'og-card.html': 'WOUF: Social preview card',
           'docs-getting-started.html': 'WOUF: Getting started', 'docs-install.html': 'WOUF: Install', 'docs-first-ten-minutes.html': 'WOUF: The first ten minutes',
           'docs-method.html': 'WOUF: Method', 'docs-safety.html': 'WOUF: Safety', 'docs-limits.html': 'WOUF: Limits',
-          'docs-public-sector.html': 'WOUF: Public sector in detail',
+          'docs-public-sector.html': 'WOUF: Public sector in detail', 'docs-models.html': 'WOUF: Models behind your own door',
           'docs-sources.html': 'WOUF: Sources', **{n: t for _, n, t in PUBLIC_SECTOR}}
 LONG_DASHES = ('—', '–')
 # The head of index.html, lines 7 to 23, byte for byte: W3 three times, W1 as the one description, W4 in the alt text.

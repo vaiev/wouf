@@ -28,7 +28,7 @@ The policy file is plain text, one approved destination a line, such as `host ga
 ## Which model, which route
 
 - **An open model on the office's own servers.** The bots' processing stays on those systems; the lead's own agent CLI is a separate choice. A run with `network = none` has no network at all. A run with `egress` that connects only to the pairs in `[egress] private = host:port` reaches no public host, and its record lists none. The pack ships only an empty `local` runner to fill in, and the office has to verify that setup itself.
-- **A cloud model under the office's own contract.** The office points the agent CLI at the endpoint it approved and sets `needs.<runner>` in the `[egress]` section to the hosts it approved. WOUF has no tested recipe for such an endpoint yet. A regional endpoint does not by itself mean that requests are processed in that region; which regions can process a request is a question for the provider and the contract.
+- **A cloud model under the office's own contract.** The office points the agent CLI at the endpoint it approved and sets `needs.<runner>` in the `[egress]` section to the hosts it approved. [Models behind your own door](models.md) has config blocks for such an endpoint, checked against WOUF's own code and not run against a real endpoint. A regional endpoint does not by itself mean that requests are processed in that region; which regions can process a request is a question for the provider and the contract.
 - **A personal subscription or a vendor login.** The built-in host lists are the vendors' own model and login services. They are made for one person at their own computer, and an office replaces them with what it approved.
 
 ## Where to start
@@ -39,7 +39,7 @@ The policy file is plain text, one approved destination a line, such as `host ga
 
 ## Set it up
 
-Start from [An authority, such as the Swiss federal administration](https://github.com/vaiev/wouf/blob/main/docs/guide/examples.md#an-authority-such-as-the-swiss-federal-administration): who decides what information may be used, where it is processed, which destinations are allowed, keys, autonomy and the review the organisation arranges itself. For the record described on this page, add four steps.
+Start from [An authority, such as the Swiss federal administration](https://github.com/vaiev/wouf/blob/main/docs/guide/examples.md#an-authority-such-as-the-swiss-federal-administration): who decides what information may be used, where it is processed, which destinations are allowed, keys, autonomy and the review the organisation arranges itself. The `[runner.<runner>]` and `[egress]` lines for each way to reach a model, through the office's gateway, a cloud provider's endpoint or its own servers, are in [Models behind your own door](models.md). For the record described on this page, add four steps.
 
 1. Use container mode or `bwrap`, never `host`. A run without a sandbox fails the check above.
 2. Set `network = egress`; the egress proxy ships with the pack, so `proxy` in the `[egress]` section can stay empty. In that section set `needs.<runner>` and `allow` to the hosts the office approved; without `needs.<runner>`, a CLI the pack knows gets its vendor's hosts. A brief's `Egress:` line can add a host for one task, with the lead's recorded yes. Run each agent CLI once, read the refused hosts in `egress.log`, and decide about each of them.

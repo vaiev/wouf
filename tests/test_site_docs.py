@@ -14,13 +14,13 @@ from support import writable_copy  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/build_site_docs.py'
 GUIDE = ('docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'docs-method.html', 'docs-safety.html',
-         'docs-limits.html', 'docs-public-sector.html', 'docs-sources.html')
+         'docs-limits.html', 'docs-public-sector.html', 'docs-models.html', 'docs-sources.html')
 GENERATED = GUIDE + ('changelog.html', 'contribute.html')
 MARKDOWN = tuple(name[:-len('.html')] + '.md' for name in GENERATED)
 SITE = ROOT / 'site'
 # the groups of the guide's navigation and their pages, in reading order
 GROUPS = (('Start', ['docs.html', 'docs-getting-started.html', 'docs-install.html', 'docs-first-ten-minutes.html', 'examples.html']),
-          ('Understand', ['docs-method.html', 'docs-safety.html', 'docs-limits.html', 'docs-public-sector.html']),
+          ('Understand', ['docs-method.html', 'docs-safety.html', 'docs-limits.html', 'docs-public-sector.html', 'docs-models.html']),
           ('Reference', ['docs-sources.html', 'changelog.html', 'contribute.html']))
 
 
@@ -314,7 +314,8 @@ y = 0; details.handlers.toggle(); flush(); assert.deepStrictEqual(current(), ['#
         parts, moved = (dict(pair.split('=') for pair in text.split(';')) for text in root.groups())
         self.assertEqual(parts, {'getting-started': 'docs-getting-started.html', 'install': 'docs-install.html', 'first-ten-minutes': 'docs-first-ten-minutes.html',
                                  'method': 'docs-method.html', 'safety': 'docs-safety.html', 'limits': 'docs-limits.html',
-                                 'public-sector': 'docs-public-sector.html', 'sources': 'docs-sources.html'})
+                                 'public-sector': 'docs-public-sector.html', 'models': 'docs-models.html',
+                                 'sources': 'docs-sources.html'})
         for name in GUIDE[1:]:
             self.assertNotIn('data-moved', (SITE / name).read_text(), name)
             for found in ids[name]:
@@ -404,7 +405,7 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
         self.assertEqual(re.findall(r'\]\(https://wouf\.dev/([^)]+\.md)\)', index), list(MARKDOWN))
         self.assertEqual(re.findall(r'^## (.+)$', index, re.M), ['Start', 'Understand', 'Reference', 'Optional'])
         full = (SITE / 'llms-full.txt').read_text()
-        self.assertEqual(full, '\n'.join((SITE / copy).read_text() for copy in MARKDOWN[:8]))
+        self.assertEqual(full, '\n'.join((SITE / copy).read_text() for copy in MARKDOWN[:9]))
         self.assertNotIn('# Sources', full)
         for name in ('llms.txt', 'llms-full.txt'):
             self.assertEqual((SITE / name).read_bytes(), generated[name])
@@ -424,6 +425,7 @@ assert.strictEqual(button.hidden, false);      // the button shows only where it
                             ('docs-first-ten-minutes.html', 'WOUF: The first ten minutes'), ('docs-method.html', 'WOUF: Method'),
                             ('docs-safety.html', 'WOUF: Safety'), ('docs-limits.html', 'WOUF: Limits'),
                             ('docs-public-sector.html', 'WOUF: Public sector in detail'),
+                            ('docs-models.html', 'WOUF: Models behind your own door'),
                             ('docs-sources.html', 'WOUF: Sources')):
             with self.subTest(page=name):
                 html = generated[name].decode('utf-8')

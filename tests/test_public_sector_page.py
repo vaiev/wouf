@@ -93,6 +93,16 @@ class FrameTest(unittest.TestCase):
                          'there has been no security audit by an outside party'):
             self.assertIn(sentence, self.text)
 
+    def test_the_models_page_holds_the_recipes(self):
+        # T-72: the recipes for a model behind the office's own door are on their own page, linked twice here.
+        raw = PAGE.read_text(encoding='utf-8')
+        self.assertNotIn('WOUF has no tested recipe for such an endpoint yet', self.text)
+        route = raw[raw.index('## Which model, which route'):raw.index('## Where to start')]
+        setup = raw[raw.index('## Set it up'):raw.index('## Check without WOUF')]
+        self.assertIn('[Models behind your own door](models.md)', route)
+        self.assertIn('[Models behind your own door](models.md)', setup)
+        self.assertNotIn('No tested recipe', section())
+
     def test_the_page_names_no_host_of_a_real_office_or_provider(self):
         hosts = set(re.findall(r'\b[a-z0-9.-]+\.(?:ch|com|org|net|dev|io)\b', self.text.lower()))
         self.assertEqual(hosts - {'github.com', 'wouf.dev', 'gateway.example.org'}, set())

@@ -47,6 +47,8 @@ PAGES = (
      'The known gaps, one by one.'),
     ('public-sector.md', 'docs-public-sector.html', 'Public sector', 'Public sector in detail', 'Understand',
      'For an authority, its suppliers and regulated teams: what WOUF can show, what it cannot, and how to set it up.'),
+    ('models.md', 'docs-models.html', 'Models', 'Models behind your own door', 'Understand',
+     'Config blocks for a model reached through your gateway, a cloud provider or your own server, each checked by a test.'),
     ('SOURCES.md', 'docs-sources.html', 'Sources', 'Sources', 'Reference',
      'Each claim in this guide, with the file that backs it and, where there is one, the test that checks it.'),
 )

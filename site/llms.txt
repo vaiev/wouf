@@ -15,6 +15,7 @@
 - [Safety](https://wouf.dev/docs-safety.md): Where the bots run, what they can reach, and where your data goes.
 - [Limits](https://wouf.dev/docs-limits.md): The known gaps, one by one.
 - [Public sector](https://wouf.dev/docs-public-sector.md): For an authority, its suppliers and regulated teams: what WOUF can show, what it cannot, and how to set it up.
+- [Models](https://wouf.dev/docs-models.md): Config blocks for a model reached through your gateway, a cloud provider or your own server, each checked by a test.
 
 ## Reference
 
