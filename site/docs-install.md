@@ -47,7 +47,7 @@ curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/SHA256SUMS
 curl -fLO https://github.com/vaiev/wouf/releases/download/vX.Y.Z/SHA256SUMS.sig
 ```
 
-Write the release key's line into a file named `release_signers`. The line stands in `install.sh` of that release, after `SIGNERS=`, and in `.agents/release_signers` at the release tag. Its first word is the key's name; use it after `-I`. Then check the signature and the digest, unpack, and install:
+Write the release key's line into a file named `release_signers`. The line stands in `install.sh` of that release, between the quotes after `SIGNERS=`, and in `.agents/release_signers` at the release tag. Its first word is the key's name; use it after `-I`. Then check the signature and the digest, unpack, and install:
 
 ```bash
 ssh-keygen -Y verify -f release_signers -I NAME -n wouf-release -s SHA256SUMS.sig < SHA256SUMS

@@ -55,15 +55,15 @@ SOURCES = (
      "no upgrade step from one release to the next has run yet"),
     ("- The key proxy outside its tests", "docs/ROADMAP.md#New in 0.2.4",
      "behind the switch `[egress] keys = proxy`, off by default"),
-    ("- The key proxy outside its tests", "docs/ROADMAP.md#After 0.2.5", "the trial on bwrap, which comes next"),
-    ("- The key proxy in container mode", "docs/ROADMAP.md#After 0.2.5", "the key proxy in container mode"),
-    ("- A sandbox without a container engine on macOS", "docs/ROADMAP.md#After 0.2.5",
+    ("- The key proxy outside its tests", "docs/ROADMAP.md#After 0.2.6", "the trial on bwrap, which comes next"),
+    ("- The key proxy in container mode", "docs/ROADMAP.md#After 0.2.6", "the key proxy in container mode"),
+    ("- A sandbox without a container engine on macOS", "docs/ROADMAP.md#After 0.2.6",
      "A sandbox without a container engine on macOS"),
-    ("- Connector wiring for Codex CLI", "docs/ROADMAP.md#After 0.2.5", "Connector wiring for Codex CLI"),
-    ("- Signatures that generic DSSE tools", "docs/ROADMAP.md#After 0.2.5",
+    ("- Connector wiring for Codex CLI", "docs/ROADMAP.md#After 0.2.6", "Connector wiring for Codex CLI"),
+    ("- Signatures that generic DSSE tools", "docs/ROADMAP.md#After 0.2.6",
      "so that generic DSSE tools such as cosign can check an attestation"),
-    ("- Hardware-backed keys", "docs/ROADMAP.md#After 0.2.5", "for a person's countersignature"),
-    ("- Tool results bound into the attestation", "docs/ROADMAP.md#After 0.2.5",
+    ("- Hardware-backed keys", "docs/ROADMAP.md#After 0.2.6", "for a person's countersignature"),
+    ("- Tool results bound into the attestation", "docs/ROADMAP.md#After 0.2.6",
      "bound into the attestation by their digest"),
 )
 
@@ -123,7 +123,7 @@ class ReadmeStatusTest(unittest.TestCase):
         self.assertIn("\n### Status\n\n- ", part)
         entry = part[part.index("\n### Status\n"):part.index("\n### Version ")]
         for file, heading in (("README.md", "Status"), ("README.md", "Limits"), ("docs/ROADMAP.md", "In progress"),
-                              ("docs/ROADMAP.md", "New in 0.2.4"), ("docs/ROADMAP.md", "After 0.2.5")):
+                              ("docs/ROADMAP.md", "New in 0.2.4"), ("docs/ROADMAP.md", "After 0.2.6")):
             self.assertIn(f"`{file}::{heading}`", entry)
             self.assertIn(f"\n## {heading}\n", (ROOT / file).read_text(encoding="utf-8"))
         for method in ("test_the_guides_limits_page_carries_the_same_lists",

@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.5 contains, what is being built now, and what may come after. Version 0.2.5 is the latest release, dated 2026-12-21 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.6 contains, what is being built now, and what may come after. Version 0.2.6 is the latest release, dated 2026-12-DD (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.5 contains
+## Now: what 0.2.6 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4 and 0.2.5 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3", "New in 0.2.4" and "New in 0.2.5", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5 and 0.2.6 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3", "New in 0.2.4", "New in 0.2.5" and "New in 0.2.6", below).
 
 ### The team
 
@@ -133,11 +133,27 @@ Not in 0.2.4; `CHANGELOG.md` lists them under "[0.2.5] - 2026-12-21", with the k
 - The lead's dispatch skill has three more steps: shared usage, blind reviews and claims gone quiet. They are instructions to the lead; the brief `team flow` writes for a later review round is the first round's but for the head and the round (`skills/dispatch.md`, `teamlib/flow.py::flow_brief`).
 - The verifier in one file, `verifier/wouf-verify.py`, for people without WOUF: Python 3.9 or newer, git and `ssh-keygen`, no other WOUF code. For an attestation of the DSSE form that `team attest make` stored, given the same `--key` and `--signers`, it ends with the same exit code and final line as `team attest verify`, and `tests/test_wouf_verify.py` compares the two; where it differs on purpose is listed in `docs/RECEIPTS.md` under "One file" (`verifier/wouf-verify.py::main`, `teamlib/verify.py::do_verify`).
 
+## New in 0.2.6
+
+Not in 0.2.5; `CHANGELOG.md` lists them under "[0.2.6] - 2026-12-DD", with the known limits. There is one upgrade step, which a team does by hand: `.agents/bin/team connector restore` after the update (`.agents/upgrade/0.2.6.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
+
+- The files of a release, built from a commit and checked against a signers file: `wouf-X.Y.Z.tar.gz`, `wouf-verify.py`, `install.sh` and `SHA256SUMS`, which the owner signs with a key of their own in the namespace `wouf-release`; the script never signs. The pack carries `.agents/release_signers` (`scripts/release_pack.py::build_files`, `scripts/release_pack.py::check`, `scripts/release_pack.py::signed_by`).
+- `team init` puts the pack into a folder with only Python: no agent CLI, no git, no network. It keeps every file that is already there, refuses a folder that has a team and removes what it wrote when it stops half way (`teamlib/init.py::do_init`, `teamlib/init.py::plan_for`, `teamlib/init.py::undo`).
+- `team setup` asks the setup's five questions in the terminal, writes only those lines of `team/config.ini`, never takes a key and ends with `team doctor` (`teamlib/setup.py::do_setup`, `teamlib/setup.py::detect`, `teamlib/setup.py::defaults`).
+- `team update` takes signed release files: it unpacks nothing until a key in the installed `.agents/release_signers` signed `SHA256SUMS` and the archive has the listed digests; a git source needs `--unsigned` (`teamlib/update.py::checked_release`, `teamlib/update.py::signed_by`, `teamlib/update.py::source_mode`).
+- `install.sh` installs the one release written into it, after it checked the signature and the archive's digest; it shows the signer's fingerprint and asks, or takes `--yes`; the build writes the version and the key lines into the released copy (`scripts/release_pack.py::released_installer`).
+- The egress proxy and the key proxy ship in the pack, and an empty `[egress] proxy` or `[egress] key_proxy` means the pack's file; `team doctor` says which file is used (`teamlib/core.py::PACK_PROXIES`, `teamlib/core.py::egress_proxy_name`, `teamlib/status.py::proxy_line`, `teamlib/bwrap.py::login_proxy`, `teamlib/bwrap.py::build_proxy`).
+- `[egress] parent = host:port`, one upstream HTTP proxy for the egress proxy and the key proxy, with no direct dial when it fails (`teamlib/usage.py::egress_parent`, `teamlib/usage.py::egress_via`, `tools/egress_proxy.py::parse_parent`, `tools/key_proxy.py::parse_parent`).
+- The example bots and connectors and the optional skills and tools live in `extras/`, outside the pack and every release archive; a connector is read in `team/connectors/<name>.md` alone, and `team connector restore` copies the ones a team bot names from the pack's old folder or an update backup (`teamlib/connectors.py::do_connector`, `teamlib/connectors.py::from_backups`, `teamlib/engine.py::connector`).
+- `team attest verify --egress-policy FILE` and the verifier in one file check a record's bot runs against the list of destinations of whoever verifies; a run whose model key was at the key proxy names its route's host (`teamlib/verify.py::egress_policy`, `teamlib/verify.py::policy_of`, `verifier/wouf-verify.py::egress_policy`, `teamlib/evidence.py::egress_summary`).
+- The public history gets one commit per landed change, each with the tree its attestation signed, after a leak scan of every tree in the range; the script never pushes, tags or signs (`scripts/export_public.py::leak_scan`, `scripts/export_public.py::write_commits`, `scripts/export_public.py::verify`).
+- Two guide pages: Install, with three commands, the check by hand and what it proves, and a page for the public sector and regulated teams (`scripts/build_site_docs.py::PAGES`).
+
 ## In progress
 
-- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3 (`.agents/upgrade/0.2.3.md`, from 0.2.2, no steps), 0.2.4 (`.agents/upgrade/0.2.4.md`, from 0.2.3, one step that a team does by hand; no script) and 0.2.5 (`.agents/upgrade/0.2.5.md`, from 0.2.4, no steps), so no upgrade step from one release to the next has run yet.
+- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3 (`.agents/upgrade/0.2.3.md`, from 0.2.2, no steps), 0.2.4 (`.agents/upgrade/0.2.4.md`, from 0.2.3, one step that a team does by hand; no script), 0.2.5 (`.agents/upgrade/0.2.5.md`, from 0.2.4, no steps) and 0.2.6 (`.agents/upgrade/0.2.6.md`, from 0.2.5, one step that a team does by hand; no script), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.5
+## After 0.2.6
 
 Plans, not promises. Nothing here has a date.
 

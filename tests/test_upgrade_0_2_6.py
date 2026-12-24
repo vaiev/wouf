@@ -5,7 +5,12 @@ updater runs afterwards, names each connector an active bot lost and the command
 `team connector restore` copies every connector a team bot names from the pack's old folder or the newest backup
 that holds it into team/connectors: a preview first, nothing over a file the team has. The shipped
 .agents/upgrade/0.2.6.md says so. Nothing here reads the repository's extras/ folder: the pack suite passes
-without it."""
+without it.
+
+The release notes (T-68) add: the same upgrade from a folder of release files signed with a throwaway key, which a
+folder signed by another key does not start; the check by hand that the note shows for the last unsigned step, run
+on such a release; and what else the note tells an existing team. The team of this fixture is at 0.2.5 with this
+tree's updater. The updater 0.2.5 shipped, which clones and checks no signature, is not run by any test."""
 from __future__ import annotations
 
 import json
@@ -18,11 +23,14 @@ import tarfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_upgrade_0_2_1 as fixture  # noqa: E402  (a module, so its own tests do not run again here)
+import test_team_update_release as signed  # noqa: E402  (modules, so their own tests do not run again here)
+import test_upgrade_0_2_1 as fixture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTE = ROOT / '.agents' / 'upgrade' / '0.2.6.md'
 MANIFEST = fixture.MANIFEST
+CONFIG = ROOT / '.agents' / 'team' / 'config.ini'
+SIGNERS = signed.SIGNERS
 OLD = '.agents/connectors/'
 TEAM = '.agents/team/connectors/'
 BLOCK = '```json\n{"transport": "http", "url": "https://mcp.example.invalid/%s", "headers": {}}\n```\n'
@@ -76,6 +84,86 @@ class UpgradeTo026Test(fixture.UpgradeTo021Test):
     def updated(self) -> subprocess.CompletedProcess:
         """The update as the team's updater does it: the pack's connectors retire, then team doctor runs."""
         return self.team('update', '--unsigned', '--from', str(self.source), '--yes')
+
+    # ---- a release signed with a throwaway key (T-68)
+
+    pack_files, make_release, sign = (signed.ReleaseTest.pack_files, signed.ReleaseTest.make_release,
+                                      signed.ReleaseTest.sign)
+
+    def key(self, name: str) -> Path:
+        path = self.root / f'key-{name}'
+        done = subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', str(path)],
+                              capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return path
+
+    def trust(self, name: str, key: Path) -> str:
+        """The team and the release carry one signers file with this key; returns its line."""
+        public = ' '.join(Path(str(key) + '.pub').read_text().split()[:2])
+        line = f'{name} namespaces="{signed.NAMESPACE}" {public}'
+        for folder in (self.project, self.source):
+            (folder / SIGNERS).write_text('# release signers\n' + line + '\n', encoding='utf-8')
+        (self.project / MANIFEST).write_text('\n'.join(self.managed(self.project)) + '\n', encoding='utf-8')
+        self.commit(self.project)
+        self.commit(self.source)
+        return line
+
+    def fingerprint(self, key: Path) -> str:
+        done = subprocess.run(['ssh-keygen', '-l', '-E', 'sha256', '-f', str(key) + '.pub'], capture_output=True,
+                              text=True, check=True)
+        return done.stdout.split()[1]
+
+    def test_a_team_at_0_2_5_takes_a_signed_release_folder_and_not_one_another_key_signed(self) -> None:
+        self.owner, other = self.key('owner'), self.key('other')
+        self.trust('owner', self.owner)
+        before = self.snapshot(self.project)
+        self.release = self.root / 'release-other'
+        self.make_release(version='0.2.6', key=other)
+        refused = self.team('update', '--from', str(self.release), '--yes')
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertEqual(refused.stderr.strip().splitlines()[-1],
+                         'refused: signature: not by a key of the installed .agents/release_signers', refused.stderr)
+        self.assertNotIn('Upgrade path', refused.stdout)
+        self.assertEqual(self.snapshot(self.project), before)
+        self.release = self.root / 'release'
+        self.make_release(version='0.2.6')
+        result = self.team('update', '--from', str(self.release), '--yes')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)  # doctor has an item to fix
+        self.assertIn(f'Source: release 0.2.6, signed by owner ({self.fingerprint(self.owner)})', result.stdout)
+        self.assertNotIn('unsigned source', result.stdout)
+        self.assertIn('Upgrade path: 0.2.5 -> 0.2.6', result.stdout)
+        for name in self.old:
+            self.assertIn('  ' + name + '\n', result.stdout.split('Retired: ', 1)[1])
+        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.6\n')
+        self.assertIn('fix  worker: connector github is not in team/connectors/\n'
+                      '     → .agents/bin/team connector restore', result.stdout)
+
+    def test_the_notes_check_by_hand_passes_on_a_signed_release_and_gives_a_source_the_update_takes(self) -> None:
+        self.owner = self.key('owner')
+        line = self.trust('owner', self.owner)
+        self.release = self.root / 'hand'
+        self.make_release(version='0.2.6')
+        (self.release / 'release_signers').write_text(line + '\n', encoding='utf-8')
+        block = re.search(r'```bash\n(.*?)```', NOTE.read_text(encoding='utf-8'), re.DOTALL).group(1)
+        commands = [c.replace(' -I NAME ', ' -I owner ') for c in block.splitlines()]
+        self.assertEqual([c.split()[0] for c in commands], ['ssh-keygen', 'grep', 'tar', 'git', 'git', 'git'])
+        if not shutil.which('sha256sum'):  # the note names the other tool for a computer without it
+            commands[1] = commands[1].replace('sha256sum -c -', 'shasum -a 256 -c -')
+        said = []
+        for command in commands:
+            done = subprocess.run(['sh', '-c', command], cwd=self.release, env=self.env, capture_output=True,
+                                  text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, command + '\n' + done.stdout + done.stderr)
+            said.append(done.stdout)
+        self.assertEqual(said[0], f'Good "wouf-release" signature for owner with ED25519 key '
+                                  f'{self.fingerprint(self.owner)}\n')
+        self.assertEqual(said[1], 'wouf-0.2.6.tar.gz: OK\n')
+        # The folder is now a git repository, the kind of source the updater of 0.2.5 takes; this tree's updater
+        # takes it as an unsigned one.
+        result = self.team('update', '--unsigned', '--from', str(self.release / 'wouf-0.2.6'), '--yes')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)  # doctor has an item to fix
+        self.assertIn('Upgrade path: 0.2.5 -> 0.2.6', result.stdout, result.stdout + result.stderr)
+        self.assertEqual((self.project / '.agents/VERSION').read_text(encoding='utf-8'), '0.2.6\n')
 
     def test_the_update_retires_the_pack_connectors_and_doctor_names_the_way_back(self) -> None:
         result = self.updated()
@@ -267,6 +355,55 @@ class NoteTest(unittest.TestCase):
                        '`team bot add ID --from DIR`'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.flat)
+
+    def test_the_note_shows_the_check_by_hand_for_the_last_unsigned_step(self) -> None:
+        for phrase in ('**The step from 0.2.5 is the last one without a signature.**',
+                       'it clones a git repository and checks no signature', 'In a new, empty folder',
+                       '`SHA256SUMS`, `SHA256SUMS.sig` and `wouf-0.2.6.tar.gz`', "`install.sh` between the quotes after `SIGNERS=`",
+                       '`.agents/release_signers` at the tag',
+                       '`Good "wouf-release" signature for NAME with ED25519 key SHA256:...`',
+                       '`wouf-0.2.6.tar.gz: OK`', 'That line alone proves little',
+                       'Compare the fingerprint it prints with the one wouf.dev shows and the one in the text of '
+                       'the release tag, and stop if they differ',
+                       '`.agents/bin/team update --from /path/to/wouf-0.2.6`',
+                       'tried by hand on 2026-12-24', 'no test runs the updater of 0.2.5'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.flat)
+        block = re.search(r'```bash\n(.*?)```', self.text, re.DOTALL).group(1)
+        self.assertEqual(self.text.count('```bash\n'), 1)
+        self.assertIn("grep '  wouf-0.2.6.tar.gz$' SHA256SUMS | sha256sum -c -\n", block)  # one archive's line
+        self.assertNotIn('--ignore-missing', self.text)
+        self.assertNotRegex(block, r'\|\s*(sh|bash)\b')  # nothing is piped into a shell
+        self.assertLess(self.flat.index('Compare the fingerprint'), self.flat.index('`.agents/bin/team update --from'))
+
+    def test_the_note_names_what_else_an_existing_team_meets(self) -> None:
+        for phrase in ('From 0.2.6 on, `team update` takes signed release files', '`--to X.Y.Z`', '`--from DIR`',
+                       'until a key in the installed `.agents/release_signers` signed `SHA256SUMS`',
+                       'now needs `--unsigned`', 'no signature was checked',
+                       '**A restored connector is the copy of 0.2.5.**', '`@playwright/mcp@latest`',
+                       '`extras/connectors/`', 'copy those two files into `team/connectors/` by hand',
+                       '`.agents/tools/egress_proxy.py`', '`.agents/tools/key_proxy.py`',
+                       'a copy never updates itself', 'empty `[egress] proxy` and `[egress] key_proxy`',
+                       "`egress proxy: the pack's`", 'delete your copies',
+                       "**An empty `[egress] proxy` now means the pack's file.**",
+                       'a `team bot login` and the prefix build', 'where 0.2.5 gave them none',
+                       '`CHANGELOG.md`, `[0.2.6]`'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.flat)
+        for dash in ('\u2014', '\u2013'):
+            self.assertNotIn(dash, self.text)
+        self.assertNotIn('catalog/', self.text)
+
+
+class ShippedConfigTest(unittest.TestCase):
+    def test_the_parent_is_documented_in_comments_and_not_set(self) -> None:
+        text = CONFIG.read_text(encoding='utf-8')
+        comments = ' '.join(line.lstrip('#').strip() for line in text.splitlines() if line.startswith('#'))
+        for phrase in ('parent = <host:port>: one upstream HTTP proxy', 'Empty (the default): the proxies connect '
+                       'directly', 'Not done: proxy authentication'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, comments)
+        self.assertNotRegex(text, r'(?m)^\s*parent\s*=')
 
 
 if __name__ == '__main__':

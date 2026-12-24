@@ -542,9 +542,10 @@ NEW_TEXT = {
          '\n'),
         '- Change receipts, called landing attestations since 0.2.2 (`docs/RECEIPTS.md`): R1',
         '(`teamlib/demo.py::do_demo`); since 0.2.0 it ends with a landing attestation (below).',
-        # The list of release entries grew with later releases (0.2.5 added 0.2.3 to 0.2.5); its end stands.
+        # The list of release entries grew with later releases (0.2.5 added 0.2.3 to 0.2.5, 0.2.6 itself, whose one
+        # step is done by hand); its end stands.
         '0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3',
-        'no steps), so no upgrade step from one release to the next has run yet.',
+        'so no upgrade step from one release to the next has run yet.',
     ),
     'docs/DESIGN.md': (
         ('- **The attestation store** (`team/receipts/<landed>.json`, in git) holds one signed landing '
