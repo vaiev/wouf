@@ -409,6 +409,31 @@ class Doctor(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 60)
         self.assertIn("fix  alpha CLI reports 'unknown', not 1.2.3, the pin: host runs do not check it\n", out)
 
+    def test_before_the_team_image_the_pin_note_says_team_image_comes_first(self) -> None:
+        # T-81: a newcomer in container mode met "this doctor could not ask the CLI where its bots run".
+        p = Project(mode="container", engine_name="fakeengine", runner="alpha")
+        self.addCleanup(p.close)
+        (p.bin / "fakeengine").write_text("#!/bin/sh\n[ \"$1 $2\" = 'image inspect' ] && exit 1\nexit 0\n")
+        (p.bin / "fakeengine").chmod(0o755)
+        p.set("[runner.alpha]\ninstall =\n", "[runner.alpha]\ninstall =\nversion = 1.2.3\n")
+        out = self.doctor(p)
+        self.assertIn("fix  team image ", out)
+        self.assertIn("note alpha: version 1.2.3 is pinned; the team image is not built yet, so its CLI cannot be "
+                      "asked: run .agents/bin/team image first\n", out)
+        self.assertNotIn("could not ask", out)
+
+    def test_where_another_item_is_to_fix_first_the_pin_says_nothing_more(self) -> None:
+        # An engine that does not answer is its own item to fix; the pin adds no line a reader can do nothing with.
+        p = Project(mode="container", engine_name="fakeengine", runner="alpha")
+        self.addCleanup(p.close)
+        (p.bin / "fakeengine").write_text("#!/bin/sh\nexit 1\n")
+        (p.bin / "fakeengine").chmod(0o755)
+        p.set("[runner.alpha]\ninstall =\n", "[runner.alpha]\ninstall =\nversion = 1.2.3\n")
+        out = self.doctor(p)
+        self.assertIn("fix  container engine: fakeengine", out)
+        self.assertNotIn("could not ask", out)
+        self.assertNotIn("is pinned", out)
+
     def test_no_pin_no_line_and_a_version_without_a_pin_is_named(self) -> None:
         p = self.project("alpha 1.2.3")
         self.assertNotIn("the pin", self.doctor(p))

@@ -278,7 +278,7 @@ def cmd_doctor(ini, clean: bool = False) -> int:
     key_doctor(ini, current, runners, check)
     parent_doctor(ini, check)
     pin_doctor(ini, current, runners, check, lambda cli: observed_version(
-        ini, current, cli, bwrap_usable and cli not in absent, built))
+        ini, current, cli, bwrap_usable and cli not in absent, built), unasked_note(current, reach, built))
     for decl in active_bots():
         for name in words(decl.get("connectors", "")):
             if CONNECTOR.match(name) and not (team_dir() / "connectors" / f"{name}.md").is_file():
@@ -310,10 +310,19 @@ def version_item(name: str, pin: str, printed: str, host: bool, check) -> None:
           + f", or set [{section}] version to the version you checked")
 
 
-def pin_doctor(ini, current: str, runners: set, check, observed) -> None:
+def unasked_note(current: str, reach: bool, built: bool) -> str:
+    """The pin note where the CLI could not be asked: before the team image exists, that `team image` comes first;
+    for any other reason nothing, as an item above already says what to fix."""
+    if current == "container" and reach and not built:
+        return "the team image is not built yet, so its CLI cannot be asked: run .agents/bin/team image first"
+    return ""
+
+
+def pin_doctor(ini, current: str, runners: set, check, observed, unasked: str = "") -> None:
     """Per runner: a version that is not a pin, an install that names {version} without one, Claude Code with --bare
     and no stored key it reads; with a pin, what `<cli> --version` says where its bots run (observed: None where it
-    cannot be asked) against it, as a run's version step compares them (core.pin_matches)."""
+    cannot be asked, then the note unasked, if any) against it, as a run's version step compares them
+    (core.pin_matches)."""
     for name in sorted(runners):
         section = f"runner.{name}"
         try:
@@ -333,7 +342,8 @@ def pin_doctor(ini, current: str, runners: set, check, observed) -> None:
             continue
         printed = observed(version_cli(command))
         if printed is None:
-            say(f"note {name}: version {pin} is pinned; this doctor could not ask the CLI where its bots run")
+            if unasked:
+                say(f"note {name}: version {pin} is pinned; {unasked}")
             continue
         version_item(name, pin, printed, current == "host", check)
 

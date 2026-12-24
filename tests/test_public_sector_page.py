@@ -84,7 +84,10 @@ class FrameTest(unittest.TestCase):
                          'For encrypted connections the proxy sees only the host name, and it records no content.',
                          'nothing makes one by itself',
                          'the gate ran without network',
-                         'does not compare it with the name inside the encrypted connection',
+                         # T-81: since T-70 the proxy compares the request's name with the ClientHello's.
+                         'compares it with the visible server name of the ClientHello',
+                         'What stays unseen is the `Host` header inside TLS',
+                         'For a host in `[egress] ech` only the visible name is checked.',
                          'A lead that is taken over can sign a false one.',
                          'an outbound proxy that asks for a sign-in is not supported',
                          'and neither is one that inspects TLS and needs its own CA',
@@ -92,6 +95,9 @@ class FrameTest(unittest.TestCase):
                          'It is maintained by one person.',
                          'there has been no security audit by an outside party'):
             self.assertIn(sentence, self.text)
+
+    def test_the_name_inside_tls_is_not_said_to_be_unchecked(self):
+        self.assertNotIn('does not compare it with the name inside the encrypted connection', self.text)
 
     def test_the_models_page_holds_the_recipes(self):
         # T-72: the recipes for a model behind the office's own door are on their own page, linked twice here.

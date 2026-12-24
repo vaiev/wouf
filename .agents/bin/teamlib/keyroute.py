@@ -263,10 +263,11 @@ def private_said(ini, runner: str, private: list, is_routed: bool) -> str:
     of this run's private key route, which only the key proxy reaches (teamlib.bwrap.egress_pairs)."""
     route = key_route(ini, runner) if is_routed else None
     pair = route["host"] if route and is_private(route) else None
-    through = " ".join(p for p in private if p != pair) or "none"
+    through = " ".join(p for p in private if p != pair)
     alone = f"; {pair} is reached through the key proxy alone (this run's key route)" if pair else ""
-    return (f"team: egress: private host:port of this run ({runner}): {through}; the proxy lets exactly these "
-            f"through ([egress] private) and refuses every other private address{alone}")
+    said = (f"{through}; the proxy lets exactly these through ([egress] private) and refuses every other private "
+            "address") if through else "the egress proxy lets no private address through ([egress] private)"
+    return f"team: egress: private host:port of this run ({runner}): {said}{alone}"
 
 
 def served_first(ini, current: str, pick) -> None:

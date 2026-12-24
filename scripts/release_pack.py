@@ -21,7 +21,9 @@ runs (docs/RELEASING.md).
 check ends 0 with a last line starting `verified-release X.Y.Z` only when SHA256SUMS.sig is a signature over
 SHA256SUMS in the namespace wouf-release by a key of FILE, the archive is there, every listed file that is there
 has its digest, the archive unpacks to the bytes of the .tar line, and DIR holds no file the sums do not list.
-Anything else ends 1 with a last line `refused: <reason>`. A usage error ends 2.
+Anything else ends 1 with a last line `refused: <reason>`. A usage error ends 2. check runs on Linux, macOS or WSL:
+on a system without os.O_NOFOLLOW or os.O_NONBLOCK (Windows) it cannot open a file without following a link and
+refuses.
 
 FILE is a release signers file (.agents/release_signers): comment lines, and lines of the form
 `NAME namespaces="wouf-release" ssh-ed25519 KEY` (or sk-ssh-ed25519@openssh.com for a key on a hardware token).
@@ -324,6 +326,10 @@ def unpacked(archive: bytes) -> bytes:
 
 
 def check(folder: Path, signers_file: Path) -> int:
+    for flag in ("O_NOFOLLOW", "O_NONBLOCK"):  # Windows has neither: refuse rather than read through a link
+        if not hasattr(os, flag):
+            raise Refused(f"this system cannot open a file without following a link (os.{flag}); "
+                          "run the check on Linux, macOS or WSL")
     if folder.is_symlink() or not folder.is_dir():
         raise Refused(f"{folder}: not a folder")
     signers = signers_of(read_plain(signers_file, SMALL))

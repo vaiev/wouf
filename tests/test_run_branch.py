@@ -370,6 +370,88 @@ class RunBranchTest(unittest.TestCase):
         self.assertEqual((result["state"], result["branch"], result["kept"]), ("done", None, []))
         self.assertEqual(self.branches(), [])
 
+    # T-81: the line about binary files leaves out out/result.bundle, the bundle WOUF makes, once its commits are in.
+
+    def test_an_imported_bundle_alone_gives_no_binary_line(self) -> None:
+        run = self.run_bot("c mine\n")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.result()["branch"], "wouf/T-1")
+        self.assertNotIn("binary files", run.stdout + run.stderr)
+        again = self.p.team("result", "worker", "T-1")
+        self.assertNotIn("binary files", again.stdout + again.stderr)
+
+    def test_other_binary_files_keep_their_line_without_the_bundle(self) -> None:
+        run = self.run_bot("c mine\nprintf '\\377\\376bin' > ../out/data.bin\n")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("team: 1 binary files of WOUF Worker were scanned as bytes; keys and registered values in them "
+                      "were masked, the rest is unchanged: out/data.bin\n", run.stderr)
+        self.assertNotIn("result.bundle", run.stderr.split("binary files", 1)[1].split("\n", 1)[0])
+
+    def test_a_key_masked_in_the_bundle_header_is_still_said(self) -> None:
+        # The header names the start commit with its subject, which git does not check: the masked bundle still
+        # imports, so the run names it among the masked binary files.
+        plain = "plain-header-bytes-8131"
+        self.p.store_secret("ALPHA_KEY", plain)
+        self.p.git("commit", "-q", "--allow-empty", "-m", f"start {plain}")
+        run = self.run_bot("c mine\n")
+        self.assertEqual(self.result()["branch"], "wouf/T-1", run.stdout + run.stderr)
+        self.assertIn("team: 1 binary files of WOUF Worker were scanned as bytes; keys and registered values in them "
+                      "were masked, the rest is unchanged: out/result.bundle\n", run.stderr)
+        again = self.p.team("result", "worker", "T-1")
+        self.assertIn("out/result.bundle", again.stdout + again.stderr)
+
+    def test_an_older_record_without_bundle_masked_still_names_the_bundle(self) -> None:
+        # Review of T-81: a result.json written before bundle_masked existed has no such field; the bundle is left
+        # out of the line only when the field is present and false, so such a record still names it.
+        plain = "plain-older-bytes-8131"
+        self.p.store_secret("ALPHA_KEY", plain)
+        self.p.git("commit", "-q", "--allow-empty", "-m", f"start {plain}")
+        run = self.run_bot("c mine\n")
+        self.assertEqual(self.result()["branch"], "wouf/T-1", run.stdout + run.stderr)
+        path = self.worker / "tasks" / "T-1" / "result.json"
+        record = json.loads(path.read_text())
+        del record["bundle_masked"]
+        path.write_text(json.dumps(record))
+        again = self.p.team("result", "worker", "T-1")
+        self.assertIn("team: 1 binary files of WOUF Worker were scanned as bytes; keys and registered values in them "
+                      "were masked, the rest is unchanged: out/result.bundle\n", again.stderr)
+
+    def test_a_key_masked_in_the_bundle_is_still_said(self) -> None:
+        # Uncompressed, the commit's bytes stand in the bundle as written: the value is masked there, the masked
+        # pack no longer imports, and the run names the bundle among the masked binary files and in the error.
+        plain = "plain-bundle-bytes-8131"
+        self.p.store_secret("ALPHA_KEY", plain)
+        run = self.run_bot(f"git config pack.compression 0\necho {plain} > note.txt\ngit add note.txt\n"
+                           "git commit -q -m note\n")
+        out = run.stdout + run.stderr
+        result = self.result()
+        self.assertIsNone(result["branch"])
+        self.assertIn("the commits did not reach branch wouf/T-1", result["error"])
+        self.assertNotIn(plain.encode(), (self.worker / "tasks" / "T-1" / "out" / "result.bundle").read_bytes())
+        self.assertIn("team: 1 binary files of WOUF Worker were scanned as bytes; keys and registered values in them "
+                      "were masked, the rest is unchanged: out/result.bundle\n", run.stderr)
+        self.assertNotIn(plain, out)
+
+    def test_a_key_masked_in_the_bundle_of_a_commit_git_has_is_still_said(self) -> None:
+        # Review of T-81: git already holds the bot's commit, so the fetch succeeds without reading the masked pack.
+        # The masking is recorded during collection, and the run still names the bundle.
+        plain = "plain-known-bytes-8131"
+        self.p.store_secret("ALPHA_KEY", plain)
+        same = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t " \
+               "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z\n"
+        commit = f"echo {plain} > note.txt\ngit add note.txt\ngit commit -q -m note\n"
+        start = self.p.git("rev-parse", "HEAD").strip()
+        subprocess.run(["sh", "-c", same + "git checkout -q -b known\n" + commit + f"git checkout -q {start}\n"],
+                       cwd=self.p.root, check=True, capture_output=True)
+        run = self.run_bot("git config pack.compression 0\n" + same + commit)
+        self.assertEqual(self.result()["branch"], "wouf/T-1", run.stdout + run.stderr)
+        self.assertNotIn(plain.encode(), (self.worker / "tasks" / "T-1" / "out" / "result.bundle").read_bytes())
+        self.assertTrue(self.result()["bundle_masked"])
+        self.assertIn("team: 1 binary files of WOUF Worker were scanned as bytes; keys and registered values in them "
+                      "were masked, the rest is unchanged: out/result.bundle\n", run.stderr)
+        again = self.p.team("result", "worker", "T-1")
+        self.assertIn("out/result.bundle", again.stdout + again.stderr)
+
 
 class IgnoredRefsOutputTest(unittest.TestCase):
     """T-12: how team run, team result and the receipt name the refs of other.bundle that were not taken."""

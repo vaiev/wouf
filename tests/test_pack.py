@@ -281,6 +281,23 @@ class OpenSourceFilesTest(unittest.TestCase):
         self.assertNotIn('"3.12"', pr_matrix.group(1))
         self.assertNotRegex(ci, r"uses: [^@\n]+@v\d")
 
+    def test_checkout_and_setup_python_stand_on_node_24_releases_pinned_to_a_commit(self) -> None:
+        # T-81: the releases before v5 run on Node 20, which GitHub retires; each pin is a full commit id with the
+        # version beside it, and the workflow keeps reading only and keeps no credentials in the checkout.
+        ci = (ROOT / ".github" / "workflows" / "docs-ci.yml").read_text(encoding="utf-8")
+        pins = {"actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0"}
+        for action, pin in pins.items():
+            with self.subTest(action=action):
+                used = re.findall(rf"uses: {action}@(.*)", ci)
+                self.assertTrue(used)
+                self.assertEqual(set(used), {pin})
+        for line in re.findall(r"uses: (.*)", ci):
+            with self.subTest(uses=line):
+                self.assertRegex(line, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")
+        self.assertEqual(ci.count("uses: actions/checkout@"), ci.count("persist-credentials: false"))
+        self.assertIn("permissions:\n  contents: read\n", ci)
+
     def test_scheduled_and_manual_runs_test_the_newest_python_too(self) -> None:
         # T-38: the scheduled and the manual run test the oldest promised, 3.12 and the newest released Python.
         ci = (ROOT / ".github" / "workflows" / "docs-ci.yml").read_text(encoding="utf-8")

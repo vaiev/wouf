@@ -289,8 +289,9 @@ def key_line(ini, mode: str, runner: str) -> tuple[str, bool]:
     if have:
         return f"{have[0]} is stored", False
     others = f" (or {' or '.join(auth[1:])})" if auth[1:] else ""
+    source = f"; for {auth[0]}, {KEY_FROM[auth[0]]}" if auth[0] in KEY_FROM else ""  # --yes has no next steps
     return (f"none stored; in your own terminal: cd {shlex.quote(str(PROJECT))} && .agents/bin/secret set "
-            f"{auth[0]}{others}"), True
+            f"{auth[0]}{others}{source}"), True
 
 
 def where_line(ini, mode: str) -> str:

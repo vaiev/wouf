@@ -84,7 +84,7 @@ class SetupTest(unittest.TestCase):
                 os.symlink(found, self.bin / tool)
         self.home = self.base / "home"
         (self.home / ".ssh").mkdir(parents=True)
-        self.env = {"PATH": f"{self.bin}:{Path(sys.executable).parent}", "HOME": str(self.home), "LC_ALL": "C",
+        self.env = {"PATH": str(self.bin), "HOME": str(self.home), "LC_ALL": "C",
                     "WOUF_SECRET_BACKEND": "file", "WOUF_SECRET_DIR": str(self.base / "secrets")}
         self.team = str(self.root / ".agents" / "bin" / "team")
 
@@ -114,6 +114,12 @@ class SetupTest(unittest.TestCase):
         return dict(new.split(" = ", 1) for _, new in self.changed().values())
 
     # ---- where bots run
+
+    def test_the_path_holds_only_the_stand_ins(self):
+        """A real docker, bwrap, node or agent CLI beside python3 (in /usr/bin, say) must not reach these tests (T-81)."""
+        self.assertEqual(self.env["PATH"], str(self.bin))
+        tools = ("docker", "podman", "bwrap", "node", "npm", "claude", "codex", "gemini", "grok", "git")
+        self.assertEqual([t for t in tools if shutil.which(t, path=self.env["PATH"])], [])
 
     def test_a_running_engine_makes_container_the_default(self):
         stub(self.bin, "docker")
@@ -395,6 +401,9 @@ class SetupTest(unittest.TestCase):
         code, out, err = self.setup("--yes", "--mode", "host", "--runner", "claude",
                                     env={"CLAUDE_CODE_OAUTH_TOKEN": "sk-" + "ant-oat01-" + "x" * 40})
         self.assertIn(f"cd {shlex.quote(str(self.root))} && .agents/bin/secret set CLAUDE_CODE_OAUTH_TOKEN", out)
+        # T-81: with --yes too, where the token comes from, as at a terminal (setup.KEY_FROM).
+        self.assertRegex(out, r"(?m)^Keys: .*; for CLAUDE_CODE_OAUTH_TOKEN, claude setup-token prints one for a "
+                              r"Claude subscription$")
         self.assertNotIn("x" * 40, self.config.read_text() + out + err)
         self.assertFalse((self.base / "secrets").exists() and any((self.base / "secrets").iterdir()))
         code, out, err = self.setup("--yes", "--mode", "container", "--runner", "agy")

@@ -428,6 +428,20 @@ class CheckTest(Fixture):
                     hashlib.sha256(data).hexdigest() + "  wouf-0.9.1.tar.gz" if line.endswith(".tar.gz") else line
                     for line in ls]), (1, "refused: archive: not one gzip member of a sane size"))
 
+    def test_a_system_that_cannot_refuse_a_link_ends_in_one_refusal(self) -> None:
+        # Windows has neither flag: the check of links is never dropped there, the check is refused (T-81).
+        for name in ("O_NOFOLLOW", "O_NONBLOCK"):
+            with self.subTest(attribute=name):
+                done = run(sys.executable, "-I", "-c",
+                           f"import os, runpy, sys; del os.{name}; sys.argv = sys.argv[1:]; "
+                           "runpy.run_path(sys.argv[0], run_name='__main__')",
+                           SCRIPT, "check", self.out, "--signers", self.signers)
+                text, err = done.stdout.decode(), done.stderr.decode()
+                self.assertEqual((done.returncode, err), (1, ""), text + err)
+                self.assertEqual(text.strip().splitlines(), [
+                    f"refused: this system cannot open a file without following a link (os.{name}); "
+                    "run the check on Linux, macOS or WSL"])
+
     def test_a_folder_that_is_a_link_is_refused(self) -> None:
         (self.tmp / "linked").symlink_to(self.out)
         code, text, err = pack("check", self.tmp / "linked", "--signers", self.signers)
@@ -527,6 +541,22 @@ class ShippedSignersTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, flat)
         self.assertNotIn("\u2014", flat)
+
+    def test_the_owner_document_runs_docs_ci_between_push_and_tag(self) -> None:
+        # T-81: docs-ci never runs after a push, a release tag cannot move, and only GitHub's own runners run the
+        # container tests with Docker: one manual run on the public main, all green, then the tag.
+        flat = " ".join((ROOT / "docs" / "RELEASING.md").read_text(encoding="utf-8").split())
+        step = flat.split("Check the new commits, push,", 1)[1].split("then build and sign", 1)[0]
+        for phrase in ("`docs-ci`", "public `main`", "`workflow_dispatch`", "every job", "green", "cannot move",
+                       "never runs after a push", "GitHub's own runners", "Docker"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, step)
+        self.assertLess(step.index("`workflow_dispatch`"), step.index("tag the last one"))
+
+    def test_the_owner_document_names_the_systems_the_check_runs_on(self) -> None:
+        flat = " ".join((ROOT / "docs" / "RELEASING.md").read_text(encoding="utf-8").split())
+        self.assertIn("The check runs on Linux, macOS or WSL", flat)
+        self.assertIn("`os.O_NOFOLLOW`", flat)
 
 
 if __name__ == "__main__":

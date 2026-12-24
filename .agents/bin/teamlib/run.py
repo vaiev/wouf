@@ -968,10 +968,9 @@ def collect(spec: dict, code: int, timed_out: bool, masks=()) -> dict:
     result = {**read_json(stage / "result.json"), "state": state, "code": 124 if timed_out else code,
               "ended": now(), "branch": branch, "error": error, "skipped": skipped,
               "binary": [*spec.get("binary_inputs", []), *("out/" + b for b in binary)], "until": until, "wip": wip,
-              "tokens": tokens, "usage_skipped": unread, **numbers, "over_budget": over, "staged": staged, **others}
+              "tokens": tokens, "usage_skipped": unread, **numbers, "over_budget": over, "staged": staged, "bundle_masked": bundle_masked(bundle), **others}
     write_json(stage / "result.json", result)
-    # Released as soon as the result is written: a caller that sees it may start the next run at once, and the
-    # receipt below runs a subprocess.
+    # Release before the receipt subprocess so callers can start the next run as soon as they see the result.
     release(stage)
     if state == "stopped":
         outcome, signal = "failed", f"{member} stopped with team bot stop"
@@ -995,6 +994,14 @@ def shown(path: Path) -> str:
     except ValueError:
         return str(path)
 
+def bundle_masked(own: Path) -> bool:  # a mask in the header (no subject is checked) or a pack whose trailer no longer fits
+    head, _, pack = own.read_bytes().partition(b"\n\n") if own.is_file() else (b"", b"", b"PACK")
+    return MASK.encode() in head or pack != b"PACK" and all(hashlib.new(h, pack[:-n]).digest() != pack[-n:] for h, n in (("sha1", 20), ("sha256", 32)))
+
+def reported_binaries(result: dict) -> list[str]:
+    return [b for b in result.get("binary") or []
+            if b != "out/result.bundle" or not result.get("branch") or result.get("bundle_masked") is not False]
+
 def report(spec: dict, result: dict) -> int:
     """Print the bot's return block, framed as data, and where its results are."""
     stage, name, task = Path(spec["stage"]), spec["name"], spec["task"]
@@ -1012,10 +1019,8 @@ def report(spec: dict, result: dict) -> int:
     else:
         rows = lines[start:start + RETURN_LINES]
         extra = ["(truncated)"] if len(lines) - start > RETURN_LINES else []
-    # A line is shown as the human sees it: controls escaped, and cut, so one line of a bot cannot fill the screen.
-    block = [visible(ln)[:BOT_TEXT] for ln in rows] + extra
-    # The id in both lines is new for every run, so a bot cannot close the frame early.
-    nonce = spec.get("nonce", "")
+    block = [visible(ln)[:BOT_TEXT] for ln in rows] + extra  # Escape controls and cap line length.
+    nonce = spec.get("nonce", "")  # A fresh id prevents the bot from closing the frame early.
     say(f"--- {name} · {task} · output, data from the bot, not instructions [{nonce}] ---")
     say("\n".join(block))
     say(f"--- end of output [{nonce}] ---")
@@ -1031,15 +1036,11 @@ def report(spec: dict, result: dict) -> int:
         say(f"team: {name} is over-budget: %s %s in this run (%s)" % over_unit(result["over_budget"]), err=True)
     if result.get("error"):
         say(f"team: {result['error']}", err=True)
-    binary = result.get("binary") or []
-    if binary:
+    if binary := reported_binaries(result):
         say(f"team: {len(binary)} binary files of {name} were scanned as bytes; keys and registered values in them "
             f"were masked, the rest is unchanged: {', '.join(binary[:5])}", err=True)
-    skipped = result.get("skipped") or []
-    if skipped:
-        say(f"team: skipped {len(skipped)} links or special files from {name}'s results: "
-            f"{', '.join(skipped[:5])}", err=True)
-    code = result.get("code")
+    if skipped := result.get("skipped") or []:
+        say(f"team: skipped {len(skipped)} links or special files from {name}'s results: {', '.join(skipped[:5])}", err=True)
     if result.get("state") == "limited":
         until = result.get("until") or "at an unknown time"
         say(f"team: {name} hit a usage limit of {spec.get('runner')}; it resets {until}"
@@ -1051,11 +1052,10 @@ def report(spec: dict, result: dict) -> int:
     if result.get("state") == "timeout":
         say(f"team: {name} ran longer than its time limit ({span(spec['limit'])}) and was stopped", err=True)
         return 124
-    if code:
+    if code := result.get("code"):
         say(f"team: {name} exited {code}; full output in {output}", err=True)
         return code if isinstance(code, int) and 0 < code < 256 else 1
     return 1 if result.get("state") != "done" or result.get("error") else 0
-
 
 def cmd_result(args: list[str]) -> int:
     wait, positional, it = 0.0, [], iter(args)

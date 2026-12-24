@@ -190,6 +190,15 @@ class StartArgumentsTest(PrivateRouteCase):
         self.assertTrue(through.endswith(f": {OTHER}"), line)
         self.assertIn(f"{GATEWAY} is reached through the key proxy alone (this run's key route)", rest)
 
+    def test_a_route_pair_that_is_the_only_private_pair_is_said_as_the_key_proxys_alone(self) -> None:
+        # T-81: "none; the proxy lets exactly these through" read as if the gateway were closed.
+        line = keyroute.private_said(config(GATEWAY, GATEWAY), "claude", [GATEWAY], True)
+        self.assertEqual(line, f"team: egress: private host:port of this run (claude): the egress proxy lets no "
+                               f"private address through ([egress] private); {GATEWAY} is reached through the key "
+                               f"proxy alone (this run's key route)")
+        self.assertNotIn("none", line)
+        self.assertNotIn("exactly these", line)
+
     def test_a_public_route_passes_no_pair_to_the_key_proxy(self) -> None:
         self.p.config.write_text(self.p.config.read_text().replace(route_line(GATEWAY), ""))
         _, argvs = self.launched()
