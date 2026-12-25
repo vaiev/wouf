@@ -66,8 +66,9 @@ class UpgradeTo026Test(fixture.UpgradeTo021Test):
         self.name_connectors('research', 'context7, github', status='proposed')
         (self.project / MANIFEST).write_text('\n'.join(self.managed(self.project)) + '\n', encoding='utf-8')
         self.commit(self.project)
-        if tuple(int(n) for n in (self.source / '.agents/VERSION').read_text().split('.')) < (0, 2, 6):
-            (self.source / '.agents/VERSION').write_text('0.2.6\n', encoding='utf-8')  # the release, ahead of it
+        if (self.source / '.agents/VERSION').read_text() != '0.2.6\n':
+            # The release is 0.2.6, whatever release this tree is at now (0.2.7 since T-82): its path stops there.
+            (self.source / '.agents/VERSION').write_text('0.2.6\n', encoding='utf-8')
             self.commit(self.source)
         self.assertFalse((self.source / '.agents/connectors').exists())
         self.assertFalse((self.source / '.agents/bots').exists())

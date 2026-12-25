@@ -1,12 +1,12 @@
 # Roadmap
 
-This page says what version 0.2.6 contains, what is being built now, and what may come after. Version 0.2.6 is the latest release, dated 2026-12-24 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.7 contains, what is being built now, and what may come after. Version 0.2.7 is the latest release, dated 2026-12-DD (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.6, dated 2026-12-24, 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
-## Now: what 0.2.6 contains
+## Now: what 0.2.7 contains
 
-Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5 and 0.2.6 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3", "New in 0.2.4", "New in 0.2.5" and "New in 0.2.6", below).
+Everything 0.1.0 contained, listed here, and what 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6 and 0.2.7 add ("New in 0.2.0", "New in 0.2.1", "New in 0.2.2", "New in 0.2.3", "New in 0.2.4", "New in 0.2.5", "New in 0.2.6" and "New in 0.2.7", below).
 
 ### The team
 
@@ -149,14 +149,32 @@ Not in 0.2.5; `CHANGELOG.md` lists them under "[0.2.6] - 2026-12-24", with the k
 - The public history gets one commit per landed change, each with the tree its attestation signed, after a leak scan of every tree in the range; the script never pushes, tags or signs (`scripts/export_public.py::leak_scan`, `scripts/export_public.py::write_commits`, `scripts/export_public.py::verify`).
 - Two guide pages: Install, with three commands, the check by hand and what it proves, and a page for the public sector and regulated teams (`scripts/build_site_docs.py::PAGES`).
 
+## New in 0.2.7
+
+Not in 0.2.6; `CHANGELOG.md` lists them under "[0.2.7] - 2026-12-DD", with the known limits. There is no upgrade step; three things are done by hand, each only where it applies (`.agents/upgrade/0.2.7.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
+
+- The egress proxy reads the ClientHello of each public `CONNECT name:443` tunnel before any byte goes on and closes the tunnel when its server name is another, missing or hidden by Encrypted Client Hello, or when it is no TLS; it compares the visible name only (`tools/egress_proxy.py::hello_verdict`, `tools/egress_proxy.py::hello_refusal`).
+- `[egress] ech`, empty by default, names hosts whose ClientHello may carry Encrypted Client Hello when its visible server name is the `CONNECT` name (`teamlib/usage.py::egress_ech`, `tools/egress_proxy.py::ech_of`).
+- A key route can end at a model gateway on the team's own network: with `[egress] keys = proxy`, `key_route host=ADDRESS:PORT` takes one pair that `[egress] private` names too, which goes to the key proxy alone, `[egress] key_ca` adds one CA for the gateway's certificate, and the record counts the route as one private connection. The switch is required: with the default `keys = bot` the route is not used, the model key stays in the bot and the egress proxy keeps the pair (`teamlib/keyroute.py::routed`, `teamlib/keyroute.py::route_pair`, `teamlib/keyroute.py::key_ca`, `teamlib/bwrap.py::egress_pairs`, `teamlib/evidence.py::private_pair`).
+- `team doctor` names where each key route ends, and the run-start line of `[egress] private` names the pair of the run's private key route apart from the pairs the egress proxy lets through (`teamlib/status.py::route_end`, `teamlib/keyroute.py::private_said`).
+- The key proxy counts the certificates of `[egress] key_ca` in the file's one PEM block, so a CA that the system's store already holds is accepted (`tools/key_proxy.py::one_ca`).
+- A guide page, "Models behind your own door", with config blocks that `tests/test_guide_models.py` loads through WOUF's own checks; none was run against a real endpoint (`scripts/build_site_docs.py::PAGES`).
+- `team` alone prints a start page with the few commands a person needs first, `team help` lists every one, and a mistyped command names the near ones (`teamlib/help.py::START_PAGE`, `teamlib/help.py::show`, `teamlib/help.py::no_command`).
+- `team setup` adds the line `@AGENTS.md` to a `CLAUDE.md` that does not import it, or makes the file, where Claude Code is used; at a terminal it ends with the next steps in order, and both forms of the setup say where a `CLAUDE_CODE_OAUTH_TOKEN` comes from (`teamlib/setup.py::meet_claude`, `teamlib/init.py::claude_line`, `teamlib/setup.py::next_steps`, `teamlib/setup.py::KEY_FROM`).
+- A runner's command may name the pack as `{pack}` and its log helper as `{log}`; the shipped `host_command` of `[runner.claude]` uses them to let a Claude Code bot in host mode read the pack and run `log add` (`teamlib/run.py::prepare_argv`).
+- `team doctor` names a missing `npm` as one item, says that host mode refuses every run under `network = egress`, makes another CLI version than the pin a note in host mode, and in container mode before the team image is built says that `team image` comes first (`teamlib/status.py::missing_cli`, `teamlib/status.py::host_doctor`, `teamlib/status.py::version_item`, `teamlib/status.py::unasked_note`).
+- After a run with commits, the line about binary files no longer names WOUF's own bundle once its commits are on the branch and nothing in it was masked (`teamlib/run.py::reported_binaries`, `teamlib/run.py::bundle_masked`).
+- `scripts/release_pack.py check` on Windows ends with one `refused:` line that says where it runs (`scripts/release_pack.py::check`).
+
 ## In progress
 
-- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3 (`.agents/upgrade/0.2.3.md`, from 0.2.2, no steps), 0.2.4 (`.agents/upgrade/0.2.4.md`, from 0.2.3, one step that a team does by hand; no script), 0.2.5 (`.agents/upgrade/0.2.5.md`, from 0.2.4, no steps) and 0.2.6 (`.agents/upgrade/0.2.6.md`, from 0.2.5, one step that a team does by hand; no script), so no upgrade step from one release to the next has run yet.
+- `team update` in real use (T-0107). The command, the upgrade path and the backups are in 0.1.0 (above). The release entries are 0.1.0 (`.agents/upgrade/0.1.0.md`), 0.2.0 (`.agents/upgrade/0.2.0.md`, from 0.1.0, no steps), 0.2.1 (`.agents/upgrade/0.2.1.md`, from 0.2.0, no steps), 0.2.2 (`.agents/upgrade/0.2.2.md`, from 0.2.1, no steps), 0.2.3 (`.agents/upgrade/0.2.3.md`, from 0.2.2, no steps), 0.2.4 (`.agents/upgrade/0.2.4.md`, from 0.2.3, one step that a team does by hand; no script), 0.2.5 (`.agents/upgrade/0.2.5.md`, from 0.2.4, no steps), 0.2.6 (`.agents/upgrade/0.2.6.md`, from 0.2.5, one step that a team does by hand; no script) and 0.2.7 (`.agents/upgrade/0.2.7.md`, from 0.2.6, no step; three things a team does by hand where they apply), so no upgrade step from one release to the next has run yet.
 
-## After 0.2.6
+## After 0.2.7
 
 Plans, not promises. Nothing here has a date.
 
+- For the next version, as the owner decided on 2026-12-24: `team setup` and one guide page lead a newcomer to a first landing attestation of their own that verifies. Today `team setup` offers no team key, the shipped `config.ini` has no `[federation]` section, which `team attest make` needs for the team's name and key, and `team attest verify` needs a signers file written by hand (`teamlib/setup.py::do_setup`, `teamlib/attest.py::key_of`, `teamlib/verify.py::setup`).
 - Waves 4 to 6 of the key proxy in `docs/plans/KEY-PROXY.md`, waiting for the owner's decision: step 10, the trial
   on bwrap, which comes next; step 11, the key proxy in container mode; step 12, the trial on Podman and Docker.
   Whether the key proxy becomes the default under `egress` is decided after step 12.
@@ -165,7 +183,7 @@ Plans, not promises. Nothing here has a date.
 - Connector wiring for Codex CLI (its MCP settings live in its own config file).
 - Moving the remaining useful parts of earlier skills and guardrails projects here, then archiving them.
 - One source for tiers: today a run takes the tier from the command, then the bot's declaration, then `[tiers]` in `config.ini` (`teamlib/run.py::prepare_model`).
-- Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign can check an attestation (a spike first).
+- Raw Ed25519 signatures beside the SSH signature, so that generic DSSE tools such as cosign can check an attestation (a spike first); later, not part of the next version.
 - An attestation body whose `runs[]` holds every finished run of the task, so that `independence` speaks of all of them.
-- Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature.
-- Tool results kept outside the record and bound into the attestation by their digest.
+- Hardware-backed keys (`sk-ssh-ed25519@openssh.com`) for a person's countersignature; later, not part of the next version.
+- Tool results kept outside the record and bound into the attestation by their digest; later, not part of the next version.
