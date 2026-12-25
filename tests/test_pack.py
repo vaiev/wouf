@@ -307,6 +307,16 @@ class OpenSourceFilesTest(unittest.TestCase):
         self.assertEqual(json.loads(matrix.group(1)), ["3.9", "3.12", "3.15"])
         self.assertIn("allow-prereleases: true", ci)
 
+    def test_the_pack_tests_have_time_for_the_full_run(self) -> None:
+        # The run of 0.2.6 on the public repository took 19 min 49 s on Python 3.15, with a limit of 20: a run cut off
+        # by the clock is red and stops a release that nothing is wrong with.
+        ci = (ROOT / ".github" / "workflows" / "docs-ci.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  test:\n(.*?)(?=^  \S)", ci, re.M | re.S)
+        self.assertIsNotNone(job)
+        limit = re.search(r"^    timeout-minutes: (\d+)$", job.group(1), re.M)
+        self.assertIsNotNone(limit)
+        self.assertGreaterEqual(int(limit.group(1)), 40)
+
 
 class LeakScanTest(unittest.TestCase):
     def test_no_secrets_or_private_addresses(self) -> None:

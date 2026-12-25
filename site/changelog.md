@@ -4,7 +4,7 @@ All notable changes to WOUF are recorded in this file. The format follows Keep a
 
 ## [Unreleased]
 
-## [0.2.7] - 2026-12-DD
+## [0.2.7] - 2026-12-25
 
 The ninth release; it follows 0.2.6, and `team update` of 0.2.6 checks its signature by itself, the first update that does (unless it runs with `--unsigned`): it unpacks nothing until a key in the installed `.agents/release_signers` signed `SHA256SUMS` (namespace `wouf-release`) and the archive has the listed digests. `.agents/team/config.ini` and a team's own bots are kept as they are, and the upgrade never touches bot storages or logins, so three steps are done by hand, each only where it applies (`.agents/upgrade/0.2.7.md`): a team that runs agy with `network = egress` sets `[egress] ech` to the three hosts the note names, without which agy cannot sign in (T-70); a team in host mode with Claude Code copies the new `host_command` line of `[runner.claude]` from the shipped `config.ini` (T-79); and a `CLAUDE.md` without the line `@AGENTS.md` gets it (T-79). Two config keys are new and optional, `[egress] ech` and `[egress] key_ca`, and `[runner.<runner>] key_route` takes a `host=ADDRESS:PORT` that `[egress] private` names too; the comments of the shipped `config.ini` document them, and it sets none of them (T-70, T-71). Two things change without a config edit: the egress proxy closes a public tunnel whose TLS server name is not the name the bot asked for, is missing or is hidden by Encrypted Client Hello, or that carries no TLS at all (T-70); and `team` alone prints a short start page, so a script that read the list of commands from it calls `team help` (T-79).
 

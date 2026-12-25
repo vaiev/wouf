@@ -63,7 +63,7 @@ jobs:
     # ubuntu-latest moved to 26.04, where setup-python has no 3.9; 24.04 keeps the oldest promised version
     # (the wouf-ci image is Ubuntu 24.04 too).
     runs-on: ${{ vars.WOUF_CI_RUNNER == 'self' && fromJSON('["self-hosted","wouf-ci"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       matrix:
         # Pull requests test only the oldest version to save Actions minutes; the scheduled and the manual run test

@@ -1,6 +1,6 @@
 # Roadmap
 
-This page says what version 0.2.7 contains, what is being built now, and what may come after. Version 0.2.7 is the latest release, dated 2026-12-DD (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.6, dated 2026-12-24, 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
+This page says what version 0.2.7 contains, what is being built now, and what may come after. Version 0.2.7 is the latest release, dated 2026-12-25 (`.agents/VERSION`, `CHANGELOG.md`); it follows 0.2.6, dated 2026-12-24, 0.2.5, dated 2026-12-21, 0.2.4, dated 2026-12-19, 0.2.3, dated 2026-12-12, 0.2.2, dated 2026-12-10, 0.2.1, dated 2026-11-15, 0.2.0, dated 2026-11-12, and 0.1.0, dated 2026-11-06.
 
 Each item names where it lives in the code as `file::symbol`. `teamlib/run.py::mask_stream` means the function `mask_stream` in `.agents/bin/teamlib/run.py`; `bin/` means `.agents/bin/`. The rules, roles and skills are instructions to the models: the code does not enforce them.
 
@@ -151,7 +151,7 @@ Not in 0.2.5; `CHANGELOG.md` lists them under "[0.2.6] - 2026-12-24", with the k
 
 ## New in 0.2.7
 
-Not in 0.2.6; `CHANGELOG.md` lists them under "[0.2.7] - 2026-12-DD", with the known limits. There is no upgrade step; three things are done by hand, each only where it applies (`.agents/upgrade/0.2.7.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
+Not in 0.2.6; `CHANGELOG.md` lists them under "[0.2.7] - 2026-12-25", with the known limits. There is no upgrade step; three things are done by hand, each only where it applies (`.agents/upgrade/0.2.7.md`). In this section `tools/` means `.agents/tools/`, and `scripts/` is the repository's own folder, outside the pack.
 
 - The egress proxy reads the ClientHello of each public `CONNECT name:443` tunnel before any byte goes on and closes the tunnel when its server name is another, missing or hidden by Encrypted Client Hello, or when it is no TLS; it compares the visible name only (`tools/egress_proxy.py::hello_verdict`, `tools/egress_proxy.py::hello_refusal`).
 - `[egress] ech`, empty by default, names hosts whose ClientHello may carry Encrypted Client Hello when its visible server name is the `CONNECT` name (`teamlib/usage.py::egress_ech`, `tools/egress_proxy.py::ech_of`).

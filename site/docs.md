@@ -44,4 +44,4 @@ The safety part of this guide explains the sandbox modes and their trade-offs, a
 
 ## Status
 
-This guide describes the repository as it is on `main`. Version 0.2.7, dated 2026-12-DD, is the latest release. See the changelog for what it contains.
+This guide describes the repository as it is on `main`. Version 0.2.7, dated 2026-12-25, is the latest release. See the changelog for what it contains.
